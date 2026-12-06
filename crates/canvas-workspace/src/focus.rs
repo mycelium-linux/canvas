@@ -18,6 +18,24 @@ use crate::session::Workspaces;
 pub struct ProjectRef {
     pub id: String,
     pub name: String,
+    /// Stable desktop identity that scopes the project, when the caller has
+    /// one. Theseus project refs are `project:<desktop>:<project>`; renderers
+    /// that only know a catalog project leave this unset.
+    pub desktop_id: Option<String>,
+}
+
+impl ProjectRef {
+    /// Canonical Theseus project identity for this ref, or the unscoped
+    /// `project:<id>` form when the caller has no desktop identity.
+    #[must_use]
+    pub fn reference(&self) -> String {
+        match self.desktop_id.as_deref() {
+            Some(desktop) if !desktop.is_empty() => {
+                format!("project:{desktop}:{}", self.id)
+            }
+            _ => format!("project:{}", self.id),
+        }
+    }
 }
 
 /// The parts of a project document a switch restores without reflowing it.
@@ -372,6 +390,22 @@ mod tests {
             percentile(50),
             percentile(95)
         );
+    }
+
+    #[test]
+    fn desktop_scoped_project_refs_match_the_theseus_identity() {
+        let scoped = ProjectRef {
+            id: "studio".into(),
+            name: "Studio".into(),
+            desktop_id: Some("mac-studio".into()),
+        };
+        assert_eq!(scoped.reference(), "project:mac-studio:studio");
+        let unscoped = ProjectRef {
+            id: "studio".into(),
+            name: "Studio".into(),
+            desktop_id: None,
+        };
+        assert_eq!(unscoped.reference(), "project:studio");
     }
 
     #[test]
