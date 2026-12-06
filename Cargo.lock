@@ -1775,6 +1775,7 @@ dependencies = [
 [[package]]
 name = "fpl-gfx"
 version = "0.1.0"
+source = "git+https://github.com/ajmwagar/gfx.git?rev=0d7c35b10a54f61d2d754eb79f20eab46bb6fc63#0d7c35b10a54f61d2d754eb79f20eab46bb6fc63"
 dependencies = [
  "bytemuck",
  "schemars",
