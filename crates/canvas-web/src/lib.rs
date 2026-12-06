@@ -930,6 +930,25 @@ mod tests {
     }
 
     #[test]
+    fn the_hosted_shell_uses_desktop_identity_not_a_local_name() {
+        let shell = Shell::from_payload(DesktopPayload {
+            account: DesktopAccount {
+                email: "avery@fpl.dev".into(),
+                name: Some("Avery".into()),
+                plan: "studio".into(),
+            },
+            workspace: DesktopWorkspace {
+                name: "FPL Studio".into(),
+            },
+            welcome: None,
+        });
+        assert_eq!(shell.user_name, "Avery");
+        assert_eq!(shell.workspace, "FPL Studio");
+        assert_eq!(shell.plan, "studio");
+        assert_eq!(shell.welcome.eyebrow, "MYCELIUM");
+    }
+
+    #[test]
     fn the_home_fixture_is_a_scene_document() {
         let fixture = fixture();
         assert_eq!(fixture.scene.kind, "scene");
