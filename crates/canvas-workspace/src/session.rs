@@ -200,6 +200,14 @@ impl Workspaces {
         &self.state.selected_project
     }
 
+    pub(crate) fn project_ref(&self, id: &str) -> Option<super::focus::ProjectRef> {
+        let project = self.catalog.project(id).ok()?;
+        Some(super::focus::ProjectRef {
+            id: project.id.clone(),
+            name: project.name.clone(),
+        })
+    }
+
     pub fn previous(&self) -> Option<&str> {
         canvas_core::workspace_navigation::previous(&self.recent, |id| {
             self.catalog.project(id).is_ok()
