@@ -14,6 +14,7 @@ pub mod audio;
 pub mod background_shaders;
 pub mod chart;
 pub mod endpoint;
+pub mod focus;
 pub mod observer;
 pub mod session;
 pub mod view;
