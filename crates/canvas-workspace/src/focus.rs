@@ -314,16 +314,29 @@ mod tests {
         let cold_elapsed = cold.elapsed();
 
         let iterations = 2_000u32;
+        let mut durations = Vec::with_capacity(iterations as usize);
         let warm = Instant::now();
         for index in 0..iterations {
             let id = if index % 2 == 0 { "studio" } else { "dock" };
+            let started = Instant::now();
             focus.request(&mut session, Actor::Human, id).unwrap();
+            durations.push(started.elapsed());
         }
         let warm_elapsed = warm.elapsed();
+        durations.sort_unstable();
+        let percentile = |p: usize| durations[(durations.len() - 1) * p / 100];
+        let burst = Instant::now();
+        let mut last = None;
+        for _ in 0..256 {
+            last = Some(focus.request(&mut session, Actor::Human, "dock").unwrap());
+        }
+        let burst_elapsed = burst.elapsed();
+        assert!(last.is_some_and(|plan| focus.accepts(plan.token, "dock")));
         println!(
-            "focus-switch benchmark: cold={:?} warm_avg={:?} iterations={iterations}",
-            cold_elapsed,
-            warm_elapsed / iterations
+            "focus-switch benchmark: cold={cold_elapsed:?} warm_avg={:?} p50={:?} p95={:?} iterations={iterations} burst_256={burst_elapsed:?}",
+            warm_elapsed / iterations,
+            percentile(50),
+            percentile(95)
         );
     }
 
