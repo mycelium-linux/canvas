@@ -12,14 +12,11 @@
   <array>
     <string>/Users/ajmwagar/.local/bin/canvas</string>
   </array>
-  <key>RunAtLoad</key><true/>
-  <!-- A clean quit is the person closing the window. Restart only
-       after a crash; forcing the app back open after Cmd+Q made a
-       normal macOS window feel like a kiosk. -->
-  <key>KeepAlive</key>
-  <dict>
-    <key>SuccessfulExit</key><false/>
-  </dict>
+  <!-- This is a GUI app, not a service. Install/update and login must not
+       activate it. A closed window or Cmd+Q stays closed until a human opens
+       Canvas; crashes are visible in the log instead of being auto-reopened. -->
+  <key>RunAtLoad</key><false/>
+  <key>KeepAlive</key><false/>
   <!-- Long enough that a crash-loop is visible in the log rather than a
        wall of restarts, short enough that a real crash comes back fast. -->
   <key>ThrottleInterval</key><integer>10</integer>

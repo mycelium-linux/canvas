@@ -5477,13 +5477,21 @@ impl App {
                 task
             }
             Command::Focus => {
+                // A control/MCP caller may ask Canvas to focus an already-open
+                // window. It may never wake a closed app or activate the process
+                // at the OS level: that is exactly how a background update
+                // stole focus from the person using the machine. A closed Canvas
+                // stays closed until a human launches it.
+                if !self.canvas_visible {
+                    self.fail(pending, Failure::invalid("Canvas is closed"));
+                    return Task::none();
+                }
                 if let Err(error) = platform::make_windows_shareable(self.kiosk) {
                     self.fail(pending, Failure::platform(error));
                     return Task::none();
                 }
                 self.bump();
                 self.status = "Canvas focused.".into();
-                platform::activate_for_focus();
                 self.answer(
                     pending,
                     Outcome::Ok {
@@ -13792,19 +13800,6 @@ mod platform {
         Ok(())
     }
 
-    #[cfg(target_os = "macos")]
-    // This stable API also supports older macOS deployments; the newer activate
-    // selector is macOS 14+. Both calls stay inside our own GUI process.
-    #[allow(deprecated)]
-    pub fn activate_for_focus() {
-        if let Some(marker) = objc2_foundation::MainThreadMarker::new() {
-            objc2_app_kit::NSApplication::sharedApplication(marker).activateIgnoringOtherApps(true);
-        }
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    pub fn activate_for_focus() {}
-
     #[cfg(not(target_os = "macos"))]
     pub fn displays() -> Result<Vec<DisplayInfo>, String> {
         Ok(Vec::new())
@@ -17193,6 +17188,25 @@ mod tests {
         ));
         assert!(app.snapshot().visible);
         assert_eq!(app.windows.len(), 3);
+    }
+
+    #[test]
+    fn focus_never_reopens_a_closed_canvas() {
+        let mut app = test_app();
+        let hidden = execute(&mut app, "hide", Command::SetVisibility { visible: false });
+        assert!(matches!(
+            hidden.outcome,
+            Outcome::Ok {
+                receipt: Receipt::VisibilitySet { visible: false }
+            }
+        ));
+        let focused = execute(&mut app, "focus-after-hide", Command::Focus);
+        assert!(
+            matches!(focused.outcome, Outcome::Error { .. }),
+            "focus must fail closed while Canvas is closed"
+        );
+        assert!(!app.snapshot().visible);
+        assert!(app.windows.is_empty());
     }
 
     #[cfg(target_os = "macos")]
