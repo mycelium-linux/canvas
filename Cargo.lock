@@ -939,7 +939,7 @@ name = "coherence-native"
 version = "0.1.0"
 dependencies = [
  "coherence-tokens",
- "fpl-gfx 0.1.0 (git+https://github.com/ajmwagar/gfx.git?rev=ba980e8251ec65d3fc25bcd9cfa3b882ca0e1034)",
+ "fpl-gfx 0.1.0 (git+https://github.com/ajmwagar/gfx.git?rev=0d7c35b10a54f61d2d754eb79f20eab46bb6fc63)",
 ]
 
 [[package]]
@@ -1782,15 +1782,6 @@ dependencies = [
  "serde",
  "thiserror 2.0.20",
  "wgpu",
-]
-
-[[package]]
-name = "fpl-gfx"
-version = "0.1.0"
-source = "git+https://github.com/ajmwagar/gfx.git?rev=ba980e8251ec65d3fc25bcd9cfa3b882ca0e1034#ba980e8251ec65d3fc25bcd9cfa3b882ca0e1034"
-dependencies = [
- "serde",
- "thiserror 2.0.20",
 ]
 
 [[package]]
