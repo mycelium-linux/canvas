@@ -30,6 +30,7 @@ use ::canvas::{
     Scene, SceneNode, SemanticInk, Surface, SurfaceChrome, SurfaceContent, SurfaceTitleMode,
     ThemeRef, WorkspaceDocument, WorkspacePatch,
 };
+use ::canvas_workspace::focus::{ProjectFocus, ProjectRef};
 use base64::Engine as _;
 use canvas_core::display_watch::{DisplayWatch, WatchStatus};
 use canvas_core::global_hotkey::{GlobalHotkey, HotkeySpec};
@@ -960,10 +961,13 @@ struct App {
     primary_pointer_down: bool,
     desktop_press: Option<(Instant, LogicalPoint)>,
     kiosk: bool,
+    desktop_id: String,
     minimized_surfaces: BTreeSet<String>,
     maximized_surfaces: BTreeSet<String>,
     transition: Option<transition::Transition>,
     workspaces: WorkspaceStore,
+    project_focus: ProjectFocus,
+    focus_hydration: Option<(u64, String, BTreeSet<String>)>,
     workspace_store_path: PathBuf,
     active_project_workspace: Option<String>,
     background_assets: BTreeMap<String, iced::widget::image::Handle>,
@@ -1399,10 +1403,13 @@ impl App {
             primary_pointer_down: false,
             desktop_press: None,
             kiosk,
+            desktop_id: desktop_identity(),
             minimized_surfaces: BTreeSet::new(),
             maximized_surfaces: BTreeSet::new(),
             transition: None,
             workspaces,
+            project_focus: ProjectFocus::new(),
+            focus_hydration: None,
             workspace_store_path,
             active_project_workspace,
             events: store_notes,
@@ -5791,6 +5798,37 @@ impl App {
                         self.fail(pending, failure);
                         return Task::none();
                     }
+                    let project_ref = self
+                        .catalog
+                        .projects
+                        .iter()
+                        .find(|project| project.id == name)
+                        .map(|project| ProjectRef {
+                            id: project.id.clone(),
+                            name: project.name.clone(),
+                            desktop_id: Some(self.desktop_id.clone()),
+                        })
+                        .unwrap_or_else(|| ProjectRef {
+                            id: name.clone(),
+                            name: name.clone(),
+                            desktop_id: Some(self.desktop_id.clone()),
+                        });
+                    let plan =
+                        self.project_focus
+                            .plan_for(project_ref, Some(&self.document), &document);
+                    self.focus_hydration = Some((
+                        plan.token,
+                        plan.project.id.clone(),
+                        plan.hydrate.iter().cloned().collect(),
+                    ));
+                    self.emit_event(format!(
+                        "focus_switch token={} identity={} project={} hydrate={} park={}",
+                        plan.token,
+                        plan.project.reference(),
+                        plan.project.id,
+                        plan.hydrate.join(","),
+                        plan.park.join(",")
+                    ));
                     self.workspaces = next;
                     self.start_transition();
                     self.document = document;
@@ -8810,7 +8848,20 @@ impl App {
     }
 
     fn ensure_scene_decoded(&mut self) {
+        let focus_hydration = match self.focus_hydration.take() {
+            Some((token, project_id, wanted)) if self.project_focus.accepts(token, &project_id) => {
+                Some(wanted)
+            }
+            Some(_) => return,
+            None => None,
+        };
         for surface in &self.document.surfaces {
+            if focus_hydration
+                .as_ref()
+                .is_some_and(|wanted| !wanted.contains(&surface.id))
+            {
+                continue;
+            }
             if self.decoded.contains_key(&surface.id) {
                 continue;
             }
@@ -12445,6 +12496,22 @@ fn background_fit(fit: BackgroundFit) -> ContentFit {
         BackgroundFit::Stretch => ContentFit::Fill,
         BackgroundFit::Center => ContentFit::None,
     }
+}
+
+/// Stable desktop selector for Theseus project identity. An explicit
+/// `CANVAS_DESKTOP_ID` wins; otherwise the host name is the desktop identity.
+fn desktop_identity() -> String {
+    std::env::var("CANVAS_DESKTOP_ID")
+        .ok()
+        .map(|id| id.trim().to_owned())
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= 64
+                && !id.contains('/')
+                && !id.contains(' ')
+                && !id.contains(':')
+        })
+        .unwrap_or_else(hostname)
 }
 
 fn hostname() -> String {

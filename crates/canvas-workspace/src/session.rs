@@ -205,6 +205,7 @@ impl Workspaces {
         Some(super::focus::ProjectRef {
             id: project.id.clone(),
             name: project.name.clone(),
+            desktop_id: None,
         })
     }
 
