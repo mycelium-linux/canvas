@@ -7,7 +7,7 @@ edition.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 canvas-core.workspace = true
-fpl-gfx = { path = "../../../gfx", default-features = false }
+fpl-gfx = { git = "https://github.com/ajmwagar/gfx.git", rev = "0d7c35b10a54f61d2d754eb79f20eab46bb6fc63", default-features = false }
 coherence-native = { workspace = true, optional = true }
 iced = { version = "0.14", default-features = false, features = ["advanced", "wgpu", "canvas", "image-without-codecs", "tokio"], optional = true }
 # Only for callers that publish these types over a schema-carrying protocol (MCP).
