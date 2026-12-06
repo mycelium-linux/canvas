@@ -120,6 +120,40 @@ impl ProjectFocus {
         })
     }
 
+    /// Build a plan from an already selected document, without a `Workspaces`
+    /// session. Native Canvas already owns its workspace store, so this keeps
+    /// the same token/layout/hydration rules without a second store.
+    #[must_use]
+    pub fn plan_for(
+        &mut self,
+        project: ProjectRef,
+        previous: Option<&crate::WorkspaceDocument>,
+        document: &crate::WorkspaceDocument,
+    ) -> FocusPlan {
+        let previous_project_id = self.current.clone();
+        let mut park = previous
+            .map(|document| visible_surfaces(document.active_layout()))
+            .unwrap_or_default();
+        let hydrate = visible_surfaces(document.active_layout());
+        park.retain(|surface| !hydrate.contains(surface));
+        self.token = self.token.saturating_add(1);
+        self.current = Some(project.id.clone());
+        FocusPlan {
+            token: self.token,
+            project,
+            previous_project_id,
+            layout: LayoutFocus {
+                active_page: document.active_page_index(),
+                page_name: document.active_page_name().to_owned(),
+                focused_surface_id: document.focused_surface_id.clone(),
+                revision: document.revision,
+            },
+            folder: self.folder(&document.project_id).to_owned(),
+            hydrate,
+            park,
+        }
+    }
+
     /// A hydration completion is accepted only for the current token and
     /// project. A stale result is ignored rather than focusing an old surface.
     #[must_use]
