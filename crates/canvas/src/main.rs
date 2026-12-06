@@ -13697,8 +13697,12 @@ mod platform {
         use objc2_app_kit::NSWindowCollectionBehavior;
 
         if !kiosk {
-            // A normal window belongs to the active Space and moves with it.
-            return NSWindowCollectionBehavior::Default;
+            // A normal window belongs to the active Space and moves with it, but
+            // macOS must expose the standard green-button fullscreen transition
+            // so the user can create a normal fullscreen Space (and swipe between
+            // Canvas, Telegram, Neovim, etc.). Do not use CanJoinAllSpaces or
+            // Stationary here: that is kiosk behavior, not a user-controlled Space.
+            return NSWindowCollectionBehavior::FullScreenPrimary;
         }
         NSWindowCollectionBehavior::CanJoinAllSpaces
             | NSWindowCollectionBehavior::FullScreenAuxiliary
@@ -18470,6 +18474,7 @@ mod tests {
         use objc2_app_kit::NSWindowCollectionBehavior;
 
         let behavior = platform::canvas_collection_behavior(false);
+        assert!(behavior.contains(NSWindowCollectionBehavior::FullScreenPrimary));
         assert!(!behavior.contains(NSWindowCollectionBehavior::CanJoinAllSpaces));
         assert!(!behavior.contains(NSWindowCollectionBehavior::Stationary));
 

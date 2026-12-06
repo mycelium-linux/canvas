@@ -459,7 +459,7 @@ dependencies = [
  "canvas-widgets",
  "canvas-workspace",
  "csv",
- "fpl-gfx",
+ "fpl-gfx 0.1.0 (git+https://github.com/ajmwagar/gfx.git?rev=0d7c35b10a54f61d2d754eb79f20eab46bb6fc63)",
  "iced",
  "image",
  "libc",
@@ -709,7 +709,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "canvas-core",
- "fpl-gfx",
+ "fpl-gfx 0.1.0 (git+https://github.com/ajmwagar/gfx.git?rev=0d7c35b10a54f61d2d754eb79f20eab46bb6fc63)",
  "glam 0.30.10",
  "mlua",
  "pollster",
@@ -726,7 +726,7 @@ version = "0.1.0"
 dependencies = [
  "canvas-core",
  "canvas-widgets",
- "fpl-gfx",
+ "fpl-gfx 0.1.0 (git+https://github.com/ajmwagar/gfx.git?rev=0d7c35b10a54f61d2d754eb79f20eab46bb6fc63)",
  "iced",
  "memmap2",
  "metal",
@@ -779,6 +779,7 @@ dependencies = [
  "serde_json",
  "toml",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 
@@ -789,7 +790,7 @@ dependencies = [
  "bytemuck",
  "canvas-core",
  "coherence-native",
- "fpl-gfx",
+ "fpl-gfx 0.1.0 (git+https://github.com/ajmwagar/gfx.git?rev=0d7c35b10a54f61d2d754eb79f20eab46bb6fc63)",
  "iced",
  "iced_wgpu",
  "image",
@@ -811,7 +812,7 @@ dependencies = [
  "canvas-core",
  "canvas-widgets",
  "csv",
- "fpl-gfx",
+ "fpl-gfx 0.1.0 (git+https://github.com/ajmwagar/gfx.git?rev=0d7c35b10a54f61d2d754eb79f20eab46bb6fc63)",
  "schemars",
  "serde",
  "serde_json",
@@ -938,7 +939,7 @@ name = "coherence-native"
 version = "0.1.0"
 dependencies = [
  "coherence-tokens",
- "fpl-gfx",
+ "fpl-gfx 0.1.0 (git+https://github.com/ajmwagar/gfx.git?rev=0d7c35b10a54f61d2d754eb79f20eab46bb6fc63)",
 ]
 
 [[package]]
@@ -1774,6 +1775,7 @@ dependencies = [
 [[package]]
 name = "fpl-gfx"
 version = "0.1.0"
+source = "git+https://github.com/ajmwagar/gfx.git?rev=0d7c35b10a54f61d2d754eb79f20eab46bb6fc63#0d7c35b10a54f61d2d754eb79f20eab46bb6fc63"
 dependencies = [
  "bytemuck",
  "schemars",
