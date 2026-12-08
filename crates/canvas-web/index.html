@@ -10,6 +10,8 @@
       html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #020a11; }
       canvas { display: block; }
       #intent { position: fixed; z-index: 20; left: 12px; bottom: 12px; margin: 0; color: #75acba; font: 11px ui-monospace, monospace; pointer-events: none; }
+      #gpu-probe { position: fixed; z-index: 20; right: 12px; bottom: 12px; margin: 0; max-width: 48ch; color: #75acba; font: 10px ui-monospace, monospace; text-align: right; pointer-events: none; }
+      #gpu-probe[data-ok="true"] { color: #31e6ff; }
       #boot-status { box-sizing: border-box; position: fixed; z-index: 10; inset: auto 12px 12px 12px; display: flex; align-items: center; gap: .65rem; padding: .65rem .8rem; color: #dcf9ff; font: 11px ui-monospace, monospace; letter-spacing: .04em; background: rgba(2,10,17,.94); border: 1px solid #13485b; pointer-events: none; }
       #boot-status strong { color: #31e6ff; font-size: 18px; }
       #boot-status[data-state="ready"] { opacity: 0; transition: opacity 280ms ease-out; }
@@ -20,7 +22,93 @@
   <body>
     <div id="boot-status"><strong>MYCELIUM</strong><span>OPENING YOUR DESKTOP</span></div>
     <p id="intent"></p>
+    <p id="gpu-probe">GPU PROBE · waiting</p>
     <script>
+      // Browser-side evidence only: this does not render Canvas and does not
+      // replace the Soil/iced surface. It records the adapter the browser
+      // exposes and whether the mounted canvas is a WebGPU context.
+      const gpuProbe = window.__canvasGpuProbe = {
+        started: performance.now(), webgpu_api: !!navigator.gpu,
+        adapter: null, canvas_context: null, error: null, attempts: 0
+      };
+      const gpuLine = () => {
+        const el = document.getElementById("gpu-probe");
+        if (!el) return;
+        const a = gpuProbe.adapter;
+        if (a && Object.keys(a).length) {
+          el.dataset.ok = String(gpuProbe.canvas_context === true);
+          el.textContent = `GPU · ${a.vendor || "?"} ${a.architecture || ""} · ${a.device || ""} · canvas=${gpuProbe.canvas_context}`;
+          document.documentElement.dataset.gpuVendor = a.vendor || "";
+          document.documentElement.dataset.gpuArchitecture = a.architecture || "";
+          document.documentElement.dataset.canvasWebgpu = String(gpuProbe.canvas_context);
+        } else if (gpuProbe.canvas_context != null) {
+          el.dataset.ok = String(gpuProbe.canvas_context === true);
+          el.textContent = `GPU · canvas=${gpuProbe.canvas_context} · adapter-info=${gpuProbe.error || "pending"}`;
+          document.documentElement.dataset.canvasWebgpu = String(gpuProbe.canvas_context);
+        } else {
+          el.textContent = `GPU PROBE · webgpu=${gpuProbe.webgpu_api} · waiting`;
+        }
+      };
+      addEventListener("canvas-intent", event => {
+        window.__canvasIntent = event.detail;
+        document.documentElement.dataset.canvasIntent = JSON.stringify(event.detail || {});
+      });
+      // iced's wgpu instance checks for WebGPU support immediately at startup.
+      // Chrome can return null for that first request while the GPU process is
+      // warming. The Rust app awaits this function before creating its instance.
+      window.__waitForWebGpu = async () => {
+        for (let attempt = 0; attempt < 50; attempt++) {
+          if (!navigator.gpu) return false;
+          try {
+            const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+            if (adapter) {
+              window.__canvasPrewarmAdapter = adapter;
+              gpuProbe.prewarmed = true;
+              return true;
+            }
+          } catch (error) {
+            gpuProbe.prewarm_error = String(error);
+          }
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        return false;
+      };
+
+      const probeGpu = async (attempt = 0) => {
+        gpuProbe.attempts = attempt + 1;
+        const canvas = document.querySelector("canvas");
+        if (!canvas) { setTimeout(() => probeGpu(attempt), 400); return; }
+        const boot = document.querySelector("#boot-status")?.dataset.state;
+        if (boot !== "ready" && attempt < 20) { setTimeout(() => probeGpu(attempt + 1), 250); return; }
+        try {
+          gpuProbe.canvas_context = !!canvas.getContext("webgpu");
+        } catch (error) {
+          gpuProbe.canvas_context_error = String(error);
+        }
+        if (!navigator.gpu) { gpuProbe.error = "navigator.gpu absent"; gpuLine(); return; }
+        try {
+          const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+          if (adapter) {
+            const i = adapter.info || {};
+            gpuProbe.adapter = {
+              vendor: i.vendor || "", architecture: i.architecture || "",
+              device: i.device || "", description: i.description || ""
+            };
+            gpuProbe.limits = adapter.limits ? {
+              maxTextureDimension2D: adapter.limits.maxTextureDimension2D,
+              maxBufferSize: adapter.limits.maxBufferSize
+            } : null;
+            gpuProbe.error = null;
+          } else {
+            gpuProbe.error = "no WebGPU adapter";
+            if (attempt < 5) { setTimeout(() => probeGpu(attempt + 1), 500); return; }
+          }
+        } catch (error) {
+          gpuProbe.error = String(error);
+        }
+        gpuLine();
+      };
+      setTimeout(() => probeGpu(), 1200);
       const canvasFailure = (detail) => {
         const status = document.getElementById("boot-status");
         if (!status) return;

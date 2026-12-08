@@ -10,7 +10,7 @@
 //! event to the page and never performs a host action itself.
 
 use canvas_core::{ThemeMetrics, ThemePalette};
-use iced::widget::{container, mouse_area, responsive, space, stack, text};
+use iced::widget::{container, mouse_area, space, stack, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Point, Size, Task};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -207,53 +207,75 @@ fn hit_test(controls: &[Control], [x, y]: [f32; 2]) -> Option<usize> {
     })
 }
 
+fn scene_viewport() -> Size {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(window) = web_sys::window() {
+            let width = window
+                .inner_width()
+                .ok()
+                .and_then(|value| value.as_f64())
+                .unwrap_or(1200.0) as f32;
+            let height = window
+                .inner_height()
+                .ok()
+                .and_then(|value| value.as_f64())
+                .unwrap_or(800.0) as f32;
+            return Size::new(width.max(1.0), height.max(1.0));
+        }
+    }
+    Size::new(1200.0, 800.0)
+}
+
 fn view(app: &App) -> Element<'_, Message> {
     mark_runtime_ready();
     let scene = Arc::clone(&app.scene);
     let intent = app.intent.clone();
     let palette = app.palette;
     let metrics = ThemeMetrics::shared();
+    let viewport = scene_viewport();
 
-    responsive(move |viewport| {
-        let mut order: Vec<usize> = (0..scene.nodes.len()).collect();
-        // Farther nodes draw first so closer ones appear on top.
-        order.sort_by(|left, right| {
-            scene.nodes[*left].transform.translation[2]
-                .total_cmp(&scene.nodes[*right].transform.translation[2])
-        });
-        let nodes: Vec<Element<'static, Message>> = order
-            .iter()
-            .map(|&index| scene_node(&scene.nodes[index], viewport, &palette, &metrics))
-            .collect();
+    let mut order: Vec<usize> = (0..scene.nodes.len()).collect();
+    // Farther nodes draw first so closer ones appear on top.
+    order.sort_by(|left, right| {
+        scene.nodes[*left].transform.translation[2]
+            .total_cmp(&scene.nodes[*right].transform.translation[2])
+    });
+    let nodes: Vec<Element<'static, Message>> = order
+        .iter()
+        .map(|&index| scene_node(&scene.nodes[index], viewport, &palette, &metrics))
+        .collect();
 
-        let mut layers: Vec<Element<'static, Message>> = vec![
-            container(stack(nodes))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into(),
-        ];
-
-        if let Some(intent) = intent.clone() {
-            layers.push(intent_pill(&intent, &palette));
-        }
-
-        // The pointer layer is last so it stays above the transient pill; the
-        // pill is presentation only and must not intercept cursor motion.
-        let pointer = mouse_area(
-            container(space::horizontal())
-                .width(Length::Fill)
-                .height(Length::Fill),
-        )
-        .on_move(move |point: Point| Message::Hover(scene_point(point, viewport)))
-        .on_press(Message::Press);
-        layers.push(pointer.into());
-
-        stack(layers)
+    let mut layers: Vec<Element<'static, Message>> = vec![
+        container(stack(nodes))
             .width(Length::Fill)
             .height(Length::Fill)
-            .into()
-    })
-    .into()
+            .style(move |_| iced::widget::container::Style {
+                background: Some(Background::Color(rgb(palette.background))),
+                ..Default::default()
+            })
+            .into(),
+    ];
+
+    if let Some(intent) = intent.clone() {
+        layers.push(intent_pill(&intent, &palette));
+    }
+
+    // The pointer layer is last so it stays above the transient pill; the
+    // pill is presentation only and must not intercept cursor motion.
+    let pointer = mouse_area(
+        container(space::horizontal())
+            .width(Length::Fill)
+            .height(Length::Fill),
+    )
+    .on_move(move |point: Point| Message::Hover(scene_point(point, viewport)))
+    .on_press(Message::Press);
+    layers.push(pointer.into());
+
+    stack(layers)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
 }
 
 fn scene_node(
@@ -441,29 +463,72 @@ fn iced_theme(_: &App) -> iced::Theme {
     iced::Theme::Dark
 }
 
+#[cfg(target_arch = "wasm32")]
+async fn wait_for_webgpu() {
+    let global = js_sys::global();
+    let Ok(value) = js_sys::Reflect::get(&global, &JsValue::from_str("__waitForWebGpu")) else {
+        return;
+    };
+    let Ok(wait) = value.dyn_into::<js_sys::Function>() else {
+        return;
+    };
+    let Ok(result) = wait.call0(&global) else {
+        return;
+    };
+    if let Ok(promise) = result.dyn_into::<js_sys::Promise>() {
+        let _ = JsFuture::from(promise).await;
+    }
+}
+
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen(start))]
 #[allow(clippy::missing_errors_doc)]
 pub fn run() -> Result<(), wasm_bindgen::JsValue> {
     #[cfg(target_arch = "wasm32")]
     {
         console_error_panic_hook::set_once();
-        spawn_local(async {
-            let desktop = load_desktop().await;
-            if let Err(error) = iced::application(
-                move || (desktop.clone(), Task::none()),
-                shell_update,
-                shell_view,
-            )
-            .title("Mycelium")
-            .theme(shell_theme)
-            .font(include_bytes!("../assets/NotoSansSymbols2-Regular.ttf").as_slice())
-            .subscription(shell_subscription)
-            .antialiasing(true)
-            .run()
-            {
-                web_sys::console::error_1(&format!("canvas shell: {error}").into());
-            }
-        });
+
+        // `?surface=soil-home` renders the generated Soil/Spore home scene with
+        // the same iced renderer. The default hosted shell remains unchanged.
+        let soil_home = web_sys::window()
+            .and_then(|window| window.location().search().ok())
+            .is_some_and(|search| search.contains("surface=soil-home"));
+
+        if soil_home {
+            spawn_local(async {
+                wait_for_webgpu().await;
+                if let Err(error) = iced::application(
+                    || (App::default(), Task::none()),
+                    update,
+                    view,
+                )
+                .title("Canvas · Soil home")
+                .theme(iced_theme)
+                .font(include_bytes!("../assets/NotoSansSymbols2-Regular.ttf").as_slice())
+                .antialiasing(true)
+                .run()
+                {
+                    web_sys::console::error_1(&format!("canvas soil-home: {error}").into());
+                }
+            });
+        } else {
+            spawn_local(async {
+                let desktop = load_desktop().await;
+                if let Err(error) = iced::application(
+                    move || (desktop.clone(), Task::none()),
+                    shell_update,
+                    shell_view,
+                )
+                .title("Mycelium")
+                .theme(shell_theme)
+                .font(include_bytes!("../assets/NotoSansSymbols2-Regular.ttf").as_slice())
+                .subscription(shell_subscription)
+                .antialiasing(true)
+                .run()
+                {
+                    web_sys::console::error_1(&format!("canvas shell: {error}").into());
+                }
+            });
+        }
         Ok(())
     }
     #[cfg(not(target_arch = "wasm32"))]
