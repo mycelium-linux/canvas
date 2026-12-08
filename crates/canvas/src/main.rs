@@ -9,7 +9,7 @@ use ::canvas::control::{
 };
 use ::canvas::display::{
     DisplayInfo, DisplayRegion, DisplayTarget, DisplayTopology, ResolvedDisplayTarget,
-    cover_desk_crop,
+    cover_desk_crop, project_to_viewport,
 };
 use ::canvas::hud;
 use ::canvas::interaction::{
@@ -11171,18 +11171,10 @@ impl App {
                                 shell_bar_height,
                             )
                         };
-                        let bounds = LogicalRect {
-                            x: bounds.x - viewport_x,
-                            y: bounds.y - viewport_y,
-                            ..bounds
-                        };
-                        if bounds.right() <= 0.0
-                            || bounds.bottom() <= 0.0
-                            || bounds.x >= f64::from(viewport.width)
-                            || bounds.y >= f64::from(viewport.height)
-                        {
-                            return None;
-                        }
+                        // One tested projection decides both the window-local
+                        // transform and the monitor scissor. A surface wholly on
+                        // another display never enters this window.
+                        let bounds = project_to_viewport(bounds, viewport)?.local;
                         let widget_chrome = self.widget_chrome(&placement.surface_id);
                         let frameless = matches!(
                             widget_chrome,

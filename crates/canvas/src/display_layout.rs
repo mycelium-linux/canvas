@@ -78,6 +78,10 @@ pub struct SurfaceDemand {
     /// Preferred width / height, enforced when the tile would otherwise
     /// distort it. `None` lets the tile take the cell's shape.
     pub aspect: Option<f64>,
+    /// The window's real content size. Larger windows claim larger cells;
+    /// zero (the default) leaves allocation in document order.
+    pub natural_width: f64,
+    pub natural_height: f64,
 }
 
 impl SurfaceDemand {
@@ -87,6 +91,8 @@ impl SurfaceDemand {
             min_width: 0.0,
             min_height: 0.0,
             aspect: None,
+            natural_width: 0.0,
+            natural_height: 0.0,
         }
     }
 
@@ -99,6 +105,17 @@ impl SurfaceDemand {
     pub fn with_aspect(mut self, aspect: f64) -> Self {
         self.aspect = (aspect.is_finite() && aspect > 0.0).then_some(aspect);
         self
+    }
+
+    /// Record the window's real content size so allocation can weight by it.
+    pub fn with_natural(mut self, width: f64, height: f64) -> Self {
+        self.natural_width = width.max(0.0);
+        self.natural_height = height.max(0.0);
+        self
+    }
+
+    fn natural_area(&self) -> f64 {
+        self.natural_width.max(0.0) * self.natural_height.max(0.0)
     }
 }
 
@@ -188,8 +205,12 @@ pub fn plan_displays(
         if count == 0 {
             continue;
         }
-        let assigned = &surfaces[cursor..cursor + count];
+        let mut assigned = surfaces[cursor..cursor + count].iter().collect::<Vec<_>>();
         cursor += count;
+        // Real window size decides cell priority: the largest actual window
+        // claims the largest cell. A stable sort keeps document order when
+        // sizes are equal or unknown, so the previous allocation is unchanged.
+        assigned.sort_by(|a, b| b.natural_area().total_cmp(&a.natural_area()));
         let area = viewport.layout_area();
         let ids = assigned
             .iter()
@@ -197,7 +218,7 @@ pub fn plan_displays(
             .collect::<Vec<_>>();
         let aspect = f64::from(area.width.max(1)) / f64::from(area.height.max(1));
         let cells = compose(LayoutMode::Tile, &ids, aspect as f32);
-        for (cell, demand) in cells.iter().zip(assigned) {
+        for (cell, demand) in cells.iter().zip(assigned.iter().copied()) {
             let cell_frame = normalized_to_rect(cell.bounds, area);
             let (frame, below_minimum) = fit_demand(cell_frame, demand, gap);
             let Some(clip) = intersect(frame, viewport.frame) else {
@@ -535,6 +556,35 @@ mod tests {
         let plan = plan_displays(&[cramped], &demand, 0);
         assert!(plan.tiles[0].below_minimum);
         assert!(plan.tiles[0].frame.width <= 200 && plan.tiles[0].frame.height <= 200);
+    }
+
+    #[test]
+    fn real_window_sizes_claim_larger_cells() {
+        let only = viewport("only", 0, 0, 1920, 1080, 1.0, ViewportState::Active);
+        let demands = vec![
+            SurfaceDemand::new("medium").with_natural(800.0, 600.0),
+            SurfaceDemand::new("large").with_natural(1600.0, 900.0),
+            SurfaceDemand::new("tiny").with_natural(200.0, 150.0),
+        ];
+        let area = |plan: &DisplayPlan, id: &str| {
+            plan.tiles
+                .iter()
+                .find(|tile| tile.surface_id == id)
+                .map(|tile| u64::from(tile.frame.width) * u64::from(tile.frame.height))
+                .unwrap()
+        };
+        let plan = plan_displays(&[only.clone()], &demands, 0);
+        // Three tiles split into a prime half and two quarters; the largest
+        // real window claims the prime cell regardless of document order.
+        assert!(area(&plan, "large") > area(&plan, "medium"));
+        assert!(area(&plan, "large") > area(&plan, "tiny"));
+        // Unknown/equal sizes keep document order, so weighting is opt-in.
+        let plain = plan_displays(&[only.clone()], &surfaces(4), 0);
+        assert_eq!(
+            plain.tiles.first().unwrap().surface_id,
+            "surface-0".to_owned()
+        );
+        assert_eq!(plan, plan_displays(&[only], &demands, 0));
     }
 
     #[test]

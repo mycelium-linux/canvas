@@ -285,6 +285,59 @@ pub fn cover_desk_crop(source_px: [u32; 2], desk: Rect, viewport: Rect) -> Optio
     })
 }
 
+/// A surface projected into one display window.
+///
+/// `local` is the surface in the window's own coordinate space and may extend
+/// past an edge when the surface straddles a seam. `clip` is the part of it the
+/// window can actually show, which is the scissor a render target applies.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewportProjection {
+    pub local: LogicalRect,
+    pub clip: LogicalRect,
+}
+
+/// Project a desktop-space surface into `viewport` and clip it to that display.
+///
+/// Returns `None` when the surface lies entirely outside the display, so a
+/// window never draws another monitor's content. Negative and offset display
+/// origins are ordinary desktop coordinates, not special cases.
+pub fn project_to_viewport(bounds: LogicalRect, viewport: Rect) -> Option<ViewportProjection> {
+    if ![
+        bounds.x,
+        bounds.y,
+        bounds.width,
+        bounds.height,
+    ]
+    .iter()
+    .all(|value| value.is_finite())
+    {
+        return None;
+    }
+    let local = LogicalRect {
+        x: bounds.x - f64::from(viewport.x),
+        y: bounds.y - f64::from(viewport.y),
+        ..bounds
+    };
+    let width = f64::from(viewport.width);
+    let height = f64::from(viewport.height);
+    let left = local.x.max(0.0);
+    let top = local.y.max(0.0);
+    let right = local.right().min(width);
+    let bottom = local.bottom().min(height);
+    if right <= left || bottom <= top {
+        return None;
+    }
+    Some(ViewportProjection {
+        local,
+        clip: LogicalRect {
+            x: left,
+            y: top,
+            width: right - left,
+            height: bottom - top,
+        },
+    })
+}
+
 fn validate_display(display: &DisplayInfo) -> Result<(), String> {
     if display.id.is_empty()
         || display.id.len() > 128
@@ -499,6 +552,70 @@ mod tests {
         };
         assert_eq!(cover_desk_crop([1_920, 1_080], desk, far), None);
         assert_eq!(cover_desk_crop([0, 0], desk, desk), None);
+    }
+
+    #[test]
+    fn projection_clips_a_surface_at_the_monitor_seam() {
+        let right = Rect {
+            x: 1_920,
+            y: 0,
+            width: 1_920,
+            height: 1_200,
+        };
+        let straddling = LogicalRect {
+            x: 1_800.0,
+            y: 100.0,
+            width: 400.0,
+            height: 300.0,
+        };
+        let projection = project_to_viewport(straddling, right).unwrap();
+        assert_eq!(projection.local.x, -120.0);
+        assert_eq!(projection.local.width, 400.0);
+        assert_eq!(
+            projection.clip,
+            LogicalRect {
+                x: 0.0,
+                y: 100.0,
+                width: 280.0,
+                height: 300.0,
+            }
+        );
+    }
+
+    #[test]
+    fn projection_handles_a_negative_origin_display() {
+        let left = Rect {
+            x: -1_920,
+            y: 180,
+            width: 1_920,
+            height: 1_200,
+        };
+        let surface = LogicalRect {
+            x: -1_900.0,
+            y: 200.0,
+            width: 100.0,
+            height: 100.0,
+        };
+        let projection = project_to_viewport(surface, left).unwrap();
+        assert_eq!(projection.local, LogicalRect { x: 20.0, y: 20.0, ..surface });
+        assert_eq!(projection.clip, projection.local);
+    }
+
+    #[test]
+    fn projection_culls_a_surface_on_another_monitor() {
+        let right = Rect {
+            x: 1_920,
+            y: 0,
+            width: 1_920,
+            height: 1_200,
+        };
+        let elsewhere = LogicalRect {
+            x: 100.0,
+            y: 100.0,
+            width: 400.0,
+            height: 300.0,
+        };
+        assert_eq!(project_to_viewport(elsewhere, right), None);
     }
 
     #[test]
