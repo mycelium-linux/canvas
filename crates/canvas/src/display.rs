@@ -219,6 +219,72 @@ impl ResolvedDisplayTarget {
     }
 }
 
+/// A source-pixel region of a desk-wide image that one display window shows.
+///
+/// Canvas draws one background across the whole occupied desktop, not one copy
+/// per display. With `ContentFit::Cover`, each window must therefore show the
+/// slice of that single image that falls under it. Cropping in source pixels
+/// (rather than re-fitting the image to each window) is what keeps a photograph
+/// continuous across a monitor seam instead of restarting on every screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceCrop {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Compute the source-pixel slice of a `Cover`-fitted desk image seen through
+/// `viewport` (a display frame in desktop coordinates).
+///
+/// Returns `None` when the image or desk is empty, or when the viewport lies
+/// entirely outside the desk. Adjacent viewports share an edge, and both sides
+/// round that shared edge with the same expression, so their crops abut exactly:
+/// no diagonal gap and no double-painted column at a display seam.
+pub fn cover_desk_crop(source_px: [u32; 2], desk: Rect, viewport: Rect) -> Option<SourceCrop> {
+    let source_width = f64::from(source_px[0]);
+    let source_height = f64::from(source_px[1]);
+    let desk_width = f64::from(desk.width);
+    let desk_height = f64::from(desk.height);
+    if source_width <= 0.0
+        || source_height <= 0.0
+        || desk.width == 0
+        || desk.height == 0
+        || viewport.width == 0
+        || viewport.height == 0
+    {
+        return None;
+    }
+
+    // Cover folds the image uniformly until it covers the desk, then centers it.
+    let scale = (desk_width / source_width).max(desk_height / source_height);
+    let rendered_width = source_width * scale;
+    let rendered_height = source_height * scale;
+    let offset_x = (desk_width - rendered_width) / 2.0;
+    let offset_y = (desk_height - rendered_height) / 2.0;
+
+    let left = (f64::from(viewport.x - desk.x) - offset_x) / scale;
+    let top = (f64::from(viewport.y - desk.y) - offset_y) / scale;
+    let right = (f64::from(viewport.x - desk.x) + f64::from(viewport.width) - offset_x) / scale;
+    let bottom = (f64::from(viewport.y - desk.y) + f64::from(viewport.height) - offset_y) / scale;
+
+    let x0 = left.round().clamp(0.0, source_width);
+    let y0 = top.round().clamp(0.0, source_height);
+    let x1 = right.round().clamp(0.0, source_width);
+    let y1 = bottom.round().clamp(0.0, source_height);
+    let width = x1 - x0;
+    let height = y1 - y0;
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    Some(SourceCrop {
+        x: x0 as u32,
+        y: y0 as u32,
+        width: width as u32,
+        height: height as u32,
+    })
+}
+
 fn validate_display(display: &DisplayInfo) -> Result<(), String> {
     if display.id.is_empty()
         || display.id.len() > 128
@@ -331,6 +397,108 @@ mod tests {
                 ..crossing
             }
         );
+    }
+
+    #[test]
+    fn cover_desk_crop_slices_one_image_across_a_seam() {
+        let desk = Rect {
+            x: 0,
+            y: 0,
+            width: 3_840,
+            height: 1_200,
+        };
+        let left = Rect {
+            x: 0,
+            y: 0,
+            width: 1_920,
+            height: 1_200,
+        };
+        let right = Rect { x: 1_920, ..left };
+        let left_crop = cover_desk_crop([3_840, 1_200], desk, left).unwrap();
+        let right_crop = cover_desk_crop([3_840, 1_200], desk, right).unwrap();
+        assert_eq!(
+            left_crop,
+            SourceCrop {
+                x: 0,
+                y: 0,
+                width: 1_920,
+                height: 1_200
+            }
+        );
+        assert_eq!(right_crop.x, left_crop.x + left_crop.width);
+        assert_eq!(right_crop.width, 1_920);
+        assert_eq!(left_crop.width + right_crop.width, 3_840);
+    }
+
+    #[test]
+    fn cover_desk_crop_maps_negative_origin_and_vertical_letterbox() {
+        let desk = Rect {
+            x: -1_920,
+            y: 0,
+            width: 3_840,
+            height: 1_200,
+        };
+        let left = Rect {
+            x: -1_920,
+            y: 0,
+            width: 1_920,
+            height: 1_200,
+        };
+        // A 1.6:1 photo covers a 3.2:1 desk at 2x, so its top and bottom are
+        // cropped equally and the visible slice is the middle 600 source rows.
+        let crop = cover_desk_crop([1_920, 1_200], desk, left).unwrap();
+        assert_eq!(
+            crop,
+            SourceCrop {
+                x: 0,
+                y: 300,
+                width: 960,
+                height: 600
+            }
+        );
+    }
+
+    #[test]
+    fn cover_desk_crop_rounds_a_shared_edge_identically() {
+        let desk = Rect {
+            x: 0,
+            y: 0,
+            width: 1_921,
+            height: 1_080,
+        };
+        let left = Rect {
+            x: 0,
+            width: 640,
+            ..desk
+        };
+        let right = Rect {
+            x: 640,
+            width: 1_281,
+            ..desk
+        };
+        let source = [1_000, 1_000];
+        let left_crop = cover_desk_crop(source, desk, left).unwrap();
+        let right_crop = cover_desk_crop(source, desk, right).unwrap();
+        assert_eq!(left_crop.x + left_crop.width, right_crop.x);
+        assert_eq!(right_crop.x + right_crop.width, 1_000);
+    }
+
+    #[test]
+    fn cover_desk_crop_ignores_a_viewport_off_the_desk() {
+        let desk = Rect {
+            x: 0,
+            y: 0,
+            width: 1_920,
+            height: 1_080,
+        };
+        let far = Rect {
+            x: 9_999,
+            y: 0,
+            width: 1_920,
+            height: 1_080,
+        };
+        assert_eq!(cover_desk_crop([1_920, 1_080], desk, far), None);
+        assert_eq!(cover_desk_crop([0, 0], desk, desk), None);
     }
 
     #[test]

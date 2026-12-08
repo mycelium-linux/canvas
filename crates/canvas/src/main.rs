@@ -9,6 +9,7 @@ use ::canvas::control::{
 };
 use ::canvas::display::{
     DisplayInfo, DisplayRegion, DisplayTarget, DisplayTopology, ResolvedDisplayTarget,
+    cover_desk_crop,
 };
 use ::canvas::hud;
 use ::canvas::interaction::{
@@ -399,6 +400,7 @@ type PageLoadResult = Result<(iced::widget::image::Handle, [u32; 2], MediaPlan),
 struct LoadedBackground {
     asset: AssetRef,
     handle: iced::widget::image::Handle,
+    source_px: [u32; 2],
 }
 
 /// The view change a key press asks for, if any.
@@ -971,6 +973,9 @@ struct App {
     workspace_store_path: PathBuf,
     active_project_workspace: Option<String>,
     background_assets: BTreeMap<String, iced::widget::image::Handle>,
+    /// Source-pixel dimensions of each loaded background, so a multi-display
+    /// desk can crop one image per window instead of re-fitting it per screen.
+    background_sizes: BTreeMap<String, [u32; 2]>,
     events: Vec<String>,
     screensaver_settings: ScreensaverSettings,
     screensaver_clock: screensaver::FrameClock,
@@ -1414,6 +1419,7 @@ impl App {
             active_project_workspace,
             events: store_notes,
             background_assets: BTreeMap::new(),
+            background_sizes: BTreeMap::new(),
             screensaver_settings: ScreensaverSettings::default(),
             screensaver_clock: screensaver::FrameClock::new(
                 ScreensaverSettings::default().max_fps,
@@ -2820,7 +2826,10 @@ impl App {
                 match result {
                     Ok(loaded) => {
                         let sha256 = loaded.asset.sha256.clone();
-                        self.background_assets.insert(sha256.clone(), loaded.handle);
+                        self.background_assets
+                            .insert(sha256.clone(), loaded.handle);
+                        self.background_sizes
+                            .insert(sha256.clone(), loaded.source_px);
                         let background = Background::Image {
                             asset: loaded.asset,
                             fit: BackgroundFit::Cover,
@@ -2836,6 +2845,7 @@ impl App {
                             ),
                             Err(failure) => {
                                 self.background_assets.remove(&sha256);
+                                self.background_sizes.remove(&sha256);
                                 self.fail(pending, failure);
                             }
                         }
@@ -11440,13 +11450,32 @@ impl App {
             match &self.document.background {
                 Background::Image { asset, fit } => {
                     if let Some(handle) = self.background_assets.get(&asset.sha256) {
-                        layers.push(
-                            image_widget(handle.clone())
-                                .width(Length::Fill)
-                                .height(Length::Fill)
-                                .content_fit(background_fit(*fit))
-                                .into(),
-                        );
+                        let mut image = image_widget(handle.clone())
+                            .width(Length::Fill)
+                            .height(Length::Fill);
+                        // One image spans the whole desk. On multiple displays
+                        // each window shows its own slice of that single image;
+                        // re-fitting the image to every window would restart the
+                        // photograph at each monitor and read as cross-rendering.
+                        let sliced = if self.selected_display_ids.len() > 1
+                            && matches!(fit, BackgroundFit::Cover)
+                        {
+                            self.background_sizes.get(&asset.sha256).and_then(|source| {
+                                cover_desk_crop(*source, self.frame, viewport)
+                            })
+                        } else {
+                            None
+                        };
+                        image = match sliced {
+                            Some(crop) => image.content_fit(ContentFit::Fill).crop(Rectangle {
+                                x: crop.x,
+                                y: crop.y,
+                                width: crop.width,
+                                height: crop.height,
+                            }),
+                            None => image.content_fit(background_fit(*fit)),
+                        };
+                        layers.push(image.into());
                     }
                 }
                 Background::Shader { shader_id, .. } => layers.push(screensaver::view_in(
@@ -13428,7 +13457,7 @@ fn load_background(path: PathBuf) -> Result<LoadedBackground, Failure> {
         )));
     }
     let sha256 = hash_file(&path)?;
-    let (handle, media_type, _) = decode_image(&path)?;
+    let (handle, media_type, source_px) = decode_image(&path)?;
     Ok(LoadedBackground {
         asset: AssetRef {
             sha256,
@@ -13436,6 +13465,7 @@ fn load_background(path: PathBuf) -> Result<LoadedBackground, Failure> {
             byte_length: metadata.len(),
         },
         handle,
+        source_px,
     })
 }
 
