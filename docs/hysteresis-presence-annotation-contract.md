@@ -130,20 +130,28 @@ separate annotation database is created by Canvas.
 
 ### Records keys (proposal for the runtime lane)
 
-- `soil:annotations:thread:<annotation_id>` — authoritative thread/status.
-- `soil:annotations:reply:<annotation_id>:<reply_id>` — append-only replies.
-- `soil:annotations:share:<annotation_id>:<principal_id>` — scoped share/ACL.
-- `soil:annotations:index:<desktop>/<project>/<resource_kind>/<resource_id>` —
-  bounded resource index.
-- `soil:annotations:event:<annotation_id>:<sequence>` — outbox/audit event.
+The site-editor lane's current contract uses the shared key prefix
+`annotations/<desktop>/<project>/<kind>/<resource_id>/...`:
 
-Until the runtime lane ships the WIT and Records ACL schema, Canvas exposes only
-the routing/dashboard projection and refuses to claim a live annotation store.
+- `annotations/<scope>/thread/<annotation_id>` — authoritative thread/status.
+- `annotations/<scope>/reply/<annotation_id>:<reply_id>` — append-only replies.
+- `annotations/<scope>/share/<annotation_id>:<principal_id>` — scoped share/ACL.
+- `annotations/<scope>/index` — bounded resource index.
+- `annotations/<scope>/event/<annotation_id>:<sequence>` — outbox/audit event.
+
+The typed substrate is implemented in Canvas. Until the runtime lane ships the
+WIT and Records ACL persistence, Canvas refuses to claim a live annotation store;
+it has no database, transport or publish authority of its own.
 
 ## What Canvas delivers now
 
 - `canvas-core/src/hysteresis.rs` — scope, agent registry, presence routing,
   explicit/pin precedence, refusals, dashboard projection, `AgentSelection`.
+- `canvas-core/src/annotations.rs` — the typed Canvas-side annotation substrate:
+  `fpl.resource-ref@1`, annotation/thread/reply/share/assignment payloads,
+  idempotency and revision CAS, inherited+explicit ACL decisions, no-escalation
+  share validation, and an uncertainty rule that turns a weak re-anchor into an
+  orphan rather than moving it silently.
 - `canvas-workspace/src/dashboard.rs` — shared `SharedViewDocument` adapter with
   explicit `NoData` reasons, no fabricated values.
 - `canvas-workspace/src/bin/canvas-hysteresis.rs` — owner-context renderer.

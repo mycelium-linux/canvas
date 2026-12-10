@@ -8,6 +8,7 @@ use std::{
 };
 
 pub use coherence_tokens;
+pub mod annotations;
 pub mod appearance;
 pub mod boot_budget;
 pub mod chunk;

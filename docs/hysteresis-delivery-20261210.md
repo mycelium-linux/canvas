@@ -32,10 +32,17 @@ Commit: see this file's commit in the branch.
     `theseus.agent.v1` and `theseus.completion.v1` / transition records;
   - maps only fields the records carry; no invented project, resource, agent,
     presence or note.
+- `canvas-core/src/annotations.rs`
+  - typed Canvas-side substrate for the single proposed
+    `soil:annotations@0.1.0` contract: annotation/thread/reply/share/assignment
+    payloads, idempotency + revision CAS, inherited and explicit ACL decisions,
+    no-escalation share validation, revoked/expired denial, and weak re-anchor
+    becoming an explicit orphan. No database or publish authority.
 - `docs/hysteresis-presence-annotation-contract.md`
   - coordinated `fpl.resource-ref@1`, `fpl.agent-selection@1`,
-    `fpl.margin.tab-intent@1`, and the proposed shared `soil:annotations@0.1.0`
-    WIT / Records keys. No second annotation database.
+    `fpl.margin.tab-intent@1`, and the shared `soil:annotations@0.1.0` WIT /
+    `annotations/<desktop>/<project>/<kind>/<resource_id>/...` Records keys.
+    No second annotation database.
 
 ## Actual data used for the screenshots
 
@@ -76,7 +83,7 @@ headless browser mock.
 
 ```
 cargo test -p canvas-core --lib
-# 183 passed; 0 failed
+# 191 passed; 0 failed
 
 cargo test -p canvas-workspace --lib
 # 93 passed; 0 failed; 1 ignored
