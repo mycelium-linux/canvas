@@ -5,15 +5,23 @@
 //! `SharedViewDocument` every other operational view uses. It does not add a
 //! second data path, and it never writes a value the model did not observe.
 //!
-//! An unavailable source becomes `WidgetDataState::NoData` with the reason in
-//! `WidgetData::detail`; it never becomes a zero, a demo row, or a spinner that
-//! implies a request is in flight.
+//! Attention is right-sized by scope:
+//!
+//! - Mission Control: exceptions and decisions.
+//! - Desktop: executive outcomes and real KPIs.
+//! - Project: milestones and dependencies.
+//! - Resource: detailed logs, diffs and notes.
+//!
+//! Every scope uses the same responsive normalized grid and generous gaps.
+//! Missing sources become `WidgetDataState::NoData` with the exact reason; they
+//! never become a zero, a demo row, or a spinner that implies a request.
 
 use crate::Result;
 use crate::view::{LayoutPolicy, PlacedWidget, SharedViewDocument, ViewRect};
 use canvas_core::hysteresis::{
-    AgentSnapshot, Availability, Dashboard, DashboardEvent, EventLevel, NoteRef, Observed, Refusal,
-    ResourceRef, RouteReason, RoutingOutcome,
+    AttentionItem, AttentionScope, Dashboard, DashboardEvent, Dependency, DiffRef, EventLevel, Kpi,
+    LogEntry, MetricState, Milestone, MilestoneState, NoteRef, Observed, Refusal, ResourceRef,
+    RouteReason, RoutingOutcome,
 };
 use canvas_widgets::{
     EventEntry, NodeSummaryItem, Provenance, RichCardFormat, StatusLevel, WidgetChrome, WidgetData,
@@ -21,197 +29,46 @@ use canvas_widgets::{
 };
 use std::collections::BTreeMap;
 
+pub const MISSION_CONTROL_ID: &str = "hysteresis-mission-control";
 pub const DESKTOP_ID: &str = "hysteresis-desktop";
 pub const PROJECT_ID: &str = "hysteresis-project";
 pub const RESOURCE_ID: &str = "hysteresis-resource";
 
-/// Build the default Desktop/Project dashboard view. `notes` are canonical
-/// resource references; pass an unavailable `Observed` when the owner has not
-/// supplied them.
-pub fn view(dashboard: &Dashboard, notes: Observed<Vec<NoteRef>>) -> Result<SharedViewDocument> {
-    let id = match (dashboard.is_desktop(), dashboard.is_project()) {
-        (true, _) => DESKTOP_ID,
-        (false, true) => PROJECT_ID,
-        (false, false) => RESOURCE_ID,
+/// Build the view for the scope the model names. Notes and every other detail
+/// live in `Dashboard::content`; this function has no side channel.
+pub fn view(dashboard: &Dashboard) -> Result<SharedViewDocument> {
+    let id = match dashboard.attention_scope {
+        AttentionScope::MissionControl => MISSION_CONTROL_ID,
+        AttentionScope::Desktop => DESKTOP_ID,
+        AttentionScope::Project => PROJECT_ID,
+        AttentionScope::Resource => RESOURCE_ID,
     };
     let scope_title = scope_title(dashboard);
-
     let mut widgets = BTreeMap::new();
+
     widgets.insert(
         "presence-route".to_string(),
         placed(
-            WidgetSpec {
-                schema_version: 2,
-                id: "presence-route".into(),
-                kind: WidgetKind::RichCard {
-                    title: "Presence route".into(),
-                    format: RichCardFormat::Markdown,
-                    body: route_body(dashboard),
-                    language: None,
-                    citations: Vec::new(),
-                },
-                theme: None,
-                refresh_ms: Some(2_000),
-                chrome: WidgetChrome::Auto,
-                data: WidgetData {
-                    state: WidgetDataState::Ready,
-                    source: Some("snapshot:canvas/presence-routing".into()),
-                    observed_at: Some(dashboard.generated_at_ms.to_string()),
-                    window: Some("current".into()),
-                    detail: None,
-                    provenance: Provenance::Live,
-                },
-            },
+            route_spec(dashboard),
             ViewRect {
                 x: 0.0,
                 y: 0.0,
                 width: 1.0,
-                height: 0.17,
+                height: if dashboard.attention_scope == AttentionScope::Resource {
+                    0.14
+                } else {
+                    0.13
+                },
             },
         ),
     );
 
-    let agent_items = dashboard
-        .agents
-        .value()
-        .map(|agents| agents.iter().map(agent_item).collect::<Vec<_>>())
-        .unwrap_or_default();
-    let agent_data = observed_data(
-        &dashboard.agents,
-        "soil:agents",
-        dashboard.generated_at_ms,
-        "No canonical agent registry observation; no agent rows are shown.",
-    );
-    widgets.insert(
-        "agents".to_string(),
-        placed(
-            WidgetSpec {
-                schema_version: 2,
-                id: "agents".into(),
-                kind: WidgetKind::StatusList {
-                    title: format!("Agents · {scope_title}"),
-                    nodes: agent_items,
-                },
-                theme: None,
-                refresh_ms: Some(2_000),
-                chrome: WidgetChrome::Auto,
-                data: agent_data,
-            },
-            ViewRect {
-                x: 0.0,
-                y: 0.19,
-                width: 0.5,
-                height: 0.47,
-            },
-        ),
-    );
-
-    let resource_items = dashboard
-        .resources
-        .value()
-        .map(|resources| resources.iter().map(resource_item).collect::<Vec<_>>())
-        .unwrap_or_default();
-    let resource_data = observed_data(
-        &dashboard.resources,
-        "alfalfa:resources",
-        dashboard.generated_at_ms,
-        "No canonical resource context observed; no resource rows are shown.",
-    );
-    widgets.insert(
-        "resources".to_string(),
-        placed(
-            WidgetSpec {
-                schema_version: 2,
-                id: "resources".into(),
-                kind: WidgetKind::StatusList {
-                    title: format!("Resources · {scope_title}"),
-                    nodes: resource_items,
-                },
-                theme: None,
-                refresh_ms: Some(30_000),
-                chrome: WidgetChrome::Auto,
-                data: resource_data,
-            },
-            ViewRect {
-                x: 0.5,
-                y: 0.19,
-                width: 0.5,
-                height: 0.47,
-            },
-        ),
-    );
-
-    let note_items = notes
-        .value()
-        .map(|notes| notes.iter().map(note_item).collect::<Vec<_>>())
-        .unwrap_or_default();
-    let note_data = observed_data(
-        &notes,
-        "records:notes",
-        dashboard.generated_at_ms,
-        "No canonical notes observed; this is not an empty notebook.",
-    );
-    widgets.insert(
-        "notes".to_string(),
-        placed(
-            WidgetSpec {
-                schema_version: 2,
-                id: "notes".into(),
-                kind: WidgetKind::StatusList {
-                    title: format!("Notes · {scope_title}"),
-                    nodes: note_items,
-                },
-                theme: None,
-                refresh_ms: Some(30_000),
-                chrome: WidgetChrome::Auto,
-                data: note_data,
-            },
-            ViewRect {
-                x: 0.0,
-                y: 0.68,
-                width: 0.5,
-                height: 0.32,
-            },
-        ),
-    );
-
-    let activity_entries = dashboard
-        .activity
-        .value()
-        .map(|events| events.iter().map(event_entry).collect::<Vec<_>>())
-        .unwrap_or_default();
-    let activity_data = observed_data(
-        &dashboard.activity,
-        "unibus:activity",
-        dashboard.generated_at_ms,
-        "No activity source observed; no decisions or progress are invented.",
-    );
-    widgets.insert(
-        "activity".to_string(),
-        placed(
-            WidgetSpec {
-                schema_version: 2,
-                id: "activity".into(),
-                kind: WidgetKind::EventLog {
-                    title: "Decisions and progress".into(),
-                    entries: activity_entries,
-                    query: None,
-                    paused: false,
-                    follow: true,
-                },
-                theme: None,
-                refresh_ms: Some(5_000),
-                chrome: WidgetChrome::Auto,
-                data: activity_data,
-            },
-            ViewRect {
-                x: 0.5,
-                y: 0.68,
-                width: 0.5,
-                height: 0.32,
-            },
-        ),
-    );
+    match dashboard.attention_scope {
+        AttentionScope::MissionControl => mission_control(dashboard, &scope_title, &mut widgets),
+        AttentionScope::Desktop => desktop(dashboard, &scope_title, &mut widgets),
+        AttentionScope::Project => project(dashboard, &scope_title, &mut widgets),
+        AttentionScope::Resource => resource(dashboard, &scope_title, &mut widgets),
+    }
 
     let document = SharedViewDocument {
         schema_version: 1,
@@ -229,8 +86,408 @@ pub fn view(dashboard: &Dashboard, notes: Observed<Vec<NoteRef>>) -> Result<Shar
     Ok(document)
 }
 
+fn mission_control(
+    dashboard: &Dashboard,
+    scope_title: &str,
+    widgets: &mut BTreeMap<String, PlacedWidget>,
+) {
+    widgets.insert(
+        "exceptions".into(),
+        placed(
+            status_list_spec(
+                "exceptions",
+                "Strategic exceptions",
+                &dashboard.content.exceptions,
+                "records:exceptions",
+                "No strategic exception source observed; nothing is invented.",
+                attention_items,
+                5_000,
+            ),
+            ViewRect {
+                x: 0.0,
+                y: 0.16,
+                width: 0.5,
+                height: 0.38,
+            },
+        ),
+    );
+    widgets.insert(
+        "decisions".into(),
+        placed(
+            event_log_spec(
+                "decisions",
+                "Decisions",
+                &dashboard.activity,
+                "records:decisions",
+                "No decision source observed; no decision is invented.",
+            ),
+            ViewRect {
+                x: 0.5,
+                y: 0.16,
+                width: 0.5,
+                height: 0.38,
+            },
+        ),
+    );
+    widgets.insert(
+        "scope-summary".into(),
+        placed(
+            summary_spec(dashboard, scope_title),
+            ViewRect {
+                x: 0.0,
+                y: 0.56,
+                width: 1.0,
+                height: 0.42,
+            },
+        ),
+    );
+}
+
+fn desktop(dashboard: &Dashboard, scope_title: &str, widgets: &mut BTreeMap<String, PlacedWidget>) {
+    widgets.insert(
+        "outcomes".into(),
+        placed(
+            status_list_spec(
+                "outcomes",
+                "Executive outcomes",
+                &dashboard.content.outcomes,
+                "records:outcomes",
+                "No executive outcome source observed; no outcome is invented.",
+                attention_items,
+                10_000,
+            ),
+            ViewRect {
+                x: 0.0,
+                y: 0.16,
+                width: 0.5,
+                height: 0.38,
+            },
+        ),
+    );
+    widgets.insert(
+        "kpis".into(),
+        placed(
+            status_list_spec(
+                "kpis",
+                "KPIs",
+                &dashboard.content.kpis,
+                "records:kpis",
+                "No KPI source observed; no value is shown as zero.",
+                kpi_items,
+                10_000,
+            ),
+            ViewRect {
+                x: 0.5,
+                y: 0.16,
+                width: 0.5,
+                height: 0.38,
+            },
+        ),
+    );
+    widgets.insert(
+        "scope-summary".into(),
+        placed(
+            summary_spec(dashboard, scope_title),
+            ViewRect {
+                x: 0.0,
+                y: 0.56,
+                width: 1.0,
+                height: 0.42,
+            },
+        ),
+    );
+}
+
+fn project(dashboard: &Dashboard, scope_title: &str, widgets: &mut BTreeMap<String, PlacedWidget>) {
+    widgets.insert(
+        "milestones".into(),
+        placed(
+            status_list_spec(
+                "milestones",
+                "Milestones",
+                &dashboard.content.milestones,
+                "records:milestones",
+                "No milestone source observed; no milestone is invented.",
+                milestone_items,
+                10_000,
+            ),
+            ViewRect {
+                x: 0.0,
+                y: 0.16,
+                width: 0.5,
+                height: 0.36,
+            },
+        ),
+    );
+    widgets.insert(
+        "dependencies".into(),
+        placed(
+            status_list_spec(
+                "dependencies",
+                "Dependencies",
+                &dashboard.content.dependencies,
+                "records:dependencies",
+                "No dependency source observed; no dependency is invented.",
+                dependency_items,
+                10_000,
+            ),
+            ViewRect {
+                x: 0.5,
+                y: 0.16,
+                width: 0.5,
+                height: 0.36,
+            },
+        ),
+    );
+    widgets.insert(
+        "resources".into(),
+        placed(
+            status_list_spec(
+                "resources",
+                &format!("Work items · {scope_title}"),
+                &dashboard.resources,
+                "theseus:director-sprint",
+                "No canonical resource context observed; no work item is shown.",
+                resource_item,
+                30_000,
+            ),
+            ViewRect {
+                x: 0.0,
+                y: 0.54,
+                width: 0.5,
+                height: 0.44,
+            },
+        ),
+    );
+    widgets.insert(
+        "scope-summary".into(),
+        placed(
+            summary_spec(dashboard, scope_title),
+            ViewRect {
+                x: 0.5,
+                y: 0.54,
+                width: 0.5,
+                height: 0.44,
+            },
+        ),
+    );
+}
+
+fn resource(
+    dashboard: &Dashboard,
+    scope_title: &str,
+    widgets: &mut BTreeMap<String, PlacedWidget>,
+) {
+    widgets.insert(
+        "logs".into(),
+        placed(
+            event_log_from_logs(dashboard),
+            ViewRect {
+                x: 0.0,
+                y: 0.16,
+                width: 0.5,
+                height: 0.42,
+            },
+        ),
+    );
+    widgets.insert(
+        "diffs".into(),
+        placed(
+            status_list_spec(
+                "diffs",
+                "Diffs and evidence",
+                &dashboard.content.diffs,
+                "vfs:evidence",
+                "No diff/evidence source observed; no change is claimed.",
+                diff_items,
+                15_000,
+            ),
+            ViewRect {
+                x: 0.5,
+                y: 0.16,
+                width: 0.5,
+                height: 0.42,
+            },
+        ),
+    );
+    widgets.insert(
+        "notes".into(),
+        placed(
+            status_list_spec(
+                "notes",
+                &format!("Notes · {scope_title}"),
+                &dashboard.content.notes,
+                "records:notes",
+                "No canonical notes observed; this is not an empty notebook.",
+                note_item,
+                30_000,
+            ),
+            ViewRect {
+                x: 0.0,
+                y: 0.60,
+                width: 1.0,
+                height: 0.38,
+            },
+        ),
+    );
+}
+
 fn placed(spec: WidgetSpec, rect: ViewRect) -> PlacedWidget {
     PlacedWidget { spec, rect }
+}
+
+fn spec(id: &str, kind: WidgetKind, data: WidgetData, refresh_ms: Option<u64>) -> WidgetSpec {
+    WidgetSpec {
+        schema_version: 2,
+        id: id.into(),
+        kind,
+        theme: None,
+        refresh_ms,
+        chrome: WidgetChrome::Auto,
+        data,
+    }
+}
+
+fn route_spec(dashboard: &Dashboard) -> WidgetSpec {
+    spec(
+        "presence-route",
+        WidgetKind::RichCard {
+            title: "Presence route".into(),
+            format: RichCardFormat::Markdown,
+            body: route_body(dashboard),
+            language: None,
+            citations: Vec::new(),
+        },
+        WidgetData {
+            state: WidgetDataState::Ready,
+            source: Some("snapshot:canvas/presence-routing".into()),
+            observed_at: Some(dashboard.generated_at_ms.to_string()),
+            window: Some("current".into()),
+            detail: None,
+            provenance: Provenance::Live,
+        },
+        Some(2_000),
+    )
+}
+
+fn status_list_spec<T>(
+    id: &str,
+    title: &str,
+    observed: &Observed<Vec<T>>,
+    source: &str,
+    unavailable_detail: &str,
+    map: fn(&T) -> NodeSummaryItem,
+    refresh_ms: u64,
+) -> WidgetSpec {
+    let nodes = observed
+        .value()
+        .map(|items| items.iter().map(map).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let data = observed_data(observed, source, unavailable_detail);
+    spec(
+        id,
+        WidgetKind::StatusList {
+            title: title.into(),
+            nodes,
+        },
+        data,
+        Some(refresh_ms),
+    )
+}
+
+fn event_log_spec(
+    id: &str,
+    title: &str,
+    observed: &Observed<Vec<DashboardEvent>>,
+    source: &str,
+    unavailable_detail: &str,
+) -> WidgetSpec {
+    let entries = observed
+        .value()
+        .map(|events| events.iter().map(event_entry).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let data = observed_data(observed, source, unavailable_detail);
+    spec(
+        id,
+        WidgetKind::EventLog {
+            title: title.into(),
+            entries,
+            query: None,
+            paused: false,
+            follow: true,
+        },
+        data,
+        Some(5_000),
+    )
+}
+
+fn event_log_from_logs(dashboard: &Dashboard) -> WidgetSpec {
+    let entries = dashboard
+        .content
+        .logs
+        .value()
+        .map(|logs| logs.iter().map(log_entry).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let data = observed_data(
+        &dashboard.content.logs,
+        "theseus:turns",
+        "No resource log source observed; no transcript is invented.",
+    );
+    spec(
+        "logs",
+        WidgetKind::EventLog {
+            title: "Logs".into(),
+            entries,
+            query: None,
+            paused: false,
+            follow: true,
+        },
+        data,
+        Some(5_000),
+    )
+}
+
+fn summary_spec(dashboard: &Dashboard, scope_title: &str) -> WidgetSpec {
+    let agents = dashboard.agents.value().map_or(0, Vec::len);
+    let resources = dashboard.resources.value().map_or(0, Vec::len);
+    let body = format!(
+        "Scope: {scope_title}\nAgents observed: {agents}\nResources observed: {resources}\n\n{}\n{} narrower detail row(s) remain available in a deeper scope.",
+        dashboard.disclosure.summary, dashboard.disclosure.collapsed
+    );
+    spec(
+        "scope-summary",
+        WidgetKind::RichCard {
+            title: "Scope summary".into(),
+            format: RichCardFormat::Markdown,
+            body,
+            language: None,
+            citations: Vec::new(),
+        },
+        WidgetData {
+            state: WidgetDataState::Ready,
+            source: Some("snapshot:canvas/hysteresis-scope".into()),
+            observed_at: Some(dashboard.generated_at_ms.to_string()),
+            window: Some("current".into()),
+            detail: None,
+            provenance: Provenance::Live,
+        },
+        Some(30_000),
+    )
+}
+
+fn clip(text: String) -> Option<String> {
+    const MAX: usize = 128;
+    if text.len() <= MAX {
+        return Some(text);
+    }
+    let mut end = 0;
+    for (index, character) in text.char_indices() {
+        if index + character.len_utf8() > MAX - 3 {
+            break;
+        }
+        end = index + character.len_utf8();
+    }
+    Some(format!("{}…", &text[..end]))
 }
 
 fn scope_title(dashboard: &Dashboard) -> String {
@@ -292,30 +549,6 @@ fn refusal_text(refusal: &Refusal) -> String {
     }
 }
 
-fn agent_item(agent: &AgentSnapshot) -> NodeSummaryItem {
-    let (state, detail) = match &agent.state {
-        Availability::Available if agent.stale => (
-            StatusLevel::Warning,
-            format!("{:?} · stale observation", agent.role),
-        ),
-        Availability::Available => (StatusLevel::Good, format!("{:?} · available", agent.role)),
-        Availability::Unavailable { reason } => (
-            StatusLevel::Neutral,
-            format!("{:?} · unavailable: {reason}", agent.role),
-        ),
-    };
-    let session = agent
-        .session
-        .as_deref()
-        .map(|session| format!(" · session {session}"))
-        .unwrap_or_default();
-    NodeSummaryItem {
-        label: agent.id.clone(),
-        state,
-        detail: Some(format!("{detail}{session}")),
-    }
-}
-
 fn resource_item(resource: &ResourceRef) -> NodeSummaryItem {
     let revision = resource
         .revision
@@ -329,9 +562,116 @@ fn resource_item(resource: &ResourceRef) -> NodeSummaryItem {
     NodeSummaryItem {
         label: resource.title.clone(),
         state: StatusLevel::Neutral,
-        detail: Some(format!(
+        detail: clip(format!(
             "{} · {}{revision}{content}",
             resource.resource_kind, resource.id
+        )),
+    }
+}
+
+fn attention_items(item: &AttentionItem) -> NodeSummaryItem {
+    NodeSummaryItem {
+        label: item.title.clone(),
+        state: level(item.level),
+        detail: clip(format!(
+            "{} · {} · {}",
+            item.id,
+            item.source,
+            item.detail.clone().unwrap_or_default()
+        )),
+    }
+}
+
+fn kpi_items(kpi: &Kpi) -> NodeSummaryItem {
+    let value = match (kpi.state, kpi.value) {
+        (MetricState::Observed, Some(value)) => {
+            format!("{value}{}", kpi.unit.as_deref().unwrap_or(""))
+        }
+        (MetricState::Stale, Some(value)) => {
+            format!("{value}{} (stale)", kpi.unit.as_deref().unwrap_or(""))
+        }
+        (_, _) => "No observed value".into(),
+    };
+    NodeSummaryItem {
+        label: kpi.label.clone(),
+        state: match kpi.state {
+            MetricState::Observed => StatusLevel::Good,
+            MetricState::Stale => StatusLevel::Warning,
+            MetricState::Unavailable => StatusLevel::Neutral,
+        },
+        detail: clip(format!("{value} · {}", kpi.source)),
+    }
+}
+
+fn milestone_items(milestone: &Milestone) -> NodeSummaryItem {
+    let state = match milestone.state {
+        MilestoneState::Done => StatusLevel::Good,
+        MilestoneState::Active => StatusLevel::Neutral,
+        MilestoneState::Blocked => StatusLevel::Warning,
+        MilestoneState::Pending | MilestoneState::Unknown => StatusLevel::Neutral,
+    };
+    NodeSummaryItem {
+        label: milestone.title.clone(),
+        state,
+        detail: clip(format!(
+            "{} · {:?}{}",
+            milestone.id,
+            milestone.state,
+            milestone
+                .detail
+                .as_deref()
+                .map(|detail| format!(" · {detail}"))
+                .unwrap_or_default()
+        )),
+    }
+}
+
+fn dependency_items(dependency: &Dependency) -> NodeSummaryItem {
+    let state = match dependency.state {
+        canvas_core::hysteresis::DependencyState::Satisfied => StatusLevel::Good,
+        canvas_core::hysteresis::DependencyState::Blocked => StatusLevel::Warning,
+        canvas_core::hysteresis::DependencyState::Pending
+        | canvas_core::hysteresis::DependencyState::Unknown => StatusLevel::Neutral,
+    };
+    NodeSummaryItem {
+        label: dependency.title.clone(),
+        state,
+        detail: clip(format!(
+            "{} · {} · {:?}{}",
+            dependency.kind,
+            dependency.id,
+            dependency.state,
+            dependency
+                .detail
+                .as_deref()
+                .map(|detail| format!(" · {detail}"))
+                .unwrap_or_default()
+        )),
+    }
+}
+
+fn diff_items(diff: &DiffRef) -> NodeSummaryItem {
+    let revision = diff
+        .revision
+        .map(|revision| format!(" · rev {revision}"))
+        .unwrap_or_default();
+    let content = diff
+        .content_id
+        .as_deref()
+        .map(|content_id| format!(" · {content_id}"))
+        .unwrap_or_default();
+    NodeSummaryItem {
+        label: diff.title.clone(),
+        state: StatusLevel::Neutral,
+        detail: clip(format!(
+            "{}{}{}{}",
+            diff.id,
+            revision,
+            content,
+            diff.summary
+                .as_deref()
+                .map(|summary| format!(" · {summary}"))
+                .unwrap_or_default()
         )),
     }
 }
@@ -350,7 +690,7 @@ fn note_item(note: &NoteRef) -> NodeSummaryItem {
     NodeSummaryItem {
         label: note.title.clone(),
         state: StatusLevel::Neutral,
-        detail: Some(format!("{}{revision}{author}", note.id)),
+        detail: clip(format!("{}{revision}{author}", note.id)),
     }
 }
 
@@ -358,21 +698,28 @@ fn event_entry(event: &DashboardEvent) -> EventEntry {
     EventEntry {
         timestamp: event.at_ms.to_string(),
         message: event.message.clone(),
-        level: match event.level {
-            EventLevel::Neutral => StatusLevel::Neutral,
-            EventLevel::Good => StatusLevel::Good,
-            EventLevel::Warning => StatusLevel::Warning,
-            EventLevel::Critical => StatusLevel::Critical,
-        },
+        level: level(event.level),
     }
 }
 
-fn observed_data<T>(
-    observed: &Observed<T>,
-    source: &str,
-    observed_at_ms: u64,
-    unavailable_detail: &str,
-) -> WidgetData {
+fn log_entry(log: &LogEntry) -> EventEntry {
+    EventEntry {
+        timestamp: log.at_ms.to_string(),
+        message: log.message.clone(),
+        level: level(log.level),
+    }
+}
+
+fn level(level: EventLevel) -> StatusLevel {
+    match level {
+        EventLevel::Neutral => StatusLevel::Neutral,
+        EventLevel::Good => StatusLevel::Good,
+        EventLevel::Warning => StatusLevel::Warning,
+        EventLevel::Critical => StatusLevel::Critical,
+    }
+}
+
+fn observed_data<T>(observed: &Observed<T>, source: &str, unavailable_detail: &str) -> WidgetData {
     match observed {
         Observed::Observed {
             source: observed_source,
@@ -391,7 +738,7 @@ fn observed_data<T>(
         Observed::Unavailable { reason } => WidgetData {
             state: WidgetDataState::NoData,
             source: Some(format!("snapshot:{source}")),
-            observed_at: Some(observed_at_ms.to_string()),
+            observed_at: None,
             window: Some("current".into()),
             detail: Some(format!("{unavailable_detail} ({reason})")),
             provenance: Provenance::Live,
@@ -403,8 +750,10 @@ fn observed_data<T>(
 mod tests {
     use super::*;
     use canvas_core::hysteresis::{
-        Agent, AgentRegistry, AgentRole, Channel, Dashboard, MIN_PRESENCE_CONFIDENCE, Observed,
-        PresenceObservation, RoutingRequest, Scope, route,
+        Agent, AgentRegistry, AgentRole, AttentionItem, Availability, Channel, Dashboard,
+        Dependency, DependencyState, DiffRef, Disclosure, EventLevel, Kpi, LogEntry,
+        MIN_PRESENCE_CONFIDENCE, MetricState, Milestone, MilestoneState, Observed,
+        PresenceObservation, Scope, ScopeContent, route,
     };
 
     fn scope() -> Scope {
@@ -437,7 +786,7 @@ mod tests {
         };
         let outcome = route(
             registry,
-            &RoutingRequest {
+            &canvas_core::hysteresis::RoutingRequest {
                 scope: scope(),
                 channel: Channel::Chat,
                 explicit: None,
@@ -456,35 +805,204 @@ mod tests {
         .unwrap()
     }
 
+    fn observed_content() -> ScopeContent {
+        ScopeContent {
+            exceptions: Observed::observed(
+                "records:exceptions",
+                1_000,
+                vec![AttentionItem {
+                    id: "exception-1".into(),
+                    title: "Publish denied".into(),
+                    detail: Some("soil:unibus not granted".into()),
+                    level: EventLevel::Critical,
+                    source: "theseus".into(),
+                    observed_at_ms: 1_000,
+                }],
+            ),
+            outcomes: Observed::observed(
+                "records:outcomes",
+                1_000,
+                vec![AttentionItem {
+                    id: "outcome-1".into(),
+                    title: "Accepted 12 tasks".into(),
+                    detail: None,
+                    level: EventLevel::Good,
+                    source: "theseus".into(),
+                    observed_at_ms: 1_000,
+                }],
+            ),
+            kpis: Observed::observed(
+                "records:kpis",
+                1_000,
+                vec![Kpi {
+                    label: "Active workers".into(),
+                    value: Some(3.0),
+                    unit: Some(" workers".into()),
+                    state: MetricState::Observed,
+                    source: "theseus".into(),
+                    observed_at_ms: 1_000,
+                    detail: None,
+                }],
+            ),
+            milestones: Observed::observed(
+                "records:milestones",
+                1_000,
+                vec![Milestone {
+                    id: "m1".into(),
+                    title: "Ship dashboard".into(),
+                    state: MilestoneState::Active,
+                    at_ms: Some(1_000),
+                    detail: None,
+                }],
+            ),
+            dependencies: Observed::observed(
+                "records:dependencies",
+                1_000,
+                vec![Dependency {
+                    id: "d1".into(),
+                    title: "Runtime seam".into(),
+                    kind: "task".into(),
+                    state: DependencyState::Blocked,
+                    detail: Some("waiting on WIT".into()),
+                }],
+            ),
+            logs: Observed::observed(
+                "theseus:turns",
+                1_000,
+                vec![LogEntry {
+                    id: "l1".into(),
+                    at_ms: 1_000,
+                    level: EventLevel::Neutral,
+                    message: "read harness/src/session.soil".into(),
+                }],
+            ),
+            diffs: Observed::observed(
+                "vfs:evidence",
+                1_000,
+                vec![DiffRef {
+                    id: "sha256:abc".into(),
+                    title: "diff".into(),
+                    revision: Some(2),
+                    content_id: Some("blake3:abc".into()),
+                    summary: Some("+84 -0".into()),
+                }],
+            ),
+            notes: Observed::observed(
+                "records:notes",
+                1_000,
+                vec![NoteRef {
+                    id: "n1".into(),
+                    title: "Review note".into(),
+                    revision: Some("r1".into()),
+                    author: Some("avery".into()),
+                }],
+            ),
+        }
+    }
+
     #[test]
     fn an_unobserved_dashboard_is_explicitly_empty_not_fake() {
         let registry = AgentRegistry::default();
-        let document = view(&dashboard(&registry), Observed::unavailable("no notes")).unwrap();
+        let document = view(&dashboard(&registry)).unwrap();
         assert_eq!(document.id, PROJECT_ID);
-        let resources = document.widgets.get("resources").unwrap();
-        assert_eq!(resources.spec.data.state, WidgetDataState::NoData);
-        let agents = document.widgets.get("agents").unwrap();
-        assert_eq!(agents.spec.data.state, WidgetDataState::NoData);
-        let activity = document.widgets.get("activity").unwrap();
-        assert_eq!(activity.spec.data.state, WidgetDataState::NoData);
+        for id in ["milestones", "dependencies", "resources", "scope-summary"] {
+            let widget = document.widgets.get(id).unwrap();
+            if id != "scope-summary" {
+                assert_eq!(widget.spec.data.state, WidgetDataState::NoData, "{id}");
+            }
+        }
         let route = document.widgets.get("presence-route").unwrap();
         assert!(matches!(route.spec.kind, WidgetKind::RichCard { .. }));
     }
 
     #[test]
-    fn an_observed_roster_and_route_are_rendered_as_live_rows() {
+    fn each_scope_has_only_its_right_sized_sections() {
         let registry = AgentRegistry::new(vec![
             agent("director", AgentRole::Project, &["chat", "voice"]),
             agent("desktop", AgentRole::Desktop, &["chat"]),
         ]);
-        let document = view(&dashboard(&registry), Observed::unavailable("no notes")).unwrap();
-        let agents = document.widgets.get("agents").unwrap();
-        assert_eq!(agents.spec.data.state, WidgetDataState::Ready);
-        assert_eq!(agents.spec.data.provenance, Provenance::Live);
-        match &agents.spec.kind {
+        let base = dashboard(&registry);
+        let disclosure = Disclosure {
+            summary: "Project logs and resource diffs are hidden here".into(),
+            collapsed: 9,
+        };
+
+        let mission = view(&base.clone().with_attention(
+            AttentionScope::MissionControl,
+            observed_content(),
+            disclosure.clone(),
+        ))
+        .unwrap();
+        assert_eq!(mission.id, MISSION_CONTROL_ID);
+        assert!(mission.widgets.contains_key("exceptions"));
+        assert!(mission.widgets.contains_key("decisions"));
+        assert!(!mission.widgets.contains_key("logs"));
+
+        let desktop = view(&base.clone().with_attention(
+            AttentionScope::Desktop,
+            observed_content(),
+            disclosure.clone(),
+        ))
+        .unwrap();
+        assert_eq!(desktop.id, DESKTOP_ID);
+        assert!(desktop.widgets.contains_key("outcomes"));
+        assert!(desktop.widgets.contains_key("kpis"));
+        assert!(!desktop.widgets.contains_key("logs"));
+
+        let project = view(&base.clone().with_attention(
+            AttentionScope::Project,
+            observed_content(),
+            disclosure.clone(),
+        ))
+        .unwrap();
+        assert_eq!(project.id, PROJECT_ID);
+        assert!(project.widgets.contains_key("milestones"));
+        assert!(project.widgets.contains_key("dependencies"));
+        assert!(!project.widgets.contains_key("logs"));
+
+        let resource = view(&base.with_attention(
+            AttentionScope::Resource,
+            observed_content(),
+            Disclosure::default(),
+        ))
+        .unwrap();
+        assert_eq!(resource.id, RESOURCE_ID);
+        assert!(resource.widgets.contains_key("logs"));
+        assert!(resource.widgets.contains_key("diffs"));
+        assert!(resource.widgets.contains_key("notes"));
+        assert!(!resource.widgets.contains_key("exceptions"));
+    }
+
+    #[test]
+    fn kpi_without_a_value_is_not_rendered_as_zero() {
+        let registry = AgentRegistry::new(vec![agent("director", AgentRole::Project, &["chat"])]);
+        let mut content = observed_content();
+        content.kpis = Observed::observed(
+            "records:kpis",
+            1_000,
+            vec![Kpi {
+                label: "Spend".into(),
+                value: None,
+                unit: Some("USD".into()),
+                state: MetricState::Unavailable,
+                source: "billing".into(),
+                observed_at_ms: 1_000,
+                detail: Some("not connected".into()),
+            }],
+        );
+        let document = view(&dashboard(&registry).with_attention(
+            AttentionScope::Desktop,
+            content,
+            Disclosure::default(),
+        ))
+        .unwrap();
+        match &document.widgets.get("kpis").unwrap().spec.kind {
             WidgetKind::StatusList { nodes, .. } => {
-                assert_eq!(nodes[0].label, "director");
-                assert_eq!(nodes.len(), 2);
+                assert_eq!(
+                    nodes[0].detail.as_deref(),
+                    Some("No observed value · billing")
+                );
+                assert!(!nodes[0].detail.as_deref().unwrap().contains("0 USD"));
             }
             other => panic!("expected status list, got {other:?}"),
         }

@@ -5,8 +5,8 @@
 //! explicit `Unavailable`, not an empty observed list.
 
 use canvas_core::hysteresis::{
-    Agent, AgentRegistry, Channel, Dashboard, DashboardEvent, ExplicitTarget, NoteRef, Observed,
-    PresenceObservation, ResourceRef, Scope,
+    Agent, AgentRegistry, AttentionScope, Channel, Dashboard, DashboardEvent, Disclosure,
+    ExplicitTarget, Observed, PresenceObservation, ResourceRef, Scope, ScopeContent,
 };
 use canvas_workspace::dashboard;
 use serde::Deserialize;
@@ -31,11 +31,11 @@ struct Input {
     #[serde(default)]
     resources_observed_at_ms: Option<u64>,
     #[serde(default)]
-    notes: Option<Vec<NoteRef>>,
+    attention_scope: Option<AttentionScope>,
     #[serde(default)]
-    notes_source: Option<String>,
+    content: ScopeContent,
     #[serde(default)]
-    notes_observed_at_ms: Option<u64>,
+    disclosure: Disclosure,
     #[serde(default)]
     activity: Option<Vec<DashboardEvent>>,
     #[serde(default)]
@@ -74,6 +74,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|duration| duration.as_millis() as u64)
             .unwrap_or(0)
     });
+    let attention_scope = input.attention_scope.unwrap_or_else(|| {
+        if input.scope.resource_id.is_some() {
+            AttentionScope::Resource
+        } else if input.scope.project_id.is_some() {
+            AttentionScope::Project
+        } else {
+            AttentionScope::Desktop
+        }
+    });
     let registry = AgentRegistry::new(input.agents);
     let outcome = canvas_core::hysteresis::route(
         &registry,
@@ -106,14 +115,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "No activity source observed",
         ),
     )?;
-    let notes = observed(
-        input.notes,
-        input.notes_source,
-        input.notes_observed_at_ms,
-        now_ms,
-        "No canonical notes observed",
-    );
-    let document = dashboard::view(&dashboard, notes)?;
+    let dashboard = dashboard.with_attention(attention_scope, input.content, input.disclosure);
+    let document = dashboard::view(&dashboard)?;
     let output = serde_json::to_string_pretty(&document)?;
     std::io::stdout().lock().write_all(output.as_bytes())?;
     Ok(())

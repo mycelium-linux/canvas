@@ -1,4 +1,4 @@
-# Hysteresis Desktop/Project dashboard + presence routing — delivery
+# Hysteresis scope dashboards + presence routing — delivery
 
 Date: 2026-12-10
 Worker: `canvas-hysteresis-presence-20261210`
@@ -18,10 +18,15 @@ Commit: see this file's commit in the branch.
     scope, missing channel capability, unavailable pinned agent, unknown agent;
   - Desktop/Project dashboard projection with explicit `Observed` vs
     `Unavailable` values;
+  - right-sized attention scopes: Mission Control exceptions/decisions,
+    Desktop outcomes/KPIs, Project milestones/dependencies, Resource
+    logs/diffs/notes, with explicit disclosure counts;
   - `fpl.agent-selection@1` payload (`AgentSelection`, `AgentTrigger`,
     `PinRef`, `MentionRef`).
 - `canvas-workspace/src/dashboard.rs`
   - converts a dashboard projection into a shared `SharedViewDocument`;
+  - emits only the sections owned by the selected attention scope, using the
+    same responsive normalized grid and generous gaps for every scope;
   - unavailable sources become `WidgetDataState::NoData` with the exact reason;
   - `snapshot:` sources create no live binding, so owner-supplied values are
     not silently treated as a stream.
@@ -29,9 +34,12 @@ Commit: see this file's commit in the branch.
   - renders an owner context JSON into the shared view document.
 - `scripts/hysteresis-records-context.py`
   - read-only owner adapter over canonical `theseus.director.sprint.v1`,
-    `theseus.agent.v1` and `theseus.completion.v1` / transition records;
+    `theseus.agent.v1`, `theseus.turn.v1`, `theseus.completion.v1` and
+    `theseus.director.transition.v1` records;
+  - `--attention mission-control|desktop|project|resource` selects the
+    scope-specific projection;
   - maps only fields the records carry; no invented project, resource, agent,
-    presence or note.
+    KPI, presence or note.
 - `canvas-core/src/annotations.rs`
   - typed Canvas-side substrate for the single proposed
     `soil:annotations@0.1.0` contract: annotation/thread/reply/share/assignment
@@ -43,6 +51,12 @@ Commit: see this file's commit in the branch.
     `fpl.margin.tab-intent@1`, and the shared `soil:annotations@0.1.0` WIT /
     `annotations/<desktop>/<project>/<kind>/<resource_id>/...` Records keys.
     No second annotation database.
+- `docs/presence-attention-design.md` and VFS
+  `vfs://fpl/presence-attention-design.md`
+  - founder requirement for readability, right-sized attention, progressive
+    disclosure, whitespace, responsive Mu and no fake metrics.
+  - VFS content id `blake3:7b7cc678e3ce434caa8c0b7a7e4cb7a53741e192aafdd47a207c37bc800a230a`.
+- Marbles epic `mcp-ffe0872feb2be628` updated with the same requirement.
 
 ## Actual data used for the screenshots
 
@@ -62,22 +76,34 @@ Host: `agora-one`. Records root:
 
 ## Screenshots
 
-`docs/screenshots/hysteresis-project-20261210.png`
-- sha256 `3df191f81b0e8662083fcc3656ac39e6fe6056251b717b573918d10bd58bd727`
-- 1920×1080 Canvas window capture.
-- Presence route: explicit mention of `director:mycelium-program`.
-- Seven scoped agents (one Director, six resource workers), six Marbles task
-  resources, six observed transition events, and an explicit notes `No data`.
+All four are real 1920×1080 Canvas window captures from the running native app,
+taken through Canvas's own `screenshot` control command.
+
+`docs/screenshots/hysteresis-mission-control-20261210.png`
+- sha256 `0e1715254d67eae14b48e67f0262720f55ddf1a26a1bcd7e6d89e9ab14528ffc`
+- Strategic exceptions are aggregated by distinct failure (`wake failed ·
+  1227 occurrence(s)`, `running failed · 213 occurrence(s)`), with the real
+  `soil:unibus/publish` denial. Decisions are the observed transition events.
+  Project milestones, dependencies, logs and diffs are explicitly withheld.
 
 `docs/screenshots/hysteresis-desktop-20261210.png`
-- sha256 `8bba86394de9faa4f40debb6a1e1e0590a3dc97b8b985027ebc9519d36f20793`
-- 1920×1080 Canvas window capture.
-- Desktop scope: no presence observed, so the route is refused with
-  `No recipient · no identified presence`; the dashboard still shows the
-  desktop's agents/resources. It does not fabricate a recipient.
+- sha256 `b0252ea4227391d4e5627f7fdafac461afb7ce225086e02d38c5c8d87c71a80d`
+- Executive outcomes are accepted `theseus.completion.v1` tasks. KPIs are real
+  observed counts: active workers, accepted tasks, blocked tasks, queued tasks.
+  No value is zero-filled; the detailed project/resource content is withheld.
 
-Both were captured through the real Canvas `screenshot` control command, not a
-headless browser mock.
+`docs/screenshots/hysteresis-project-20261210.png`
+- sha256 `91f71f0260489f6bc0067c2b2300f6de449d4ab75aea395e2099964e7ba30ccd`
+- Milestones and dependencies come from the sprint queue, completed tasks,
+  `blocked_tasks` and `task_worktrees`. Work items are exact Marbles task ids.
+  Resource logs, diffs and notes are withheld behind the disclosure summary.
+
+`docs/screenshots/hysteresis-resource-20261210.png`
+- sha256 `2ca139d10cae60db7d4aca63f533bb759ef89cd179d4ae2b039fd733a801f184`
+- Detailed scope: readable `theseus.turn.v1` log lines, completion evidence as
+  the diff/evidence reference, and an explicit notes `No data` because no
+  canonical note store is deployed. The route is refused because the selected
+  worker is `done`; Canvas does not fabricate a live recipient.
 
 ## Tests run
 
@@ -86,7 +112,7 @@ cargo test -p canvas-core --lib
 # 191 passed; 0 failed
 
 cargo test -p canvas-workspace --lib
-# 93 passed; 0 failed; 1 ignored
+# 94 passed; 0 failed; 1 ignored
 
 cargo build -p canvas --bin canvas --bin canvasctl --features lua-scenes
 # Finished dev profile
@@ -95,8 +121,9 @@ cargo build -p canvas-workspace --bin canvas-hysteresis
 # Finished dev profile
 ```
 
-The branch was also exercised end to end: the app opened both views with five
-materialized surfaces each, and the screenshot control returned `ok`.
+The branch was exercised end to end: the app opened all four views with four or
+five materialized surfaces each, and the screenshot control returned `ok` for
+every scope.
 
 Local `scripts/cp-server-selftest.sh` could not run because this host has no
 `lua`/`luac` binary; hosted CI installs Lua and runs that selftest. This is a
@@ -105,16 +132,11 @@ tooling gap, not a source failure.
 ## Coordination outcome
 
 The site-editor lane (`pi:agora-one:e64c1a2a`, epic
-`mcp-68c7ac5070365745`) replied with the interface above and confirmed:
-
-- no Surf branch/commit exists from that lane;
-- the native site-editor is blocked on the missing resource-scoped Theseus
-  runtime (no resource id/ACL in session creation, no draft/checkpoint/publish
-  authority, no ACP listener, no Bob/Fab preview adapter);
-- no shared `soil:annotations` WIT or Records ACL schema is deployed.
-
-Canvas therefore exposes the routing/dashboard projection and refuses to claim a
-live annotation store. The annotation contract is recorded for the runtime lane.
+`mcp-68c7ac5070365745`) supplied the shared interface and now has durable
+resource-scoped `theseus.session.v1` / `session-start-scoped` work in its branch.
+The annotation WIT/Records persistence is still not deployed, so Canvas keeps
+the typed substrate and refuses to claim a live annotation store. The contract
+is recorded in `docs/hysteresis-presence-annotation-contract.md`.
 
 ## Not claimed
 

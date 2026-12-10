@@ -599,6 +599,12 @@ pub enum Observed<T> {
     },
 }
 
+impl<T> Default for Observed<T> {
+    fn default() -> Self {
+        Self::unavailable("Not observed")
+    }
+}
+
 impl<T> Observed<T> {
     pub fn observed(source: impl Into<String>, observed_at_ms: u64, value: T) -> Self {
         Self::Observed {
@@ -676,15 +682,175 @@ pub struct AgentSnapshot {
     pub session: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttentionScope {
+    /// Strategic exceptions and decisions. No raw operational detail.
+    MissionControl,
+    /// Executive outcomes and real KPIs. No resource logs.
+    Desktop,
+    /// Operational milestones and dependencies. No raw transcripts.
+    Project,
+    /// Detailed logs, diffs and notes for one resource.
+    Resource,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttentionItem {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub detail: Option<String>,
+    pub level: EventLevel,
+    pub source: String,
+    pub observed_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MetricState {
+    Observed,
+    Stale,
+    Unavailable,
+}
+
+/// One real KPI. `value` is only present when the owner observed it; there is no
+/// zero-filled or demo value. `unit` is part of the claim, not decoration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Kpi {
+    pub label: String,
+    pub value: Option<f64>,
+    #[serde(default)]
+    pub unit: Option<String>,
+    pub state: MetricState,
+    pub source: String,
+    pub observed_at_ms: u64,
+    #[serde(default)]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MilestoneState {
+    Done,
+    Active,
+    Blocked,
+    Pending,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Milestone {
+    pub id: String,
+    pub title: String,
+    pub state: MilestoneState,
+    #[serde(default)]
+    pub at_ms: Option<u64>,
+    #[serde(default)]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DependencyState {
+    Satisfied,
+    Blocked,
+    Pending,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dependency {
+    pub id: String,
+    pub title: String,
+    pub kind: String,
+    pub state: DependencyState,
+    #[serde(default)]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogEntry {
+    pub id: String,
+    pub at_ms: u64,
+    pub level: EventLevel,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiffRef {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub revision: Option<u64>,
+    #[serde(default)]
+    pub content_id: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Disclosure {
+    /// A short statement of what is intentionally withheld at this scope.
+    pub summary: String,
+    /// Number of detail rows available in a narrower scope.
+    #[serde(default)]
+    pub collapsed: usize,
+}
+
+impl Default for Disclosure {
+    fn default() -> Self {
+        Self {
+            summary: "No narrower detail was observed".into(),
+            collapsed: 0,
+        }
+    }
+}
+
+/// Scope-specific content. Every field is `Observed` so a missing source is a
+/// visible `Unavailable`, never an empty-looking successful response.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScopeContent {
+    #[serde(default)]
+    pub exceptions: Observed<Vec<AttentionItem>>,
+    #[serde(default)]
+    pub outcomes: Observed<Vec<AttentionItem>>,
+    #[serde(default)]
+    pub kpis: Observed<Vec<Kpi>>,
+    #[serde(default)]
+    pub milestones: Observed<Vec<Milestone>>,
+    #[serde(default)]
+    pub dependencies: Observed<Vec<Dependency>>,
+    #[serde(default)]
+    pub logs: Observed<Vec<LogEntry>>,
+    #[serde(default)]
+    pub diffs: Observed<Vec<DiffRef>>,
+    #[serde(default)]
+    pub notes: Observed<Vec<NoteRef>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dashboard {
     pub scope: Scope,
+    pub attention_scope: AttentionScope,
     pub generated_at_ms: u64,
     pub resources: Observed<Vec<ResourceRef>>,
     pub agents: Observed<Vec<AgentSnapshot>>,
     pub route: RoutingOutcome,
     pub activity: Observed<Vec<DashboardEvent>>,
+    #[serde(default)]
+    pub content: ScopeContent,
+    #[serde(default)]
+    pub disclosure: Disclosure,
 }
 
 impl Dashboard {
@@ -742,14 +908,40 @@ impl Dashboard {
             Observed::observed("soil:agents", now_ms, snapshots)
         };
 
+        let attention_scope = if scope.resource_id.is_some() {
+            AttentionScope::Resource
+        } else if scope.project_id.is_some() {
+            AttentionScope::Project
+        } else {
+            AttentionScope::Desktop
+        };
+
         Ok(Self {
             scope,
+            attention_scope,
             generated_at_ms: now_ms,
             resources,
             agents,
             route,
             activity,
+            content: ScopeContent::default(),
+            disclosure: Disclosure::default(),
         })
+    }
+
+    /// Attach the scope-specific projection. The caller chooses the scope
+    /// explicitly so an adapter can present Mission Control even when the
+    /// canonical resource scope is narrower.
+    pub fn with_attention(
+        mut self,
+        attention_scope: AttentionScope,
+        content: ScopeContent,
+        disclosure: Disclosure,
+    ) -> Self {
+        self.attention_scope = attention_scope;
+        self.content = content;
+        self.disclosure = disclosure;
+        self
     }
 
     pub fn is_desktop(&self) -> bool {

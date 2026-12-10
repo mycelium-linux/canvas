@@ -11,6 +11,9 @@ Epic: `mcp-fd292b18b9567f1a` (Margin / universal feedback).
 Source docs: `vfs://fpl/presence-agent-hierarchy.md`,
 `vfs://fpl/margin-sidebar-design.md`, `vfs://fpl/margin-universal-feedback-spec.md`.
 
+Attention scopes and progressive disclosure are specified in
+`vfs://fpl/presence-attention-design.md` (also `docs/presence-attention-design.md`).
+
 ## Canonical resource identity — `fpl.resource-ref@1`
 
 ```json
