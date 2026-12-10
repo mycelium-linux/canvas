@@ -465,7 +465,7 @@ def main() -> None:
                 continue
             status = str(value.get("status") or "")
             lines = [
-                line.strip().lstrip("#").lstrip("-").lstrip("*").strip()
+                line.strip().lstrip("#").lstrip("-").lstrip("*").replace("**", "").replace("`", "").strip()
                 for line in text.splitlines()
                 if line.strip()
             ]

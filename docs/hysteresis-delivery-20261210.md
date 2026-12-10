@@ -51,11 +51,16 @@ Commit: see this file's commit in the branch.
     `fpl.margin.tab-intent@1`, and the shared `soil:annotations@0.1.0` WIT /
     `annotations/<desktop>/<project>/<kind>/<resource_id>/...` Records keys.
     No second annotation database.
+- `crates/canvas-web/mobile/` + `canvas-mobile-canary`
+  - 390×844 iPhone renderer over the same `SharedViewDocument` files;
+  - compact Mission/Desktop/Project/Resource bottom navigation;
+  - progressive disclosure and a real Margin/Agent/Share bottom sheet;
+  - loopback-only server for Frontdoor/Tailscale ingress.
 - `docs/presence-attention-design.md` and VFS
   `vfs://fpl/presence-attention-design.md`
   - founder requirement for readability, right-sized attention, progressive
     disclosure, whitespace, responsive Mu and no fake metrics.
-  - VFS content id `blake3:7b7cc678e3ce434caa8c0b7a7e4cb7a53741e192aafdd47a207c37bc800a230a`.
+  - VFS content id `blake3:a3335f86c2c922c4b85fc8cbd0ac956b238e3c15acd61b969c651e3612c04372`.
 - Marbles epic `mcp-ffe0872feb2be628` updated with the same requirement.
 
 ## Actual data used for the screenshots
@@ -105,6 +110,23 @@ taken through Canvas's own `screenshot` control command.
   canonical note store is deployed. The route is refused because the selected
   worker is `done`; Canvas does not fabricate a live recipient.
 
+## Mobile canary
+
+Working URL (tailnet only, existing Frontdoor behind Tailscale Serve):
+
+```
+https://agora-one.tail5ba253.ts.net:8444/
+```
+
+- 390×844 Chromium mobile capture, iPhone UA, device pixel ratio 3.
+- `GET /health` → `{"auth":"Frontdoor/Tailscale","missing":[],"ok":true,"views":4}`
+- Valid Let's Encrypt certificate for `agora-one.tail5ba253.ts.net`.
+- No public listener, no Funnel, no DNS mutation.
+- Mobile screenshots:
+  `docs/screenshots/hysteresis-mobile-{mission-control,desktop,project,resource}-20261210.png`
+  and `hysteresis-mobile-sheet-{margin,agent,share}-20261210.png`.
+- Deployment receipt: `docs/hysteresis-mobile-canary-20261210.md`.
+
 ## Tests run
 
 ```
@@ -119,6 +141,12 @@ cargo build -p canvas --bin canvas --bin canvasctl --features lua-scenes
 
 cargo build -p canvas-workspace --bin canvas-hysteresis
 # Finished dev profile
+
+cargo build -p canvas --bin canvas-mobile-canary --features lua-scenes
+# Finished dev profile
+
+node --check crates/canvas-web/mobile/app.js
+python3 -m py_compile scripts/hysteresis-records-context.py
 ```
 
 The branch was exercised end to end: the app opened all four views with four or

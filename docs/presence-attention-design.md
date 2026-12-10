@@ -60,3 +60,19 @@ of the interface rather than leftover space.
   render project milestones.
 - Responsive fit on the 1920×1080 capture and the 1280×800 window.
 - CI passes; no credential, auth, reboot or unrelated deployment change.
+
+
+## Mobile canary
+
+The same `SharedViewDocument` data renders at an iPhone 390×844 viewport through
+`crates/canvas-web/mobile/` and the loopback `canvas-mobile-canary` server. The
+existing Frontdoor + Tailscale Serve path provides HTTPS and tailnet SSO:
+
+```
+https://agora-one.tail5ba253.ts.net:8444/
+```
+
+No public listener, no Tailscale Funnel, no new DNS record. The mobile shell uses
+a compact four-scope bottom navigation, progressive “Show N more” rows, and a
+Margin / Agent / Share bottom sheet. Actual mobile captures and the deployment
+receipt are in `docs/hysteresis-mobile-canary-20261210.md`.
