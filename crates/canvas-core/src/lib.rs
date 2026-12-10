@@ -18,6 +18,7 @@ pub mod external_surface;
 #[cfg(unix)]
 pub mod external_surface_ipc;
 pub mod global_hotkey;
+pub mod hysteresis;
 pub mod layout;
 pub mod layout_tree;
 pub mod manifest_query;
