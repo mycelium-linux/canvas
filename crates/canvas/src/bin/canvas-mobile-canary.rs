@@ -83,6 +83,7 @@ struct State {
     soil_root: PathBuf,
     soil_lang: PathBuf,
     template: PathBuf,
+    bundle_cmd: Option<PathBuf>,
     sessions: Mutex<HashMap<String, Session>>,
     pending: Mutex<HashMap<String, Pending>>,
     allow_test_session: bool,
@@ -104,6 +105,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             PathBuf::from("/home/ajmwagar/src/fungOS/soil/target/release/soil-lang")
         });
     let mut allow_test_session = false;
+    let mut bundle_cmd: Option<PathBuf> = std::env::var_os("HYSTERESIS_BUNDLE_CMD").map(PathBuf::from);
 
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let mut index = 0;
@@ -128,6 +130,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--soil-lang" => {
                 index += 1;
                 soil_lang = PathBuf::from(args.get(index).ok_or("--soil-lang requires a path")?);
+            }
+            "--bundle-cmd" => {
+                index += 1;
+                bundle_cmd = Some(PathBuf::from(args.get(index).ok_or("--bundle-cmd requires a path")?));
             }
             "--allow-test-session" => allow_test_session = true,
             other => return Err(format!("unknown argument {other}").into()),
@@ -156,6 +162,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         soil_root,
         soil_lang,
         template,
+        bundle_cmd,
         sessions: Mutex::new(HashMap::new()),
         pending: Mutex::new(HashMap::new()),
         allow_test_session,
@@ -335,7 +342,8 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
             let Some(session) = session else {
                 return respond_json(&mut stream, 401, &json!({"error":"unauthorized"}));
             };
-            let bundle = authorized_bundle(&state, &session);
+            let project = query.get("project").map(String::as_str);
+            let bundle = authorized_bundle(&state, &session, project);
             if bundle.is_empty() {
                 return respond_json(
                     &mut stream,
@@ -404,9 +412,19 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
                     ),
                 );
             }
-            let bundle = authorized_bundle(&state, &session);
+            let project = query.get("project").map(String::as_str);
+            let bundle = authorized_bundle(&state, &session, project);
             match render_soil(&state, &scope, &bundle) {
-                Ok(html) => respond_html(&mut stream, 200, html),
+                Ok(html) => {
+                    let refresh = match project {
+                        Some(project) if !project.is_empty() => format!(
+                            "Refresh: 15; url=/?scope={}&project={}",
+                            urlencode(&scope), urlencode(project)
+                        ),
+                        _ => format!("Refresh: 15; url=/?scope={}", urlencode(&scope)),
+                    };
+                    respond(&mut stream, 200, "text/html; charset=utf-8", html.as_bytes(), &[refresh])
+                }
                 Err(error) => {
                     respond_html(&mut stream, 500, error_page("Soil render failed", &error))
                 }
@@ -592,10 +610,50 @@ fn curl_stdin(config: &str) -> Result<String, String> {
     String::from_utf8(output.stdout).map_err(|error| format!("curl output is not UTF-8: {error}"))
 }
 
-fn authorized_bundle(state: &State, session: &Session) -> BTreeMap<String, Value> {
+fn run_bundle(state: &State, scope: &str, project: Option<&str>) -> Result<Value, String> {
+    let Some(command) = state.bundle_cmd.as_ref() else {
+        return Err("no bundle command configured".into());
+    };
+    let child = Command::new(command)
+        .arg("--scope")
+        .arg(scope)
+        .arg("--project")
+        .arg(project.unwrap_or("verk-social-1"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("start Hysteresis bundle: {error}"))?;
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("wait for Hysteresis bundle: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "Hysteresis bundle failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("invalid Hysteresis bundle JSON: {error}"))
+}
+
+fn authorized_bundle(
+    state: &State,
+    session: &Session,
+    project: Option<&str>,
+) -> BTreeMap<String, Value> {
     let mut out = BTreeMap::new();
     for (key, file) in VIEW_FILES {
         if !session_allowed(state, session, key) {
+            continue;
+        }
+        if state.bundle_cmd.is_some() && matches!(*key, "desktop" | "project") {
+            match run_bundle(state, key, project) {
+                Ok(value) => {
+                    out.insert((*key).to_string(), value);
+                }
+                Err(error) => eprintln!("live bundle {key}: {error}"),
+            }
             continue;
         }
         match fs::read_to_string(state.views.join(file)) {

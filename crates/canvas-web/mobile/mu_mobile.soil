@@ -111,6 +111,132 @@
           (ui/text (mu/str (field spec :body)) #f)
           (mu/footer data)))))
 
+(defun mu/plot-series (spec)
+  (mu/or (field spec :series) (list)))
+
+(defun mu/plot-first-series (spec)
+  (first (mu/plot-series spec)))
+
+(defun mu/plot-points (spec)
+  (let ((series (mu/plot-first-series spec)))
+    (if (nil? series) (list) (mu/or (field series :points) (list)))))
+
+(defun mu/plot-value (point)
+  (let ((value (field point :y)))
+    (if (nil? value) 0 value)))
+
+(defun mu/plot-label (point)
+  (mu/or (field point :label) (mu/or (field point :id) (field point :x))))
+
+(defun mu/plot-max (points)
+  (let ((values (map 'mu/plot-value points)))
+    (if (nil? values) 1 (max 1 (reduce 'max (first values) (rest values))))))
+
+(defun mu/bar-row (point maximum)
+  (let ((value (mu/plot-value point))
+        (label (mu/plot-label point))
+        (width (if (<= maximum 0) 0 (* 100 (/ value maximum)))))
+    (el "div" (list (attr :class "mu-bar-row"))
+      (list
+        (el "div" (list (attr :class "mu-bar-label")) (list (txt label)))
+        (el "div" (list (attr :class "mu-bar-track"))
+          (list (el "span" (list (attr :class "mu-bar-fill")
+                                 (attr :style (str "width:" width "%")))
+                    nil)))
+        (el "span" (list (attr :class "mu-bar-value")) (list (txt value)))))))
+
+(defun mu/plot-bars (spec)
+  (let ((points (mu/plot-points spec)))
+    (if (nil? points)
+        (ui/empty "No bars" "The live projection returned no points.")
+        (el "div" (list (attr :class "mu-bars"))
+          (map-with 'mu/bar-row (mu/plot-max points) points)))))
+
+(defun mu/plot-line-series (series)
+  (let ((points (mu/or (field series :points) (list))))
+    (if (nil? points)
+        nil
+        (list
+          (el "div" (list (attr :class "mu-line-label")) (list (txt (mu/str (field series :name)))))
+          (el "div" (list (attr :class "mu-bars"))
+            (map-with 'mu/bar-row (mu/plot-max points) points))))))
+
+(defun mu/plot-lines (spec)
+  (let ((series (mu/plot-series spec)))
+    (if (nil? series)
+        (ui/empty "No series" "The live projection returned no series.")
+        (el "div" (list (attr :class "mu-lines"))
+          (map 'mu/plot-line-series series)))))
+
+(defun mu/plot-header (spec)
+  (list
+    (el "div" (list (attr :class "mu-plot-head"))
+      (list
+        (txt (mu/str (field spec :title)))
+        (ui/badge (mu/str (field spec :kind)) "neutral")))
+    (ui/text (mu/str (field spec :source)) #t)))
+
+(defun mu/table-row-data (row)
+  (list (mu/str (field row :label))
+        (mu/str (field row :series))
+        (mu/str (field row :x))
+        (mu/str (field row :y))))
+
+(defun mu/plot-table (spec)
+  (let ((rows (mu/or (field spec :table) (list))))
+    (if (nil? rows)
+        nil
+        (el "details" (list (attr :class "mu-more"))
+          (list
+            (el "summary" nil (list (txt (str "Show " (length rows) " typed rows"))))
+            (ui/table (list "label" "series" "x" "y")
+              (map 'mu/table-row-data rows)))))))
+
+(defun mu/plot-source (spec)
+  (let ((source (field spec :source)))
+    (if (nil? source)
+        nil
+        (el "details" (list (attr :class "mu-more"))
+          (list
+            (el "summary" nil (list (txt "Source and freshness")))
+            (ui/text (mu/str source) #t))))))
+
+(defun mu/plot (spec)
+  (let ((kind (str (field spec :kind))))
+    (ui/card (mu/str (field spec :title)) nil
+      (list
+        (cond
+          ((= kind "line") (mu/plot-lines spec))
+          ((= kind "scatter") (mu/plot-bars spec))
+          (else (mu/plot-bars spec)))
+        (mu/plot-table spec)
+        (mu/plot-source spec)))))
+
+(defun mu/project-link (item selected)
+  (let ((id (mu/str (field item :id)))
+        (label (mu/str (field item :label)))
+        (live (field item :live)))
+    (el "a" (list (attr :href (str "?scope=project&project=" id))
+                  (attr :class (if (= id selected) "active" "")))
+      (list
+        (txt label)
+        (if live #f (ui/badge "fixture" "warn"))))))
+
+(defun mu/project-selector (items selected)
+  (if (nil? items)
+      nil
+      (el "details" (list (attr :class "mu-more mu-selector"))
+        (list
+          (el "summary" nil (list (txt (str "Projects · " (length items) " canonical IDs"))))
+          (el "div" (list (attr :class "mu-project-links"))
+            (map-with 'mu/project-link selected items))))))
+
+(defun mu/back-link (scope)
+  (if (= scope "project")
+      (el "a" (list (attr :class "mu-back") (attr :href "?scope=desktop"))
+        (list (txt "← Desktop")))
+      nil))
+
 (defun mu/widget (widget)
   (let ((spec (field widget :spec))
         (kind (field (field widget :spec) :kind)))
@@ -119,12 +245,14 @@
         ((= kind "status_list") (ui/card title nil (mu/status-list spec)))
         ((= kind "event_log") (ui/card title nil (mu/event-log spec)))
         ((= kind "rich_card") (ui/card title nil (mu/rich-card spec)))
+        ((or (= kind "bars") (= kind "line") (= kind "scatter") (= kind "function")) (mu/plot spec))
         (else (ui/card title nil (list (ui/text "Unsupported Mu section." #t))))))))
 
 (defun mu/widget-id (id)
   (if (member? id '("presence-route" "exceptions" "outcomes" "milestones"
                     "logs" "decisions" "kpis" "dependencies" "diffs"
-                    "resources" "notes" "scope-summary"))
+                    "resources" "notes" "scope-summary" "tree" "projects"
+                    "activity" "child"))
       id
       nil))
 
@@ -251,6 +379,23 @@ body { margin:0 auto; max-width:720px; min-height:100dvh; padding:14px max(16px,
 .mu-sheet-close { color:var(--muted); text-decoration:none; border:1px solid var(--line); border-radius:10px; padding:6px 9px; font-size:12px; }
 .mu-sheet-body h3 { font-size:14px; margin:16px 0 6px; }
 .mu-sheet-body p { white-space:pre-wrap; }
+.mu-plot-head { display:flex; justify-content:space-between; gap:8px; align-items:center; margin-bottom:4px; font-weight:600; }
+.mu-bars { display:flex; flex-direction:column; gap:7px; margin-top:8px; }
+.mu-bar-row { display:grid; grid-template-columns:minmax(70px,34%) 1fr auto; gap:8px; align-items:center; font-size:12px; }
+.mu-bar-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); }
+.mu-bar-track { height:8px; border-radius:999px; background:#ffffff0d; overflow:hidden; min-width:40px; }
+.mu-bar-fill { display:block; height:100%; border-radius:999px; background:linear-gradient(90deg,#5ce1c2,#58a6ff); }
+.mu-bar-value { min-width:24px; text-align:right; font-variant-numeric:tabular-nums; }
+.mu-lines { display:flex; flex-direction:column; gap:10px; margin-top:8px; color:var(--accent); }
+.mu-line-label { color:var(--muted); font-size:11px; margin-bottom:2px; }
+.mu-lines .ui-sparkline { width:100%; height:72px; color:var(--accent); }
+.mu-more table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:11px; }
+.mu-more th, .mu-more td { text-align:left; padding:4px 3px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+.mu-selector { margin:0 0 2px; }
+.mu-selector .mu-project-links { display:flex; flex-direction:column; gap:2px; margin-top:8px; max-height:260px; overflow:auto; }
+.mu-project-links a { min-height:40px; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; border-radius:9px; color:var(--text); text-decoration:none; overflow-wrap:anywhere; }
+.mu-project-links a.active { background:#5ce1c21a; color:#d8fff6; }
+.mu-back { color:var(--accent); text-decoration:none; font-size:12px; font-weight:600; }
 @media (min-width:700px) { body { padding-left:24px; padding-right:24px; } .ui-card { padding:20px; } }
 @media (prefers-reduced-motion:reduce) { * { scroll-behavior:auto; } }
 ")
@@ -266,7 +411,7 @@ body { margin:0 auto; max-width:720px; min-height:100dvh; padding:14px max(16px,
               (ui/empty "No verified scope"
                         "The requested scope is not authorized for this principal.")
               (let ((widgets (field view :widgets))
-                    (ids (mu/widget-ids widgets (list "presence-route" "exceptions" "outcomes" "milestones" "logs" "decisions" "kpis" "dependencies" "diffs" "resources" "notes" "scope-summary"))))
+                    (ids (mu/widget-ids widgets (list "tree" "projects" "activity" "child" "presence-route" "exceptions" "outcomes" "milestones" "logs" "decisions" "kpis" "dependencies" "diffs" "resources" "notes" "scope-summary"))))
                 (list
                   (el "header" (list (attr :class "mu-head"))
                     (list
@@ -275,12 +420,15 @@ body { margin:0 auto; max-width:720px; min-height:100dvh; padding:14px max(16px,
                               (txt "Canvas")))
                       (el "div" (list (attr :class "mu-head-actions"))
                         (list
+                          (mu/back-link scope)
                           (el "div" (list (attr :class "mu-scope"))
-                            (list (txt (mu/scope-label scope))))
+                            (list (txt (str (mu/scope-label scope) " · "
+                                            (mu/str (mu/or (field view :refresh_label) ""))))))
                           (el "a" (list (attr :class "mu-sheet-trigger") (attr :href "#mu-sheet"))
                             (list (txt "Margin · Agent · Share")))))))
                   (ui/stack
                     (append
+                      (list (mu/project-selector (field view :selector) (mu/str (field view :selected_project))))
                       (mu/widget-forms widgets ids)
                       (list (mu/sheet widgets))))
                   (mu/nav scope))))))))

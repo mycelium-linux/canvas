@@ -24,8 +24,13 @@ target/debug/canvas-mobile-canary \
   --config ~/.config/canvas-hysteresis/canary.json \
   --views ~/.config/dock/canvas/views/hysteresis \
   --soil-root /path/to/soil \
-  --soil-lang /path/to/soil/target/release/soil-lang
+  --soil-lang /path/to/soil/target/release/soil-lang \
+  --bundle-cmd /path/to/canvas/scripts/hysteresis-mobile-bundle.py
 ```
+
+The optional `--bundle-cmd` adapter supplies live `desktop` and `project` views
+from the proven Hysteresis projection. Without it the host retains the original
+static view-file behavior. The adapter is read-only and is not a server.
 
 The server refuses non-loopback binds. Ingress belongs to Frontdoor/Palisade.
 
