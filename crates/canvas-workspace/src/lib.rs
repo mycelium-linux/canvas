@@ -13,6 +13,7 @@ use std::{
 pub mod audio;
 pub mod background_shaders;
 pub mod chart;
+pub mod dashboard;
 pub mod endpoint;
 pub mod focus;
 pub mod observer;
