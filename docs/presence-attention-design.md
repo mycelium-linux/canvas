@@ -64,15 +64,28 @@ of the interface rather than leftover space.
 
 ## Mobile canary
 
-The same `SharedViewDocument` data renders at an iPhone 390×844 viewport through
-`crates/canvas-web/mobile/` and the loopback `canvas-mobile-canary` server. The
-existing Frontdoor + Tailscale Serve path provides HTTPS and tailnet SSO:
+The same `SharedViewDocument` data renders at 390×844 through Soil Mu/UI
+(`core/ui.soil` components in `crates/canvas-web/mobile/mu_mobile.soil`) and the
+`canvas-mobile-canary` Rust host. There is no JavaScript dashboard.
+
+Identity is FPL SSO (`https://sso.fpl.dev`, authorization code + PKCE). The Rust
+host validates the principal through `userinfo`, enforces the configured
+email/company/team/resource ACL before assembling the view bundle, and only then
+invokes `soil-lang` to render HTML. Anonymous data access is 401; cross-tenant
+scope access is 403; the denied scope never reaches Soil.
+
+Qualified URL:
 
 ```
 https://agora-one.tail5ba253.ts.net:8444/
 ```
 
-No public listener, no Tailscale Funnel, no new DNS record. The mobile shell uses
-a compact four-scope bottom navigation, progressive “Show N more” rows, and a
-Margin / Agent / Share bottom sheet. Actual mobile captures and the deployment
-receipt are in `docs/hysteresis-mobile-canary-20261210.md`.
+The actual SSO handoff reaches `https://sso.fpl.dev/login`. Full authorized login
+still requires the owner's passkey or magic-link mailbox.
+
+The normal public Frontdoor/Palisade ingress is blocked: Geode has no stored
+Cloudflare API secret (`lease refused ... no secret stored`), the Cloudflare
+ingress reports `Invalid tunnel secret`, and the Palisade route receiver at
+`134.209.208.195` times out on SSH/443/9443. No DNS, Funnel or public exposure
+was created. Actual WebKit screenshots and the deployment receipt are in
+`docs/hysteresis-mobile-canary-20261210.md`.

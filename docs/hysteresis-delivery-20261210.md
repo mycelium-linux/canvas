@@ -52,15 +52,19 @@ Commit: see this file's commit in the branch.
     `annotations/<desktop>/<project>/<kind>/<resource_id>/...` Records keys.
     No second annotation database.
 - `crates/canvas-web/mobile/` + `canvas-mobile-canary`
-  - 390×844 iPhone renderer over the same `SharedViewDocument` files;
-  - compact Mission/Desktop/Project/Resource bottom navigation;
-  - progressive disclosure and a real Margin/Agent/Share bottom sheet;
-  - loopback-only server for Frontdoor/Tailscale ingress.
+  - Soil Mu/UI renderer (`mu_mobile.soil`) over the same
+    `SharedViewDocument` files, not a separate JS dashboard;
+  - 390×844 responsive view, compact Mission/Desktop/Project/Resource
+    navigation, `<details>` progressive disclosure, CSS-only
+    Margin/Agent/Share sheet;
+  - FPL SSO authorization-code + PKCE in the Rust host, server-side
+    principal/resource ACL before view assembly;
+  - loopback-only host for Frontdoor/Tailscale ingress.
 - `docs/presence-attention-design.md` and VFS
   `vfs://fpl/presence-attention-design.md`
   - founder requirement for readability, right-sized attention, progressive
     disclosure, whitespace, responsive Mu and no fake metrics.
-  - VFS content id `blake3:a3335f86c2c922c4b85fc8cbd0ac956b238e3c15acd61b969c651e3612c04372`.
+  - VFS content id `blake3:bae0562a55b4bd4b168b851e598c92479d89857c42c4b0396b12e8ce0312b1c3`.
 - Marbles epic `mcp-ffe0872feb2be628` updated with the same requirement.
 
 ## Actual data used for the screenshots
@@ -118,13 +122,20 @@ Working URL (tailnet only, existing Frontdoor behind Tailscale Serve):
 https://agora-one.tail5ba253.ts.net:8444/
 ```
 
-- 390×844 Chromium mobile capture, iPhone UA, device pixel ratio 3.
-- `GET /health` → `{"auth":"Frontdoor/Tailscale","missing":[],"ok":true,"views":4}`
+- Soil Mu/UI renderer; no JavaScript dashboard; `script-src 'none'`.
+- FPL SSO client `mcp_A6dofdztkrYZpKlRAWnnr2NR_p0DWyKZG6nXj_Uktzo`,
+  issuer `https://sso.fpl.dev`, authorization code + PKCE.
+- `GET /health` → `{"auth":"FPL SSO","ok":true,"issuer":"https://sso.fpl.dev"}`
+- Anonymous `/api/views` → 401; anonymous `/` → explicit FPL SSO sign-in page.
+- Cross-tenant ACL test principal → 403; owner/matching engineer → 200.
+- WebKit/Safari-engine 390×844 screenshots, no console errors.
 - Valid Let's Encrypt certificate for `agora-one.tail5ba253.ts.net`.
-- No public listener, no Funnel, no DNS mutation.
+- Normal public Frontdoor/Palisade ingress remains blocked: Geode has no
+  Cloudflare API secret, `cloudflared-fpl-ingress` reports `Invalid tunnel
+  secret`, and `134.209.208.195` SSH/443/9443 time out. No DNS/Funnel change.
 - Mobile screenshots:
-  `docs/screenshots/hysteresis-mobile-{mission-control,desktop,project,resource}-20261210.png`
-  and `hysteresis-mobile-sheet-{margin,agent,share}-20261210.png`.
+  `docs/screenshots/hysteresis-mobile-mu-{mission-control,desktop,project,resource,sheet}-20261210.png`,
+  plus login, SSO and forbidden captures.
 - Deployment receipt: `docs/hysteresis-mobile-canary-20261210.md`.
 
 ## Tests run
@@ -145,13 +156,16 @@ cargo build -p canvas-workspace --bin canvas-hysteresis
 cargo build -p canvas --bin canvas-mobile-canary --features lua-scenes
 # Finished dev profile
 
-node --check crates/canvas-web/mobile/app.js
+/home/ajmwagar/src/fungOS/soil/target/release/soil-lang   --prelude <soil-root>/core/prelude.soil   <soil-root>/core/ui.soil   <soil-root>/std/bindings/wasi-cli.soil   crates/canvas-web/mobile/mu_mobile.soil -- mission_control <bundle-json>
+# renders Soil Mu HTML
 python3 -m py_compile scripts/hysteresis-records-context.py
 ```
 
-The branch was exercised end to end: the app opened all four views with four or
-five materialized surfaces each, and the screenshot control returned `ok` for
-every scope.
+The branch was exercised end to end: native Canvas opened all four views with
+four or five materialized surfaces each; the Soil Mu mobile view rendered all
+four scopes in Chromium and WebKit; anonymous, owner/ACL and cross-tenant
+requests returned 200/401/403 as expected; and the real SSO handoff reached
+`https://sso.fpl.dev/login`.
 
 Local `scripts/cp-server-selftest.sh` could not run because this host has no
 `lua`/`luac` binary; hosted CI installs Lua and runs that selftest. This is a
