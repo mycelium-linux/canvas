@@ -9,61 +9,108 @@ use std::{
 use subtle::ConstantTimeEq;
 
 static ENDPOINT: OnceLock<Mutex<Endpoint>> = OnceLock::new();
-static MAP_MOTION: OnceLock<Mutex<std::collections::BTreeMap<String, crate::map_motion::SurfaceMotion>>> = OnceLock::new();
+static DEVICE_DECODE: OnceLock<Mutex<Option<canvas_core::session_resource::DecodeProfile>>> =
+    OnceLock::new();
+
+fn device_decode() -> Option<canvas_core::session_resource::DecodeProfile> {
+    DEVICE_DECODE
+        .get()
+        .and_then(|lock| lock.lock().ok())
+        .and_then(|value| value.clone())
+}
+static MAP_MOTION: OnceLock<
+    Mutex<std::collections::BTreeMap<String, crate::map_motion::SurfaceMotion>>,
+> = OnceLock::new();
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeResetMapMotion(
-    _env: jni::JNIEnv, _class: jni::objects::JClass,
+    _env: jni::JNIEnv,
+    _class: jni::objects::JClass,
 ) {
     if let Some(states) = MAP_MOTION.get() {
-        if let Ok(mut states) = states.lock() { states.clear(); }
+        if let Ok(mut states) = states.lock() {
+            states.clear();
+        }
     }
 }
 static STORE: OnceLock<std::path::PathBuf> = OnceLock::new();
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeMapManual(
-    mut env: jni::JNIEnv, _class: jni::objects::JClass, id: jni::objects::JString,
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    id: jni::objects::JString,
 ) {
-    let Ok(id) = env.get_string(&id).map(String::from) else { return; };
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+    let Ok(id) = env.get_string(&id).map(String::from) else {
+        return;
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_millis() as u64);
     if let Some(states) = MAP_MOTION.get() {
         if let Ok(mut states) = states.lock() {
-            if let Some(state) = states.get_mut(&id) { state.kiosk.manual(now); }
+            if let Some(state) = states.get_mut(&id) {
+                state.kiosk.manual(now);
+            }
         }
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeMapKiosk(
-    mut env: jni::JNIEnv, _class: jni::objects::JClass, id: jni::objects::JString,
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    id: jni::objects::JString,
 ) -> jni::sys::jstring {
     let result = (|| -> Result<serde_json::Value, String> {
         let id: String = env.get_string(&id).map_err(|e| e.to_string())?.into();
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-            .map_err(|e| e.to_string())?.as_millis() as u64;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_millis() as u64;
         let mut endpoint = endpoint().lock().map_err(|_| "map endpoint unavailable")?;
-        let snapshot = endpoint.surface_snapshot(&id).ok_or("map snapshot unavailable")?;
+        let snapshot = endpoint
+            .surface_snapshot(&id)
+            .ok_or("map snapshot unavailable")?;
         if snapshot["frame"]["view"] != "geo_map"
-            || !matches!(snapshot["data"]["state"].as_str(), Some("ready" | "partial")) {
+            || !matches!(
+                snapshot["data"]["state"].as_str(),
+                Some("ready" | "partial")
+            )
+        {
             return Ok(serde_json::json!({"advanced":false}));
         }
         let selected = snapshot["frame"]["map"]["selected"].as_str();
-        let mut states = MAP_MOTION.get_or_init(|| Mutex::new(Default::default())).lock()
+        let mut states = MAP_MOTION
+            .get_or_init(|| Mutex::new(Default::default()))
+            .lock()
             .map_err(|_| "map motion unavailable")?;
-        let Some(state) = states.get_mut(&id) else { return Ok(serde_json::json!({"advanced":false})); };
-        if !state.kiosk.due(now, selected) { return Ok(serde_json::json!({"advanced":false})); }
+        let Some(state) = states.get_mut(&id) else {
+            return Ok(serde_json::json!({"advanced":false}));
+        };
+        if !state.kiosk.due(now, selected) {
+            return Ok(serde_json::json!({"advanced":false}));
+        }
         let reply = endpoint.execute(canvas_workspace::endpoint::Request {
-            schema_version:1, request_id:"map-kiosk-next".into(), expected_revision:None,
-            command:canvas_workspace::endpoint::Command::SurfaceNavigate {
-                surface_id:id, action:fpl_gfx::panels::TaskNavigation::Next,
+            schema_version: 1,
+            request_id: "map-kiosk-next".into(),
+            expected_revision: None,
+            command: canvas_workspace::endpoint::Command::SurfaceNavigate {
+                surface_id: id,
+                action: fpl_gfx::panels::TaskNavigation::Next,
             },
         })?;
-        if reply["handled"] == true { state.kiosk.mark_advanced(now); }
+        if reply["handled"] == true {
+            state.kiosk.mark_advanced(now);
+        }
         Ok(serde_json::json!({"advanced":reply["handled"],"selected":reply["selected"]}))
     })();
-    string(&mut env, result.unwrap_or_else(|error| serde_json::json!({"error":error})).to_string())
+    string(
+        &mut env,
+        result
+            .unwrap_or_else(|error| serde_json::json!({"error":error}))
+            .to_string(),
+    )
 }
 static AUDIO: OnceLock<(
     Mutex<canvas_workspace::audio::AudioControl>,
@@ -171,11 +218,18 @@ pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeObserverFrame(
         .lock()
         .ok()
         .and_then(|e| e.observer_frame().cloned())
-        .map(|f| crate::reactor::records(
-            if f.activity == fpl_gfx::reactor::Activity::Hidden {
-                // The platform adapter owns the shared 1.4s idle readback.
-                fpl_gfx::reactor::Activity::Resting
-            } else { f.activity }, seconds, f.playback_level))
+        .map(|f| {
+            crate::reactor::records(
+                if f.activity == fpl_gfx::reactor::Activity::Hidden {
+                    // The platform adapter owns the shared 1.4s idle readback.
+                    fpl_gfx::reactor::Activity::Resting
+                } else {
+                    f.activity
+                },
+                seconds,
+                f.playback_level,
+            )
+        })
         .unwrap_or_default();
     let result = (|| -> jni::errors::Result<jni::sys::jfloatArray> {
         let array = env.new_float_array(records.len() as i32)?;
@@ -197,20 +251,31 @@ pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeObserverState(
     let value = value.map(|frame| {
         let popup = crate::reactor::popup_descriptor(frame.activity, frame.caption.as_deref());
         let mut value = serde_json::to_value(frame).expect("display observation is serializable");
-        value.as_object_mut().expect("display observation is an object").insert("popup".into(), popup);
+        value
+            .as_object_mut()
+            .expect("display observation is an object")
+            .insert("popup".into(), popup);
         value
     });
-    string(&mut env, serde_json::to_string(&value).unwrap_or_else(|_| "null".into()))
+    string(
+        &mut env,
+        serde_json::to_string(&value).unwrap_or_else(|_| "null".into()),
+    )
 }
 
 fn dispatch(raw: &str) -> String {
-    if serde_json::from_str::<serde_json::Value>(raw)
+    let command_name = serde_json::from_str::<serde_json::Value>(raw)
         .ok()
-        .and_then(|v| v["command"]["command"].as_str().map(str::to_owned))
+        .and_then(|v| v["command"]["command"].as_str().map(str::to_owned));
+    if command_name
+        .as_deref()
         .is_some_and(|command| command == "audio_inspect" || command == "audio_set_muted")
     {
         return dispatch_audio(raw);
     }
+    let wants_decode = command_name
+        .as_deref()
+        .is_some_and(|command| command == "inspect" || command == "session_inspect");
     match endpoint().lock() {
         Ok(mut endpoint) => {
             let mut next = endpoint.clone();
@@ -242,6 +307,14 @@ fn dispatch(raw: &str) -> String {
             // Transient display frames intentionally leave the checkpoint
             // unchanged, but must still become the live renderer's state.
             *endpoint = next;
+            if wants_decode
+                && let Some(profile) = device_decode()
+                && let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&reply)
+            {
+                value["device_decode"] =
+                    serde_json::to_value(profile).unwrap_or(serde_json::Value::Null);
+                return value.to_string();
+            }
             reply
         }
         Err(_) => r#"{"ok":false,"error":"Presentation state unavailable"}"#.into(),
@@ -415,17 +488,28 @@ pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeSignalSnapshot(
         if snapshot["frame"]["view"] == "geo_map" {
             let result = (|| -> Result<(), String> {
                 let id: String = env.get_string(&id).map_err(|e| e.to_string())?.into();
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-                    .map_err(|e| e.to_string())?.as_millis() as u64;
-                let mut states = MAP_MOTION.get_or_init(|| Mutex::new(Default::default()))
-                    .lock().map_err(|_| "map motion lock unavailable")?;
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|e| e.to_string())?
+                    .as_millis() as u64;
+                let mut states = MAP_MOTION
+                    .get_or_init(|| Mutex::new(Default::default()))
+                    .lock()
+                    .map_err(|_| "map motion lock unavailable")?;
                 if !states.contains_key(&id) {
-                    if states.len() >= 8 { return Err("map motion surface budget exceeded".into()); }
+                    if states.len() >= 8 {
+                        return Err("map motion surface budget exceeded".into());
+                    }
                     states.insert(id.clone(), crate::map_motion::SurfaceMotion::new()?);
                 }
-                states.get_mut(&id).ok_or("missing map motion")?.present(snapshot, now)
+                states
+                    .get_mut(&id)
+                    .ok_or("missing map motion")?
+                    .present(snapshot, now)
             })();
-            if let Err(error) = result { *snapshot = serde_json::json!({"error":error}); }
+            if let Err(error) = result {
+                *snapshot = serde_json::json!({"error":error});
+            }
         }
     }
     string(
@@ -632,14 +716,26 @@ pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeMapRaster(
     width: jni::sys::jint,
     height: jni::sys::jint,
 ) -> jni::sys::jstring {
-    let result = (|| -> Result<serde_json::Value,String> {
-        let raw:String=env.get_string(&raw).map_err(|e|e.to_string())?.into();
-        if raw.len()>65536 {return Err("Raster map exceeds contract budget".into());}
-        let map=serde_json::from_str(&raw).map_err(|e|e.to_string())?;
-        let root=STORE.get().and_then(|path|path.parent()).ok_or("App asset store unavailable")?;
-        crate::map_raster::frame(root,&map,width as f32,height as f32)
+    let result = (|| -> Result<serde_json::Value, String> {
+        let raw: String = env.get_string(&raw).map_err(|e| e.to_string())?.into();
+        if raw.len() > 65536 {
+            return Err("Raster map exceeds contract budget".into());
+        }
+        let map = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        let root = STORE
+            .get()
+            .and_then(|path| path.parent())
+            .ok_or("App asset store unavailable")?;
+        crate::map_raster::frame(root, &map, width as f32, height as f32)
     })();
-    string(&mut env, match result {Ok(v)=>v,Err(e)=>serde_json::json!({"error":e})}.to_string())
+    string(
+        &mut env,
+        match result {
+            Ok(v) => v,
+            Err(e) => serde_json::json!({"error":e}),
+        }
+        .to_string(),
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -653,6 +749,38 @@ pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeStartControl(
         .map(String::from)
         .map_err(|_| "Cannot read app directory".into())
         .and_then(|path| start(&path));
+    string(&mut env, result.err().unwrap_or_default())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeRegisterDecodeProfile(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    raw: jni::objects::JString,
+) -> jni::sys::jstring {
+    let result = (|| -> Result<(), String> {
+        let raw: String = env.get_string(&raw).map_err(|e| e.to_string())?.into();
+        if raw.len() > 16 * 1024 {
+            return Err("Decode profile exceeds limit".into());
+        }
+        let value: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        let profile: canvas_core::session_resource::DecodeProfile =
+            serde_json::from_value(serde_json::json!({
+                "backend": value["backend"].clone(),
+                "codecs": value["codecs"].clone(),
+                "hardware_required": value["hardware_required"].clone(),
+                "low_latency": value["low_latency"].clone(),
+                "max_width": value["max_width"].clone(),
+                "max_height": value["max_height"].clone()
+            }))
+            .map_err(|e| e.to_string())?;
+        profile.validate().map_err(|e| e.to_string())?;
+        *DEVICE_DECODE
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .map_err(|_| "Decode capability lock unavailable")? = Some(profile);
+        Ok(())
+    })();
     string(&mut env, result.err().unwrap_or_default())
 }
 
