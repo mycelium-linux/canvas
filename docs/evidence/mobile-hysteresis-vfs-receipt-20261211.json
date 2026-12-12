@@ -35,6 +35,14 @@
     {
       "content_id": "blake3:cb4b5065148c8ee710dbfbb113cba9b3aa2ed299c082718375b57788e50a8c08",
       "path": "artifacts/hysteresis-mobile-20261211/hysteresis-mobile-live-20261211.md"
+    },
+    {
+      "content_id": "blake3:1e35c3badee3bc6f0daad7cf992dab41b3c886022cf28e8088e44498cc892dc9",
+      "path": "artifacts/hysteresis-mobile-20261211/mobile-hysteresis-session-20261212.json"
+    },
+    {
+      "content_id": "blake3:3771c3b645b3089b2759e7c26d608b6ba9160e149100fba3611fa65e73b03207",
+      "path": "artifacts/hysteresis-mobile-20261211/hysteresis-mobile-live-20261211.md"
     }
   ],
   "published_at": "2026-12-12T00:16:00Z",
@@ -46,9 +54,13 @@
     {
       "path": "artifacts/hysteresis-mobile-20261211/mobile-hysteresis-performance-20261211.json",
       "sha256": "42a661d4d4a8ed1855d9ff80b67c7a407e420cea1d749bab126ac9614f4acd87"
+    },
+    {
+      "path": "artifacts/hysteresis-mobile-20261211/mobile-hysteresis-session-20261212.json",
+      "sha256": "ffd953119997f22aa33992f8980abf8f4baf92d929a18897d7514512aaffedba"
     }
   ],
   "root": "fpl desktop VFS",
   "schema": "mycelium.vfs-publish-receipt.v1",
-  "version": 3
+  "version": 4
 }
