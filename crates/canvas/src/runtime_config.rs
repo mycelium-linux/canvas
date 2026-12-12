@@ -97,13 +97,15 @@ fn write_under(root: &Path, relative: &Path, bytes: &[u8]) -> Result<PathBuf> {
 /// tell those apart.
 pub fn load_appearance() -> Result<canvas_core::appearance::Appearance> {
     let relative = Path::new("appearance.json");
-    let Some(bytes) = read(relative, 64 * 1024)? else {
-        return Ok(canvas_core::appearance::current());
+    let parsed = match read(relative, 64 * 1024)? {
+        Some(bytes) => {
+            let text = std::str::from_utf8(&bytes)
+                .map_err(|error| Error(format!("appearance.json is not UTF-8: {error}")))?;
+            canvas_core::appearance::Appearance::parse(text).map_err(Error)?
+        }
+        None => canvas_core::appearance::Appearance::default(),
     };
-    let text = std::str::from_utf8(&bytes)
-        .map_err(|error| Error(format!("appearance.json is not UTF-8: {error}")))?;
-    let parsed = canvas_core::appearance::Appearance::parse(text).map_err(Error)?;
-    Ok(canvas_core::appearance::install(parsed))
+    canvas_core::appearance::install_ui_scale_preference(parsed).map_err(Error)
 }
 
 pub fn root() -> Option<PathBuf> {
