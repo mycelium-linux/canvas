@@ -56,6 +56,61 @@ impl Density {
     }
 }
 
+/// The readable UI-scale presets the native presenter documents.
+///
+/// These are preferences, not separate code paths: `1.0 / 1.25 / 1.5 / 2.0`
+/// mean 100/125/150/200%. The renderer still composes them with the display's
+/// own scale factor, and nothing is bitmap-upscaled.
+pub const UI_SCALE_PRESETS: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
+
+/// Parse one UI-scale preference from a flag or environment value.
+///
+/// A broken or out-of-range value is refused rather than silently defaulted.
+/// The caller reports it, which is how a person can tell that a setting did
+/// something instead of guessing whether it was read at all.
+pub fn parse_ui_scale(value: &str) -> Result<f32, String> {
+    let scale: f32 = value
+        .trim()
+        .parse()
+        .map_err(|_| format!("UI scale needs a number, not {value:?}"))?;
+    if !scale.is_finite() || !(0.5..=4.0).contains(&scale) {
+        return Err(format!(
+            "UI scale must be between 0.5 and 4.0, not {value:?}"
+        ));
+    }
+    Ok(scale)
+}
+
+/// Read the presenter preference without mutating the process environment.
+///
+/// `SOIL_UI_SCALE` is the same contract the retired canvas-winit presenter
+/// used, so a deployment can move a preference across without relearning it.
+/// It composes with `appearance.json`: the file is the base and the explicit
+/// environment preference wins for this process.
+pub fn ui_scale_from_env() -> Result<Option<f32>, String> {
+    match std::env::var("SOIL_UI_SCALE") {
+        Ok(value) if !value.trim().is_empty() => parse_ui_scale(&value).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// Apply a UI-scale preference to an appearance, or leave it alone.
+pub fn with_ui_scale(appearance: Appearance, scale: Option<f32>) -> Appearance {
+    match scale {
+        Some(scale) => Appearance {
+            density: Density { scale },
+            ..appearance
+        },
+        None => appearance,
+    }
+}
+
+/// Install the runtime appearance with `SOIL_UI_SCALE` composed on top.
+pub fn install_ui_scale_preference(appearance: Appearance) -> Result<Appearance, String> {
+    let scale = ui_scale_from_env()?;
+    Ok(install(with_ui_scale(appearance, scale)))
+}
+
 /// How solid a panel is over whatever is behind it.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -660,5 +715,43 @@ mod tests {
         assert_eq!(motion.reveal_delay_ms(0, 100), 0);
         assert!(motion.reveal_delay_ms(99, 100) <= 2_000);
         assert_eq!(Motion::still().reveal_delay_ms(99, 100), 0);
+    }
+
+    #[test]
+    fn ui_scale_presets_are_the_documented_percentages() {
+        assert_eq!(UI_SCALE_PRESETS, [1.0, 1.25, 1.5, 2.0]);
+    }
+
+    #[test]
+    fn ui_scale_preference_is_validated_not_defaulted() {
+        assert_eq!(parse_ui_scale("1.5").unwrap(), 1.5);
+        assert_eq!(parse_ui_scale(" 2.0 ").unwrap(), 2.0);
+        for bad in ["", "abc", "0.4", "4.1", "nan", "inf", "-1.5"] {
+            assert!(parse_ui_scale(bad).is_err(), "accepted {bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_ui_scale_preference_changes_only_density() {
+        let base = Appearance::default();
+        let scaled = with_ui_scale(base, Some(1.5));
+        assert_eq!(scaled.density.scale, 1.5);
+        assert_eq!(scaled.panels, base.panels);
+        assert_eq!(scaled.motion, base.motion);
+        assert_eq!(with_ui_scale(base, None), base);
+    }
+
+    #[test]
+    fn the_readable_preset_grows_the_type_ramp_together() {
+        let normal = crate::ThemeMetrics::scaled(1.0);
+        let readable = crate::ThemeMetrics::scaled(1.5);
+        for (one, big) in [
+            (normal.micro, readable.micro),
+            (normal.small, readable.small),
+            (normal.body, readable.body),
+            (normal.title, readable.title),
+        ] {
+            assert!((big - one * 1.5).abs() < 0.001);
+        }
     }
 }
