@@ -37,7 +37,7 @@
       "path": "artifacts/hysteresis-mobile-20261211/hysteresis-mobile-live-20261211.md"
     }
   ],
-  "published_at": "2026-12-12T00:12:00Z",
+  "published_at": "2026-12-12T00:16:00Z",
   "retrieval_verified": [
     {
       "path": "artifacts/hysteresis-mobile-20261211/hysteresis-mobile-after-desktop-390-dark-20261211.png",
@@ -49,5 +49,6 @@
     }
   ],
   "root": "fpl desktop VFS",
-  "schema": "mycelium.vfs-publish-receipt.v1"
+  "schema": "mycelium.vfs-publish-receipt.v1",
+  "version": 3
 }
