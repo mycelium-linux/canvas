@@ -157,6 +157,7 @@ public final class TvActivity extends Activity {
     private static native void nativeMapManual(String id);
     static native String nativeMapKiosk(String id);
     private static native String nativeTaskNavigate(String id, String action);
+    private static native String nativeArcadeLaunch(String gameId, String host, int port, String app);
     static native float[] nativeSignalFrame(int width, int height, String frame, String appearance);
     static native String nativeSignalLabels(int width, int height, String frame);
     private static native String nativeTunerControl(String base, String channel, String surface, String directory);
@@ -1233,6 +1234,29 @@ public final class TvActivity extends Activity {
                 JSONObject result = new JSONObject(nativeTaskNavigate(surfaceId, action));
                 if (result.has("error")) throw new IllegalStateException(result.getString("error"));
                 if (taskPlot != null) taskPlot.invalidate();
+                if (surfaceId.startsWith("arcade") && action.equals("open") && result.optBoolean("handled", false)) {
+                    String selected = result.optString("selected", "");
+                    if (!selected.isEmpty()) {
+                        JSONObject host = arcadeHostConfig();
+                        JSONObject receipt = new JSONObject(nativeArcadeLaunch(selected,
+                            host.optString("host"), host.optInt("port", 48989), host.optString("app", "Desktop")));
+                        if (receipt.has("error")) throw new IllegalStateException(receipt.getString("error"));
+                        JSONObject plan = receipt.optJSONObject("launch_plan");
+                        String pkg = plan == null ? "" : plan.optJSONObject("intent_extras").optString("canvas_launch_package", "");
+                        String activity = plan == null ? "" : plan.optJSONObject("intent_extras").optString("canvas_launch_activity", "");
+                        if (pkg.isEmpty()) throw new IllegalStateException("Arcade launch plan has no client package");
+                        Intent intent;
+                        if (!activity.isEmpty()) {
+                            String component = activity.startsWith(".") ? pkg + activity : activity;
+                            intent = new Intent().setComponent(new android.content.ComponentName(pkg, component));
+                        } else {
+                            intent = TvActivity.this.getPackageManager().getLaunchIntentForPackage(pkg);
+                        }
+                        if (intent == null) throw new IllegalStateException("Arcade client is not installed: " + pkg);
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        TvActivity.this.startActivity(intent);
+                    }
+                }
                 return result.optBoolean("handled", false);
             } catch (Exception error) { footer.setText("Navigation unavailable: " + error.getMessage()); return false; }
         }
@@ -1756,6 +1780,20 @@ public final class TvActivity extends Activity {
             if(event.getAction()==KeyEvent.ACTION_DOWN) focusWorkspaceSelector();
             return true;
         });
+    }
+    private JSONObject arcadeHostConfig() throws Exception {
+        try (java.io.InputStream input = getAssets().open("arcade-host.json")) {
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[1024]; int count;
+            while ((count=input.read(buffer)) != -1) {
+                if (bytes.size()+count>4096) throw new java.io.IOException("Arcade host descriptor exceeds 4 KiB");
+                bytes.write(buffer,0,count);
+            }
+            JSONObject host = new JSONObject(new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.UTF_8));
+            if (host.optString("host").isEmpty() || host.optInt("port",0) <= 0)
+                throw new IllegalArgumentException("Invalid Arcade host descriptor");
+            return host;
+        }
     }
     private JSONObject menuDescriptor() throws Exception {
         if (shellMenu != null) return shellMenu;

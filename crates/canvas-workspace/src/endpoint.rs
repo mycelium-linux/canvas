@@ -106,6 +106,13 @@ pub enum Command {
     },
     /// Read admitted sessions and licence-gated adapter availability.
     SessionInspect,
+    /// Admit a metadata-only Arcade selection and return its Moonlight launch plan.
+    ArcadeLaunch {
+        game_id: String,
+        host: String,
+        port: u16,
+        app: String,
+    },
 }
 
 #[derive(Clone)]
@@ -504,6 +511,31 @@ impl Endpoint {
             Command::SessionInspect => {
                 return serde_json::to_value(self.sessions.projection(now_ms()))
                     .map_err(|error| error.to_string());
+            }
+            Command::ArcadeLaunch {
+                game_id,
+                host,
+                port,
+                app,
+            } => {
+                let request = canvas_core::arcade::launch_request(
+                    &game_id,
+                    &host,
+                    port,
+                    &app,
+                    canvas_core::session_resource::DecodeProfile::default(),
+                )?;
+                let receipt = self
+                    .sessions
+                    .launch(&request, now_ms())
+                    .map_err(|error| error.to_string())?;
+                let mut value = serde_json::to_value(receipt).map_err(|error| error.to_string())?;
+                value["launch_plan"]["intent_extras"]["canvas_launch_package"] =
+                    serde_json::json!("com.limelight");
+                value["launch_plan"]["intent_extras"]["canvas_launch_activity"] =
+                    serde_json::json!("com.limelight.PcView");
+                self.revision = next_revision;
+                return Ok(value);
             }
             Command::Inspect => {}
             Command::ReadDocument => {

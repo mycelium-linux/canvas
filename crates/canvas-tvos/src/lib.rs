@@ -1,5 +1,6 @@
 //! Bounded tvOS host boundary. Canvas owns state; Apple owns lifecycle/input.
 use canvas_core::Catalog;
+use canvas_core::session_resource::{DecodeProfile, LaunchRequest, ResourceScope, Transport};
 use canvas_workspace::endpoint::{Command, Endpoint, Request as EndpointRequest};
 use fpl_gfx::{AnalogClock, Rect, Scene, Theme};
 use serde::Deserialize;
@@ -64,6 +65,12 @@ enum Request {
         minute: u8,
         second: f32,
     },
+    SessionInspect {},
+    SessionLaunch {
+        expected_revision: u64,
+        surface: String,
+        lease_ms: Option<u64>,
+    },
 }
 
 fn handle(input: &[u8]) -> Result<Value, String> {
@@ -83,6 +90,43 @@ fn handle(input: &[u8]) -> Result<Value, String> {
             request_id: "remote-select".into(),
             expected_revision: Some(expected_revision),
             command: Command::WorkspaceSwitch { name: project },
+        }),
+        Request::SessionInspect {} => state.execute(EndpointRequest {
+            schema_version: 1,
+            request_id: "remote-session-inspect".into(),
+            expected_revision: None,
+            command: Command::SessionInspect,
+        }),
+        Request::SessionLaunch {
+            expected_revision,
+            surface,
+            lease_ms,
+        } => state.execute(EndpointRequest {
+            schema_version: 1,
+            request_id: "remote-session-launch".into(),
+            expected_revision: Some(expected_revision),
+            command: Command::SessionLaunch {
+                request: LaunchRequest {
+                    schema_version: 1,
+                    request_id: "tvos-session-launch".into(),
+                    scope: ResourceScope {
+                        desktop_id: "fpl".into(),
+                        project_id: "studio".into(),
+                        resource_kind: "surface".into(),
+                        resource_id: surface.clone(),
+                        revision: Some(1),
+                        content_id: None,
+                    },
+                    transport: Transport::Native { surface },
+                    decode: DecodeProfile::default(),
+                    adapter_id: "tvos-native".into(),
+                    controllers: vec![
+                        canvas_core::session_resource::ControllerProfile::TvRemote,
+                        canvas_core::session_resource::ControllerProfile::Gamepad,
+                    ],
+                    lease_ms,
+                },
+            },
         }),
         Request::Frame {
             width,
@@ -220,6 +264,25 @@ mod tests {
             -1
         );
     }
+    #[test]
+    fn tvos_exposes_the_shared_session_contract() {
+        let mut state = initial_state();
+        let inspect = state
+            .execute(EndpointRequest {
+                schema_version: 1,
+                request_id: "inspect".into(),
+                expected_revision: None,
+                command: Command::SessionInspect,
+            })
+            .unwrap();
+        assert_eq!(inspect["schema"], "canvas.session-resource.v1");
+        let launched =
+            handle(br#"{"action":"session_launch","expected_revision":2,"surface":"canvas"}"#)
+                .unwrap();
+        assert_eq!(launched["created"], true);
+        assert_eq!(launched["launch_plan"]["transport"], "native");
+    }
+
     #[test]
     fn switching_uses_shared_revision_admission() {
         let mut state = initial_state();

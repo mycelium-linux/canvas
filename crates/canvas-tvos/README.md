@@ -62,6 +62,14 @@ Video starts a public Apple HLS sample only when selected; returning to a
 workspace pauses it. Network playback errors appear in the bottom status line.
 Rendering timers stop and video pauses when the app leaves the foreground.
 
+## Shared session contract
+
+The host ABI now exposes `session_inspect` and `session_launch` alongside the
+workspace commands. tvOS declares `tvos-native` and a platform-native decode
+profile; the same `canvas_core::session_resource` controller lease/expiry and
+recovered-session rules apply. It does not claim a Moonlight or console
+transport. See `docs/tv-session-resource-adapters.md` in the Canvas repository.
+
 ## ABI and distribution boundary
 
 `apple/Canvas.h` defines ABI version 1 and a 64 KiB request/response limit.

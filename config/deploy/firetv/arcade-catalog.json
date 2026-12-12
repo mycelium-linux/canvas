@@ -1,0 +1,169 @@
+{
+  "schema": "fpl.arcade.catalog.v1",
+  "source": "github.com/ajmwagar/arcade@4d3d8addb0c635919aa2cdc4bfee7681220cee4f",
+  "metadata_only": true,
+  "rom_bytes_retained": false,
+  "note": "Generated from repository filenames only. No ROM content, saves, keys or redistribution payload included.",
+  "platforms": [
+    {
+      "platform": "GBA",
+      "games": [
+        {
+          "title": "Kirby - Nightmare in Dreamland (U) [!]",
+          "file": "Kirby - Nightmare in Dreamland (U) [!].gba",
+          "extension": ".gba"
+        },
+        {
+          "title": "Pokemon - Fire Red Version (U) (V1.1)",
+          "file": "Pokemon - Fire Red Version (U) (V1.1).gba",
+          "extension": ".gba"
+        },
+        {
+          "title": "Pokemon Red-Blue 2-in-1 (Unl) [S]",
+          "file": "Pokemon Red-Blue 2-in-1 (Unl) [S].gb",
+          "extension": ".gb"
+        }
+      ]
+    },
+    {
+      "platform": "NES",
+      "games": [
+        {
+          "title": "GALAGA",
+          "file": "GALAGA.NES",
+          "extension": ".nes"
+        },
+        {
+          "title": "Kirby's Adventure (E)",
+          "file": "Kirby's Adventure (E).nes",
+          "extension": ".nes"
+        },
+        {
+          "title": "Kung Fu (U)",
+          "file": "Kung Fu (U).nes",
+          "extension": ".nes"
+        },
+        {
+          "title": "Mega Man (U)",
+          "file": "Mega Man (U).nes",
+          "extension": ".nes"
+        },
+        {
+          "title": "Metroid (U)",
+          "file": "Metroid (U).nes",
+          "extension": ".nes"
+        },
+        {
+          "title": "Mike Tyson's Punch-Out!! (PC10)",
+          "file": "Mike Tyson's Punch-Out!! (PC10).nes",
+          "extension": ".nes"
+        },
+        {
+          "title": "Ninja Gaiden (U)",
+          "file": "Ninja Gaiden (U).nes",
+          "extension": ".nes"
+        },
+        {
+          "title": "Pac-Man (U) (Namco)",
+          "file": "Pac-Man (U) (Namco).nes",
+          "extension": ".nes"
+        },
+        {
+          "title": "Silver Surfer (U)",
+          "file": "Silver Surfer (U).nes",
+          "extension": ".nes"
+        },
+        {
+          "title": "Street Fighter 3",
+          "file": "Street Fighter 3.nes",
+          "extension": ".nes"
+        },
+        {
+          "title": "Super Mario Adventure (SMB1 Hack)",
+          "file": "Super Mario Adventure (SMB1 Hack).nes",
+          "extension": ".nes"
+        },
+        {
+          "title": "Super Mario Bros (E)",
+          "file": "Super Mario Bros (E).nes",
+          "extension": ".nes"
+        },
+        {
+          "title": "Super Mario Bros 2 (E) [!]",
+          "file": "Super Mario Bros 2 (E) [!].nes",
+          "extension": ".nes"
+        },
+        {
+          "title": "Super Mario Bros 3 (E)",
+          "file": "Super Mario Bros 3 (E).nes",
+          "extension": ".nes"
+        },
+        {
+          "title": "Zelda 2 - The Adventure of Link (U)",
+          "file": "Zelda 2 - The Adventure of Link (U).nes",
+          "extension": ".nes"
+        }
+      ]
+    },
+    {
+      "platform": "Nintendo 64",
+      "games": [
+        {
+          "title": "Legend of Zelda, The - Ocarina of Time (U) (V1.2) [!]",
+          "file": "Legend of Zelda, The - Ocarina of Time (U) (V1.2) [!].srm",
+          "extension": ".srm"
+        },
+        {
+          "title": "Legend of Zelda, The - Ocarina of Time (U) (V1.2) [!]",
+          "file": "Legend of Zelda, The - Ocarina of Time (U) (V1.2) [!].z64",
+          "extension": ".z64"
+        },
+        {
+          "title": "Super Smash Bros",
+          "file": "Super Smash Bros.z64",
+          "extension": ".z64"
+        }
+      ]
+    },
+    {
+      "platform": "SNES",
+      "games": [
+        {
+          "title": "Frogger (U)",
+          "file": "Frogger (U).smc",
+          "extension": ".smc"
+        },
+        {
+          "title": "Legend of Zelda, The - A Link to the Past (U) [!]",
+          "file": "Legend of Zelda, The - A Link to the Past (U) [!].smc",
+          "extension": ".smc"
+        },
+        {
+          "title": "NBA Jam - Tournament Edition (U)",
+          "file": "NBA Jam - Tournament Edition (U).smc",
+          "extension": ".smc"
+        },
+        {
+          "title": "Sonic the Hedgehog (Unl) [p1]",
+          "file": "Sonic the Hedgehog (Unl) [p1].smc",
+          "extension": ".smc"
+        },
+        {
+          "title": "Super Mario Kart (U) [!]",
+          "file": "Super Mario Kart (U) [!].smc",
+          "extension": ".smc"
+        },
+        {
+          "title": "Super Mario World",
+          "file": "Super Mario World.smc",
+          "extension": ".smc"
+        },
+        {
+          "title": "Ultimate Mortal Kombat 3",
+          "file": "Ultimate Mortal Kombat 3.smc",
+          "extension": ".smc"
+        }
+      ]
+    }
+  ]
+}

@@ -177,18 +177,25 @@ fn endpoint() -> &'static Mutex<Endpoint> {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeAmbientState(
-    mut env: jni::JNIEnv, _class: jni::objects::JClass,
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
 ) -> jni::sys::jstring {
-    let value=endpoint().lock().map(|mut endpoint|endpoint.ambient_tick())
-        .unwrap_or_else(|_|serde_json::json!({"error":"Ambient state unavailable"}));
-    string(&mut env,value.to_string())
+    let value = endpoint()
+        .lock()
+        .map(|mut endpoint| endpoint.ambient_tick())
+        .unwrap_or_else(|_| serde_json::json!({"error":"Ambient state unavailable"}));
+    string(&mut env, value.to_string())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeAmbientWake(
-    _env: jni::JNIEnv, _class: jni::objects::JClass,
+    _env: jni::JNIEnv,
+    _class: jni::objects::JClass,
 ) -> jni::sys::jboolean {
-    endpoint().lock().map(|mut endpoint|endpoint.ambient_wake() as u8).unwrap_or(0)
+    endpoint()
+        .lock()
+        .map(|mut endpoint| endpoint.ambient_wake() as u8)
+        .unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
@@ -215,6 +222,57 @@ pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeTaskNavigate(
                     action,
                 },
             })
+    })();
+    string(
+        &mut env,
+        result
+            .unwrap_or_else(|error| serde_json::json!({"error":error}))
+            .to_string(),
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeArcadeLaunch(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    game_id: jni::objects::JString,
+    host: jni::objects::JString,
+    port: jni::sys::jint,
+    app: jni::objects::JString,
+) -> jni::sys::jstring {
+    let result = (|| -> Result<serde_json::Value, String> {
+        let game_id = String::from(env.get_string(&game_id).map_err(|e| e.to_string())?);
+        let host = String::from(env.get_string(&host).map_err(|e| e.to_string())?);
+        let app = String::from(env.get_string(&app).map_err(|e| e.to_string())?);
+        let port = u16::try_from(port).map_err(|_| "Invalid Sunshine port")?;
+        let revision = endpoint()
+            .lock()
+            .map_err(|_| "Presentation state unavailable")?
+            .snapshot()["revision"]
+            .as_u64()
+            .ok_or("Missing revision")?;
+        let raw = serde_json::to_string(&canvas_workspace::endpoint::Request {
+            schema_version: 1,
+            request_id: "arcade-launch".into(),
+            expected_revision: Some(revision),
+            command: canvas_workspace::endpoint::Command::ArcadeLaunch {
+                game_id,
+                host,
+                port,
+                app,
+            },
+        })
+        .map_err(|error| error.to_string())?;
+        let reply: serde_json::Value =
+            serde_json::from_str(&dispatch(&raw)).map_err(|_| "Invalid Arcade receipt")?;
+        if reply["ok"] == true {
+            Ok(reply["data"].clone())
+        } else {
+            Err(reply["error"]
+                .as_str()
+                .unwrap_or("Arcade launch rejected")
+                .into())
+        }
     })();
     string(
         &mut env,
