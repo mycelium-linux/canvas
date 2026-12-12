@@ -158,3 +158,35 @@ After screenshots:
 - `docs/screenshots/hysteresis-mobile-after-project-table-390-20261211.png`
 
 Before: `docs/screenshots/hysteresis-mobile-before-desktop-390-20261211.png`.
+
+## Session persistence fix (2026-12-12)
+
+Root cause: the canary kept sessions only in process memory, so a restart/deploy
+invalidated every app session. The unauthenticated root also rendered a manual
+sign-in page, so even a valid IdP session still required a click. The callback
+returned HTML instead of redirecting back to the app.
+
+Fix: sessions now persist by random session id in
+`~/.cache/canvas-hysteresis/sessions.json` mode 0600, with only email/subject/
+claims/expiry. Expired sessions are pruned at startup and lookup. The cookie
+remains host-only (no `Domain`), `Path=/`, `HttpOnly`, `Secure`,
+`SameSite=Lax`, `Max-Age=3600`. The unauthenticated root now redirects to the
+existing issuer through `/auth/login` without `prompt=login` or `max_age`, so an
+existing IdP session can be reused; the callback redirects back to the requested
+scope. Access/refresh tokens are not stored, logged, put in URLs, or placed in
+localStorage.
+
+Verified with the loopback ACL test principal (not a founder login):
+
+- session before restart: 200
+- session after process restart: 200
+- logout: 200; old cookie redirects to login
+- expired session: redirects to login
+- other tenant: 403 page and API
+- anonymous API: 401
+- invalid callback: 400
+- cookie attributes: host-only, Path=/, HttpOnly, Secure, SameSite=Lax, Max-Age=3600
+
+Evidence: `docs/evidence/mobile-hysteresis-session-20261212.json`. Actual
+founder SSO completion and Safari/PWA storage isolation remain unclaimed and
+owner-gated.

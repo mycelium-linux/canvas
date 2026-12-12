@@ -63,7 +63,7 @@ fn default_ttl() -> u64 {
     3600
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Session {
     email: String,
     subject: String,
@@ -99,6 +99,7 @@ struct State {
     inflight: Mutex<HashSet<String>>,
     refresh_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     sessions: Mutex<HashMap<String, Session>>,
+    sessions_path: PathBuf,
     pending: Mutex<HashMap<String, Pending>>,
     allow_test_session: bool,
 }
@@ -178,6 +179,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default();
+    let sessions_path = home.join(".cache/canvas-hysteresis/sessions.json");
+    let initial_sessions: HashMap<String, Session> = fs::read_to_string(&sessions_path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    let now_ms = now_secs();
+    let initial_sessions: HashMap<String, Session> = initial_sessions
+        .into_iter()
+        .filter(|(_, session)| session.expires_at > now_ms)
+        .collect();
     let state = Arc::new(State {
         config,
         views,
@@ -189,7 +200,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cache_path,
         inflight: Mutex::new(HashSet::new()),
         refresh_locks: Mutex::new(HashMap::new()),
-        sessions: Mutex::new(HashMap::new()),
+        sessions: Mutex::new(initial_sessions),
+        sessions_path,
         pending: Mutex::new(HashMap::new()),
         allow_test_session,
     });
@@ -271,7 +283,8 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
                     error_page("Unknown scope", "The requested scope is not configured."),
                 );
             }
-            respond_html(&mut stream, 200, login_page(&state, &scope, now))
+            let authorize = authorize_url(&state, &scope, now);
+            redirect_with_cookie(&mut stream, &authorize, "")
         }
         "/auth/callback" => {
             let Some(code) = query.get("code") else {
@@ -323,21 +336,21 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
                     expires_at: now + state.config.session_ttl_secs,
                 },
             );
+            persist_sessions(&state);
             let cookie = format!(
                 "{}={sid}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={}",
                 state.config.cookie_name, state.config.session_ttl_secs
             );
-            respond(
+            redirect_with_cookie(
                 &mut stream,
-                200,
-                "text/html; charset=utf-8",
-                signed_in_page(&pending.scope).as_bytes(),
-                &[format!("Set-Cookie: {cookie}")],
+                &format!("/?scope={}", urlencode(&pending.scope)),
+                &cookie,
             )
         }
         "/logout" => {
             if let Some(sid) = cookies.get(&state.config.cookie_name) {
                 state.sessions.lock().unwrap().remove(sid);
+                persist_sessions(&state);
             }
             respond(
                 &mut stream,
@@ -409,6 +422,7 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
                     expires_at: now + state.config.session_ttl_secs,
                 },
             );
+            persist_sessions(&state);
             let cookie = format!(
                 "{}={sid}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={}",
                 state.config.cookie_name, state.config.session_ttl_secs
@@ -425,7 +439,11 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
                 .cloned()
                 .unwrap_or_else(|| "mission_control".into());
             let Some(session) = session else {
-                return respond_html(&mut stream, 200, login_page(&state, &scope, now));
+                return redirect_with_cookie(
+                    &mut stream,
+                    &format!("/auth/login?scope={}", urlencode(&scope)),
+                    "",
+                );
             };
             if !state.config.scopes.contains_key(&scope)
                 || !session_allowed(&state, &session, &scope)
@@ -452,7 +470,7 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
     }
 }
 
-fn login_page(state: &State, scope: &str, now: u64) -> String {
+fn authorize_url(state: &State, scope: &str, now: u64) -> String {
     let state_param = random_token(24);
     let verifier = random_token(48);
     let challenge = pkce_challenge(&verifier);
@@ -464,7 +482,7 @@ fn login_page(state: &State, scope: &str, now: u64) -> String {
             created_at: now,
         },
     );
-    let authorize = format!(
+    format!(
         "{}/authorize?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}&code_challenge={}&code_challenge_method=S256",
         state.config.issuer.trim_end_matches('/'),
         urlencode(&state.config.client_id),
@@ -472,18 +490,6 @@ fn login_page(state: &State, scope: &str, now: u64) -> String {
         urlencode("openid email profile"),
         urlencode(&state_param),
         urlencode(&challenge),
-    );
-    format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"><title>Canvas · Sign in</title><style>body{{margin:0;min-height:100dvh;display:grid;place-items:center;background:#0b0d10;color:#eef2f5;font:16px -apple-system,BlinkMacSystemFont,system-ui;padding:24px}}main{{width:min(420px,100%)}}h1{{font-size:26px;margin:0 0 10px}}p{{color:#8f9aa6;line-height:1.5}}a{{display:inline-block;margin-top:16px;padding:13px 16px;border-radius:12px;background:#5ce1c2;color:#06110e;text-decoration:none;font-weight:700}}.scope{{display:inline-block;padding:4px 9px;border:1px solid #2a323c;border-radius:999px;color:#8f9aa6;font-size:12px}}</style></head><body><main><h1>Canvas · Hysteresis</h1><p>This mobile canary requires an authorized FPL principal. Anonymous requests cannot read mission, desktop, project or resource data.</p><p><span class=\"scope\">{scope}</span></p><a href=\"{authorize}\">Sign in with FPL SSO</a></main></body></html>",
-        scope = scope,
-        authorize = authorize,
-    )
-}
-
-fn signed_in_page(scope: &str) -> String {
-    format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"><title>Canvas · Signed in</title><style>body{{margin:0;min-height:100dvh;display:grid;place-items:center;background:#0b0d10;color:#eef2f5;font:16px -apple-system,BlinkMacSystemFont,system-ui;padding:24px}}main{{width:min(420px,100%)}}p{{color:#8f9aa6}}a{{display:inline-block;margin-top:16px;padding:13px 16px;border-radius:12px;background:#5ce1c2;color:#06110e;text-decoration:none;font-weight:700}}</style></head><body><main><h1>Signed in</h1><p>The FPL SSO session is established. Continue to the authorized {scope} scope.</p><a href=\"/?scope={scope}\">Open {scope}</a></main></body></html>",
-        scope = scope,
     )
 }
 
@@ -649,6 +655,17 @@ fn persist_cache(state: &State) {
         if fs::write(&temporary, text).is_ok() {
             let _ = fs::set_permissions(&temporary, std::os::unix::fs::PermissionsExt::from_mode(0o600));
             let _ = fs::rename(&temporary, &state.cache_path);
+        }
+    }
+}
+
+fn persist_sessions(state: &State) {
+    let sessions = state.sessions.lock().unwrap();
+    if let Ok(text) = serde_json::to_string(&*sessions) {
+        let temporary = state.sessions_path.with_extension("tmp");
+        if fs::write(&temporary, text).is_ok() {
+            let _ = fs::set_permissions(&temporary, std::os::unix::fs::PermissionsExt::from_mode(0o600));
+            let _ = fs::rename(&temporary, &state.sessions_path);
         }
     }
 }
@@ -887,14 +904,20 @@ fn render_soil(
 }
 
 fn get_session(state: &State, sid: &str) -> Option<Session> {
-    let mut sessions = state.sessions.lock().unwrap();
-    let session = sessions.get(sid)?.clone();
-    if session.expires_at <= now_secs() {
-        sessions.remove(sid);
-        None
-    } else {
-        Some(session)
+    let (session, expired) = {
+        let mut sessions = state.sessions.lock().unwrap();
+        let session = sessions.get(sid)?.clone();
+        if session.expires_at <= now_secs() {
+            sessions.remove(sid);
+            (None, true)
+        } else {
+            (Some(session), false)
+        }
+    };
+    if expired {
+        persist_sessions(state);
     }
+    session
 }
 
 fn split_target(target: &str) -> (String, HashMap<String, String>) {
