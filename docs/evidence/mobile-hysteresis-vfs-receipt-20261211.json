@@ -43,6 +43,10 @@
     {
       "content_id": "blake3:3771c3b645b3089b2759e7c26d608b6ba9160e149100fba3611fa65e73b03207",
       "path": "artifacts/hysteresis-mobile-20261211/hysteresis-mobile-live-20261211.md"
+    },
+    {
+      "content_id": "blake3:f2dcab86fe220732d3a3e6854141924cb8a1b2d6809bb0fe1555f09ed48873c1",
+      "path": "artifacts/hysteresis-mobile-20261211/frontdoor-redirect-boundary-20261212.md"
     }
   ],
   "published_at": "2026-12-12T00:16:00Z",
@@ -58,9 +62,13 @@
     {
       "path": "artifacts/hysteresis-mobile-20261211/mobile-hysteresis-session-20261212.json",
       "sha256": "ffd953119997f22aa33992f8980abf8f4baf92d929a18897d7514512aaffedba"
+    },
+    {
+      "path": "artifacts/hysteresis-mobile-20261211/frontdoor-redirect-boundary-20261212.md",
+      "sha256": "f61c2cb93d8c178a7ca6e6326f7b0801146400e05c24fb0bd74960bd06a82edb"
     }
   ],
   "root": "fpl desktop VFS",
   "schema": "mycelium.vfs-publish-receipt.v1",
-  "version": 4
+  "version": 5
 }
