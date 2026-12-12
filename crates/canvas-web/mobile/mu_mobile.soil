@@ -183,14 +183,18 @@
         (mu/str (field row :y))))
 
 (defun mu/plot-table (spec)
-  (let ((rows (mu/or (field spec :table) (list))))
+  (let ((rows (mu/or (field spec :table) (list)))
+        (shown (take 12 rows)))
     (if (nil? rows)
         nil
         (el "details" (list (attr :class "mu-more"))
           (list
-            (el "summary" nil (list (txt (str "Show " (length rows) " typed rows"))))
+            (el "summary" nil
+              (list (txt (if (> (length rows) 12)
+                              (str "Show 12 of " (length rows) " typed rows")
+                              (str "Show " (length rows) " typed rows")))))
             (ui/table (list "label" "series" "x" "y")
-              (map 'mu/table-row-data rows)))))))
+              (map 'mu/table-row-data shown)))))))
 
 (defun mu/plot-source (spec)
   (let ((source (field spec :source)))
@@ -343,15 +347,15 @@
 
 (defun mu/mobile-css ()
   "
-:root { color-scheme: dark; --bg:#0b0d10; --panel:#171c23; --line:#2a323c; --text:#eef2f5; --muted:#8f9aa6; --accent:#5ce1c2; }
+:root { color-scheme: light dark; --bg:#0b0d10; --panel:#171c23; --line:#2a323c; --text:#eef2f5; --muted:#8f9aa6; --accent:#5ce1c2; }
 * { box-sizing:border-box; }
-body { margin:0 auto; max-width:720px; min-height:100dvh; padding:14px max(16px,env(safe-area-inset-right)) 120px max(16px,env(safe-area-inset-left)); background:radial-gradient(120% 60% at 15% 0%,#17232a 0%,transparent 58%),var(--bg); color:var(--text); font:15px/1.45 -apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',system-ui,sans-serif; }
+body { margin:0 auto; max-width:720px; min-height:100dvh; padding:14px max(16px,env(safe-area-inset-right)) 120px max(16px,env(safe-area-inset-left)); background:radial-gradient(120% 60% at 15% 0%,#17232a 0%,transparent 58%),var(--bg); color:var(--text); font:16px/1.45 -apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',system-ui,sans-serif; }
 .mu-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; padding:2px 2px 14px; }
 .mu-brand { display:flex; align-items:center; gap:9px; font-weight:650; }
 .mu-mark { width:13px; height:13px; border-radius:4px 13px 4px 13px; background:var(--accent); box-shadow:0 0 0 4px #5ce1c21a; }
 .mu-scope { color:var(--muted); font-size:12px; letter-spacing:.06em; text-transform:uppercase; }
 .ui-stack { gap:14px; }
-.ui-card { background:linear-gradient(180deg,#1a2028,var(--panel)); border:1px solid var(--line); border-radius:18px; padding:16px; }
+.ui-card { background:var(--panel); border:1px solid var(--line); border-radius:18px; padding:16px; }
 .ui-card h2 { margin:0 0 12px; font-size:17px; line-height:1.2; letter-spacing:-.01em; }
 .ui-card p { white-space:pre-wrap; overflow-wrap:anywhere; }
 .ui-muted { color:var(--muted); font-size:12px; }
@@ -365,13 +369,13 @@ body { margin:0 auto; max-width:720px; min-height:100dvh; padding:14px max(16px,
 .ui-badge-warn { color:#f1c46a; border-color:#f1c46a55; }
 .ui-badge-bad { color:#ff7b7b; border-color:#ff7b7b55; }
 .mu-more { margin-top:10px; border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
-.mu-more summary { cursor:pointer; color:var(--text); font-weight:600; font-size:13px; }
+.mu-more summary { cursor:pointer; color:var(--text); font-weight:600; font-size:13px; min-height:44px; display:flex; align-items:center; }
 .mu-more .mu-rows { margin-top:10px; }
 .mu-nav { position:fixed; left:50%; bottom:0; transform:translateX(-50%); z-index:10; width:min(100%,720px); display:grid; grid-template-columns:repeat(4,1fr); gap:2px; padding:8px max(10px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left)); background:#0b0d10f2; border-top:1px solid var(--line); backdrop-filter:blur(16px); }
 .mu-nav a { min-height:46px; display:flex; align-items:center; justify-content:center; border-radius:12px; color:var(--muted); text-decoration:none; font-size:11px; font-weight:600; letter-spacing:.02em; }
 .mu-nav a.active { color:var(--text); background:#ffffff0b; }
 .mu-head-actions { display:flex; flex-direction:column; align-items:flex-end; gap:7px; }
-.mu-sheet-trigger { min-height:34px; display:inline-flex; align-items:center; padding:0 12px; border:1px solid #5ce1c255; border-radius:999px; background:#102521f2; color:#d8fff6; text-decoration:none; font-size:11px; font-weight:600; white-space:nowrap; }
+.mu-sheet-trigger { min-height:44px; display:inline-flex; align-items:center; padding:0 12px; border:1px solid #5ce1c255; border-radius:999px; background:#102521f2; color:#d8fff6; text-decoration:none; font-size:11px; font-weight:600; white-space:nowrap; }
 .mu-sheet { display:none; position:fixed; left:50%; bottom:0; transform:translateX(-50%); z-index:30; width:min(100%,720px); max-height:86dvh; overflow:auto; background:#12171d; border:1px solid var(--line); border-radius:24px 24px 0 0; padding:10px max(16px,env(safe-area-inset-right)) max(22px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left)); box-shadow:0 -24px 60px #000a; }
 .mu-sheet:target { display:block; }
 .mu-sheet-head { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:4px 0 8px; }
@@ -381,7 +385,7 @@ body { margin:0 auto; max-width:720px; min-height:100dvh; padding:14px max(16px,
 .mu-sheet-body p { white-space:pre-wrap; }
 .mu-plot-head { display:flex; justify-content:space-between; gap:8px; align-items:center; margin-bottom:4px; font-weight:600; }
 .mu-bars { display:flex; flex-direction:column; gap:7px; margin-top:8px; }
-.mu-bar-row { display:grid; grid-template-columns:minmax(70px,34%) 1fr auto; gap:8px; align-items:center; font-size:12px; }
+.mu-bar-row { display:grid; grid-template-columns:minmax(88px,42%) 1fr auto; gap:8px; align-items:center; font-size:12px; }
 .mu-bar-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); }
 .mu-bar-track { height:8px; border-radius:999px; background:#ffffff0d; overflow:hidden; min-width:40px; }
 .mu-bar-fill { display:block; height:100%; border-radius:999px; background:linear-gradient(90deg,#5ce1c2,#58a6ff); }
@@ -393,9 +397,21 @@ body { margin:0 auto; max-width:720px; min-height:100dvh; padding:14px max(16px,
 .mu-more th, .mu-more td { text-align:left; padding:4px 3px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
 .mu-selector { margin:0 0 2px; }
 .mu-selector .mu-project-links { display:flex; flex-direction:column; gap:2px; margin-top:8px; max-height:260px; overflow:auto; }
-.mu-project-links a { min-height:40px; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; border-radius:9px; color:var(--text); text-decoration:none; overflow-wrap:anywhere; }
+.mu-project-links a { min-height:44px; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; border-radius:9px; color:var(--text); text-decoration:none; overflow-wrap:anywhere; }
 .mu-project-links a.active { background:#5ce1c21a; color:#d8fff6; }
 .mu-back { color:var(--accent); text-decoration:none; font-size:12px; font-weight:600; }
+@media (prefers-color-scheme: light) {
+:root { color-scheme: light; --bg:#f6f6f3; --panel:#ffffff; --line:#d9d9d2; --text:#1b1b1f; --muted:#60656d; --accent:#0f766e; }
+body { background:radial-gradient(110% 55% at 15% 0%,#eef4ef 0%,transparent 58%),var(--bg); }
+.ui-card { background:var(--panel); }
+.mu-nav { background:#f6f6f3f2; }
+.mu-sheet { background:var(--panel); }
+.mu-sheet-head strong { color:var(--text); }
+.mu-sheet-trigger { background:#e7f4f0; color:#0f5f58; border-color:#0f766e55; }
+.mu-project-links a.active { background:#0f766e14; color:#0f5f58; }
+.mu-bar-track { background:#0000000b; }
+.mu-more th, .mu-more td { border-bottom-color:var(--line); }
+}
 @media (min-width:700px) { body { padding-left:24px; padding-right:24px; } .ui-card { padding:20px; } }
 @media (prefers-reduced-motion:reduce) { * { scroll-behavior:auto; } }
 ")
@@ -413,25 +429,28 @@ body { margin:0 auto; max-width:720px; min-height:100dvh; padding:14px max(16px,
               (let ((widgets (field view :widgets))
                     (ids (mu/widget-ids widgets (list "tree" "projects" "activity" "child" "presence-route" "exceptions" "outcomes" "milestones" "logs" "decisions" "kpis" "dependencies" "diffs" "resources" "notes" "scope-summary"))))
                 (list
-                  (el "header" (list (attr :class "mu-head"))
+                  (el "div" (list (attr :id "mu-live"))
                     (list
-                      (el "div" (list (attr :class "mu-brand"))
-                        (list (el "span" (list (attr :class "mu-mark") (attr :aria-hidden "true")) nil)
-                              (txt "Canvas")))
-                      (el "div" (list (attr :class "mu-head-actions"))
+                      (el "header" (list (attr :class "mu-head"))
                         (list
-                          (mu/back-link scope)
-                          (el "div" (list (attr :class "mu-scope"))
-                            (list (txt (str (mu/scope-label scope) " · "
-                                            (mu/str (mu/or (field view :refresh_label) ""))))))
-                          (el "a" (list (attr :class "mu-sheet-trigger") (attr :href "#mu-sheet"))
-                            (list (txt "Margin · Agent · Share")))))))
-                  (ui/stack
-                    (append
-                      (list (mu/project-selector (field view :selector) (mu/str (field view :selected_project))))
-                      (mu/widget-forms widgets ids)
-                      (list (mu/sheet widgets))))
-                  (mu/nav scope))))))))
+                          (el "div" (list (attr :class "mu-brand"))
+                            (list (el "span" (list (attr :class "mu-mark") (attr :aria-hidden "true")) nil)
+                                  (txt "Canvas")))
+                          (el "div" (list (attr :class "mu-head-actions"))
+                            (list
+                              (mu/back-link scope)
+                              (el "div" (list (attr :class "mu-scope"))
+                                (list (txt (str (mu/scope-label scope) " · "
+                                                (mu/str (mu/or (field view :refresh_label) ""))))))
+                              (el "a" (list (attr :class "mu-sheet-trigger") (attr :href "#mu-sheet"))
+                                (list (txt "Margin · Agent · Share")))))))
+                      (ui/stack
+                        (append
+                          (list (mu/project-selector (field view :selector) (mu/str (field view :selected_project))))
+                          (mu/widget-forms widgets ids)
+                          (list (mu/sheet widgets))))))
+                  (mu/nav scope)
+                  (el "script" (list (attr :src "/mobile-live.js") (attr :defer #t)) nil))))))))
 
 (defun main ()
   (let ((args (cli-args)))

@@ -123,3 +123,38 @@ without `--allow-test-session`.
 - No fixture is presented as a live project; `verk-social-1` remains fixture-only.
 - Normal public Canvas/Frontdoor SSO cutover is not claimed; the tailnet canary
   is the working URL.
+
+## Performance before/after (measured)
+
+| Measurement | Before | After |
+|---|---:|---:|
+| Warm desktop TTFB | 5.95 s | 0.126–0.168 s |
+| Warm project TTFB | 5.96 s | 0.062–0.063 s |
+| Browser desktop TTFB | — | 231.6 ms |
+| Browser load complete | — | 303.5 ms |
+| Desktop response bytes | 30,607 | 28,282 |
+| Helper scan per request | 5.04 s desktop / 2.94 s project | not on warm requests |
+| Soil desktop render | 0.28 s | 0.13 s warm process |
+| Refresh behavior | full page `Refresh: 15` | one fragment fetch, scroll/details preserved |
+| Cold empty cache | 8.33 s | 8.33 s gap |
+| Cold with persisted cache | — | 0.406 s |
+
+The cache is keyed by principal email + scope + project, single-flights misses,
+serves stale-while-revalidate with explicit timestamps, caps at 64 entries and
+persists mode 0600. Hidden pages pause requests; visibility resume refreshes once.
+A true empty-cache cold request still performs the authorized records scan; that
+remaining gap is reported rather than hidden.
+
+Machine-readable evidence:
+`docs/evidence/mobile-hysteresis-performance-20261211.json`.
+
+After screenshots:
+
+- `docs/screenshots/hysteresis-mobile-after-desktop-390-dark-20261211.png`
+- `docs/screenshots/hysteresis-mobile-after-desktop-390-light-20261211.png`
+- `docs/screenshots/hysteresis-mobile-after-project-390-dark-20261211.png`
+- `docs/screenshots/hysteresis-mobile-after-project-360-light-20261211.png`
+- `docs/screenshots/hysteresis-mobile-after-selector-390-20261211.png`
+- `docs/screenshots/hysteresis-mobile-after-project-table-390-20261211.png`
+
+Before: `docs/screenshots/hysteresis-mobile-before-desktop-390-20261211.png`.

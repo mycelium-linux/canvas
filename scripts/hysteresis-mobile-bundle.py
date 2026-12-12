@@ -32,7 +32,7 @@ def selector(snap, selected):
             continue
         rows.append({
             "id": pid,
-            "label": ("Social-1 · " + pid) if pid == "verk-social-1" else (record.get("name") or pid),
+            "label": ("↳ Social-1 · " + pid) if pid == "verk-social-1" else (record.get("name") or pid),
             "parent": record.get("parent"),
             "live": bool(record.get("live")),
         })

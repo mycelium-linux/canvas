@@ -8,10 +8,10 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MU_TEMPLATE: &str = include_str!("../../../canvas-web/mobile/mu_mobile.soil");
+const LIVE_JS: &str = include_str!("../../../canvas-web/mobile/live.js");
 const VIEW_FILES: &[(&str, &str)] = &[
     ("mission_control", "mission-control.json"),
     ("desktop", "desktop.json"),
@@ -77,6 +78,15 @@ struct Pending {
     created_at: u64,
 }
 
+const CACHE_FRESH_MS: u64 = 15_000;
+const CACHE_MAX_ENTRIES: usize = 64;
+
+#[derive(Clone, Serialize, Deserialize)]
+struct CacheEntry {
+    value: Value,
+    fetched_at_ms: u64,
+}
+
 struct State {
     config: Config,
     views: PathBuf,
@@ -84,6 +94,10 @@ struct State {
     soil_lang: PathBuf,
     template: PathBuf,
     bundle_cmd: Option<PathBuf>,
+    cache: Mutex<HashMap<String, CacheEntry>>,
+    cache_path: PathBuf,
+    inflight: Mutex<HashSet<String>>,
+    refresh_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     sessions: Mutex<HashMap<String, Session>>,
     pending: Mutex<HashMap<String, Pending>>,
     allow_test_session: bool,
@@ -156,6 +170,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::temp_dir().join(format!("canvas-hysteresis-mu-{}.soil", std::process::id()));
     fs::write(&template, MU_TEMPLATE)?;
 
+    let cache_path = home.join(".cache/canvas-hysteresis/mobile-cache.json");
+    if let Some(parent) = cache_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let initial_cache: HashMap<String, CacheEntry> = fs::read_to_string(&cache_path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
     let state = Arc::new(State {
         config,
         views,
@@ -163,6 +185,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         soil_lang,
         template,
         bundle_cmd,
+        cache: Mutex::new(initial_cache),
+        cache_path,
+        inflight: Mutex::new(HashSet::new()),
+        refresh_locks: Mutex::new(HashMap::new()),
         sessions: Mutex::new(HashMap::new()),
         pending: Mutex::new(HashMap::new()),
         allow_test_session,
@@ -232,6 +258,7 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
             let body = json!({"ok": true, "auth": "FPL SSO", "issuer": state.config.issuer});
             respond_json(&mut stream, 200, &body)
         }
+        "/mobile-live.js" => respond(&mut stream, 200, "application/javascript; charset=utf-8", LIVE_JS.as_bytes(), &[]),
         "/auth/login" => {
             let scope = query
                 .get("scope")
@@ -343,7 +370,7 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
                 return respond_json(&mut stream, 401, &json!({"error":"unauthorized"}));
             };
             let project = query.get("project").map(String::as_str);
-            let bundle = authorized_bundle(&state, &session, project);
+            let bundle = authorized_bundle(&state, &session, project, None);
             if bundle.is_empty() {
                 return respond_json(
                     &mut stream,
@@ -413,18 +440,9 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
                 );
             }
             let project = query.get("project").map(String::as_str);
-            let bundle = authorized_bundle(&state, &session, project);
+            let bundle = authorized_bundle(&state, &session, project, Some(&scope));
             match render_soil(&state, &scope, &bundle) {
-                Ok(html) => {
-                    let refresh = match project {
-                        Some(project) if !project.is_empty() => format!(
-                            "Refresh: 15; url=/?scope={}&project={}",
-                            urlencode(&scope), urlencode(project)
-                        ),
-                        _ => format!("Refresh: 15; url=/?scope={}", urlencode(&scope)),
-                    };
-                    respond(&mut stream, 200, "text/html; charset=utf-8", html.as_bytes(), &[refresh])
-                }
+                Ok(html) => respond_html(&mut stream, 200, html),
                 Err(error) => {
                     respond_html(&mut stream, 500, error_page("Soil render failed", &error))
                 }
@@ -610,6 +628,117 @@ fn curl_stdin(config: &str) -> Result<String, String> {
     String::from_utf8(output.stdout).map_err(|error| format!("curl output is not UTF-8: {error}"))
 }
 
+fn cache_key(session: &Session, scope: &str, project: Option<&str>) -> String {
+    format!("{}|{}|{}", session.email, scope, project.unwrap_or(""))
+}
+
+fn cache_lock(state: &State, key: &str) -> Arc<Mutex<()>> {
+    let mut locks = state.refresh_locks.lock().unwrap();
+    locks.entry(key.to_string()).or_insert_with(|| Arc::new(Mutex::new(()))).clone()
+}
+
+fn cached_value(state: &State, key: &str) -> Option<(Value, u64)> {
+    let cache = state.cache.lock().unwrap();
+    cache.get(key).map(|entry| (entry.value.clone(), entry.fetched_at_ms))
+}
+
+fn persist_cache(state: &State) {
+    let cache = state.cache.lock().unwrap();
+    if let Ok(text) = serde_json::to_string(&*cache) {
+        let temporary = state.cache_path.with_extension("tmp");
+        if fs::write(&temporary, text).is_ok() {
+            let _ = fs::set_permissions(&temporary, std::os::unix::fs::PermissionsExt::from_mode(0o600));
+            let _ = fs::rename(&temporary, &state.cache_path);
+        }
+    }
+}
+
+fn store_cache(state: &State, key: &str, value: Value, fetched_at_ms: u64) {
+    {
+        let mut cache = state.cache.lock().unwrap();
+        if cache.len() >= CACHE_MAX_ENTRIES && !cache.contains_key(key) {
+            if let Some(oldest) = cache.iter().min_by_key(|(_, entry)| entry.fetched_at_ms).map(|(key, _)| key.clone()) {
+                cache.remove(&oldest);
+            }
+        }
+        cache.insert(key.to_string(), CacheEntry { value, fetched_at_ms });
+    }
+    persist_cache(state);
+}
+
+fn with_cache_meta(mut value: Value, state: &str, fetched_at_ms: u64, age_ms: u64) -> Value {
+    if let Some(object) = value.as_object_mut() {
+        object.insert("cache".into(), json!({
+            "state": state,
+            "fetched_at_ms": fetched_at_ms,
+            "age_ms": age_ms,
+        }));
+        object.insert("refresh_label".into(), json!(if state == "stale" {
+            "stale · refreshing"
+        } else {
+            "live · 15s refresh"
+        }));
+    }
+    value
+}
+
+fn spawn_refresh(state: Arc<State>, key: String, scope: String, project: Option<String>) {
+    std::thread::spawn(move || {
+        let lock = cache_lock(&state, &key);
+        let _guard = lock.lock().unwrap();
+        match run_bundle(&state, &scope, project.as_deref()) {
+            Ok(value) => store_cache(&state, &key, value, now_secs() * 1000),
+            Err(error) => eprintln!("background bundle {scope}: {error}"),
+        }
+        state.inflight.lock().unwrap().remove(&key);
+    });
+}
+
+fn maybe_prewarm_project(state: &Arc<State>, session: &Session, scope: &str) {
+    if scope != "desktop" {
+        return;
+    }
+    let project_key = cache_key(session, "project", Some("verk-social-1"));
+    if cached_value(state, &project_key).is_some() {
+        return;
+    }
+    let mut inflight = state.inflight.lock().unwrap();
+    if inflight.insert(project_key.clone()) {
+        drop(inflight);
+        spawn_refresh(state.clone(), project_key, "project".to_string(), Some("verk-social-1".to_string()));
+    }
+}
+
+fn dynamic_view(state: &Arc<State>, session: &Session, scope: &str, project: Option<&str>) -> Result<Value, String> {
+    let key = cache_key(session, scope, project);
+    let now = now_secs() * 1000;
+    if let Some((value, fetched_at)) = cached_value(state, &key) {
+        let age = now.saturating_sub(fetched_at);
+        if age <= CACHE_FRESH_MS {
+            maybe_prewarm_project(state, session, scope);
+            return Ok(with_cache_meta(value, "fresh", fetched_at, age));
+        }
+        let mut inflight = state.inflight.lock().unwrap();
+        if inflight.insert(key.clone()) {
+            drop(inflight);
+            spawn_refresh(state.clone(), key, scope.to_string(), project.map(ToOwned::to_owned));
+        }
+        return Ok(with_cache_meta(value, "stale", fetched_at, age));
+    }
+    // Cold miss: one caller builds the key; other callers wait for the same key.
+    let lock = cache_lock(state, &key);
+    let _guard = lock.lock().unwrap();
+    if let Some((value, fetched_at)) = cached_value(state, &key) {
+        let age = now.saturating_sub(fetched_at);
+        return Ok(with_cache_meta(value, if age <= CACHE_FRESH_MS { "fresh" } else { "stale" }, fetched_at, age));
+    }
+    let value = run_bundle(state, scope, project)?;
+    let fetched_at = now_secs() * 1000;
+    store_cache(state, &key, value.clone(), fetched_at);
+    maybe_prewarm_project(state, session, scope);
+    Ok(with_cache_meta(value, "fresh", fetched_at, 0))
+}
+
 fn run_bundle(state: &State, scope: &str, project: Option<&str>) -> Result<Value, String> {
     let Some(command) = state.bundle_cmd.as_ref() else {
         return Err("no bundle command configured".into());
@@ -638,17 +767,21 @@ fn run_bundle(state: &State, scope: &str, project: Option<&str>) -> Result<Value
 }
 
 fn authorized_bundle(
-    state: &State,
+    state: &Arc<State>,
     session: &Session,
     project: Option<&str>,
+    only: Option<&str>,
 ) -> BTreeMap<String, Value> {
     let mut out = BTreeMap::new();
     for (key, file) in VIEW_FILES {
+        if only.is_some_and(|requested| requested != *key) {
+            continue;
+        }
         if !session_allowed(state, session, key) {
             continue;
         }
         if state.bundle_cmd.is_some() && matches!(*key, "desktop" | "project") {
-            match run_bundle(state, key, project) {
+            match dynamic_view(state, session, key, project) {
                 Ok(value) => {
                     out.insert((*key).to_string(), value);
                 }
@@ -922,7 +1055,7 @@ fn respond(
          Cache-Control: no-store\r\n\
          X-Content-Type-Options: nosniff\r\n\
          Referrer-Policy: no-referrer\r\n\
-         Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'none'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'\r\n\
+         Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'\r\n\
          Connection: close\r\n",
         body.len()
     );
