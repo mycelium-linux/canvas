@@ -143,6 +143,7 @@ public final class TvActivity extends Activity {
     private int audioAvailability=DecoderAudio.UNKNOWN;
     private static native int[] nativeVideoFrame(int width, int height, boolean windowed);
     private static native String nativeStartControl(String directory);
+    private static native String nativeRegisterDecodeProfile(String profile);
     private static native String nativeProjection(int width, int height, int shellHeight);
     private static native String nativeSelectWorkspace(String project);
     private static native String nativeSelectPage(int index);
@@ -996,6 +997,8 @@ public final class TvActivity extends Activity {
         controlNoticeView=new ControlNoticeView();
         frame.addView(controlNoticeView,new FrameLayout.LayoutParams(-1,-1));
         String controlError = nativeStartControl(getFilesDir().getAbsolutePath());
+        String decodeError = nativeRegisterDecodeProfile(NativeDecode.describe());
+        if (decodeError != null && !decodeError.isEmpty()) android.util.Log.w("CanvasDecode", decodeError);
         if (controlError == null || !controlError.isEmpty()) {
             showStatus("Control unavailable: " + controlError);
         }

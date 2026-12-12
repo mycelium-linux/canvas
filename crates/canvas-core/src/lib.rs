@@ -30,6 +30,7 @@ pub mod manifest_query;
 pub mod notification;
 pub mod stream_lease;
 pub mod part_inspector;
+pub mod session_resource;
 pub mod project_browser;
 pub mod workbench;
 pub mod task;

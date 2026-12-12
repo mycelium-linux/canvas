@@ -395,6 +395,31 @@ frame, and the decoder preserves aspect ratio inside those bounds.
 This is an ADB-authorized development operation, **not** production LAN pairing.
 Never copy an owner-local DCP token onto the TV to substitute for pairing.
 
+## Session resource launch/attach/detach
+
+The shared `canvas_core::session_resource` contract is exposed by the existing
+authenticated endpoint. `canvas-tvctl` accepts controller-friendly text
+requests; all writes first inspect the target revision:
+
+```sh
+printf 'session inspect\n' | canvas-tvctl 192.168.2.97:5555
+printf 'session launch ./launch.json\n' | canvas-tvctl 192.168.2.97:5555
+printf 'session attach ./attach.json\n' | canvas-tvctl 192.168.2.97:5555
+printf 'session detach ./detach.json\n' | canvas-tvctl 192.168.2.97:5555
+```
+
+The launch receipt contains the session id/generation and intent extras. The
+endpoint does not run ADB. A controller may then launch the installed activity
+with those extras; attaching a controller acquires a single-owner lease. A
+restarted endpoint restores the record as detached/recovered, never as live.
+See `docs/session-resource-contract.md` and
+`docs/audits/session-transport-licensing-20261212.md`.
+
+`NativeDecode.describe()` reports the actual platform H.264/HEVC hardware
+decoders. `inspect` includes that profile as `device_decode`; it does not open a
+codec or claim playback success. The existing HLS path remains
+Android-native MediaPlayer decode.
+
 ## Workspace control
 
 The development APK enables `run-as` through `android:debuggable`. Rust generates
