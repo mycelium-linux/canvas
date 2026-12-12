@@ -78,10 +78,16 @@ fn private_ipv4(text: &str) -> Result<std::net::Ipv4Addr> {
             "endpoint must be an IPv4 address",
         )
     })?;
-    if !(address.is_private() || address.is_loopback() || address.is_link_local()) {
+    let octets = address.octets();
+    let carrier_grade_nat = octets[0] == 100 && (64..=127).contains(&octets[1]);
+    if !(address.is_private()
+        || address.is_loopback()
+        || address.is_link_local()
+        || carrier_grade_nat)
+    {
         return Err(SessionError::new(
             "private_endpoint_required",
-            "session endpoints must be private, loopback, or link-local IPv4 addresses",
+            "session endpoints must be private, loopback, link-local, or overlay IPv4 addresses",
         ));
     }
     Ok(address)
@@ -325,6 +331,7 @@ pub enum ControllerProfile {
     TvRemote,
     Gamepad,
     Keyboard,
+    KeyboardMouse,
     Touch,
 }
 
@@ -341,6 +348,9 @@ pub enum ControllerAction {
     PlayPause,
     Home,
     Mute,
+    PointerMove,
+    PointerButton,
+    Scroll,
 }
 
 pub fn controller_actions(profile: ControllerProfile) -> &'static [ControllerAction] {
@@ -354,6 +364,21 @@ pub fn controller_actions(profile: ControllerProfile) -> &'static [ControllerAct
         ],
         ControllerProfile::Keyboard => &[
             DpadUp, DpadDown, DpadLeft, DpadRight, Confirm, Back, Menu, PlayPause, Home, Mute,
+        ],
+        ControllerProfile::KeyboardMouse => &[
+            DpadUp,
+            DpadDown,
+            DpadLeft,
+            DpadRight,
+            Confirm,
+            Back,
+            Menu,
+            PlayPause,
+            Home,
+            Mute,
+            PointerMove,
+            PointerButton,
+            Scroll,
         ],
         ControllerProfile::Touch => &[
             DpadUp, DpadDown, DpadLeft, DpadRight, Confirm, Back, PlayPause, Mute,
@@ -378,6 +403,7 @@ pub enum Distribution {
 #[serde(rename_all = "snake_case")]
 pub enum Platform {
     Android,
+    MacOs,
     TvOs,
     Ps5,
     Xbox,
@@ -616,6 +642,42 @@ pub fn builtin_adapters() -> Vec<AdapterDescriptor> {
                 spdx: "LicenseRef-Proprietary".into(),
                 basis: "first-party Canvas tvOS host; VideoToolbox/AVPlayer own decode".into(),
                 process_boundary: false,
+                source_offer: false,
+            },
+        },
+        AdapterDescriptor {
+            id: "macos-videotoolbox-native".into(),
+            platform: Platform::MacOs,
+            integration: Linked,
+            license: LicenseEvidence {
+                status: Cleared,
+                spdx: "LicenseRef-Proprietary".into(),
+                basis: "first-party Canvas macOS shell; VideoToolbox owns native decode".into(),
+                process_boundary: false,
+                source_offer: false,
+            },
+        },
+        AdapterDescriptor {
+            id: "macos-moonlight-linked".into(),
+            platform: Platform::MacOs,
+            integration: Linked,
+            license: LicenseEvidence {
+                status: Cleared,
+                spdx: "GPL-3.0-only".into(),
+                basis: "Moonlight Qt is GPL-3.0-only; linking it into Canvas is refused".into(),
+                process_boundary: false,
+                source_offer: false,
+            },
+        },
+        AdapterDescriptor {
+            id: "macos-moonlight-user-installed".into(),
+            platform: Platform::MacOs,
+            integration: UserInstalled,
+            license: LicenseEvidence {
+                status: Cleared,
+                spdx: "GPL-3.0-only".into(),
+                basis: "user-installed /Applications/Moonlight.app; Canvas only hands off".into(),
+                process_boundary: true,
                 source_offer: false,
             },
         },
@@ -1241,6 +1303,48 @@ fn launch_plan(session: &SessionResource) -> LaunchPlan {
     }
 }
 
+/// Native macOS decode declaration. VideoToolbox owns the actual decode; this
+/// contract records the capability and never claims a codec was negotiated.
+pub fn macos_native_decode() -> DecodeProfile {
+    DecodeProfile {
+        backend: DecodeBackend::PlatformNative,
+        codecs: vec![VideoCodec::H264, VideoCodec::Hevc],
+        hardware_required: true,
+        low_latency: true,
+        max_width: 3840,
+        max_height: 2160,
+    }
+}
+
+/// External Moonlight handoff for macOS. The user-installed app remains the
+/// GPL client; Canvas only creates the shared resource record and launch plan.
+pub fn macos_moonlight_handoff(host: &str, app: &str) -> Result<LaunchRequest> {
+    Ok(LaunchRequest {
+        schema_version: 1,
+        request_id: "macos-moonlight-handoff".into(),
+        scope: ResourceScope {
+            desktop_id: "fpl".into(),
+            project_id: "studio".into(),
+            resource_kind: "game".into(),
+            resource_id: format!("moonlight:{host}/{app}"),
+            revision: Some(1),
+            content_id: None,
+        },
+        transport: Transport::Moonlight {
+            host: host.into(),
+            app: app.into(),
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            bitrate_kbps: 20_000,
+        },
+        decode: macos_native_decode(),
+        adapter_id: "macos-moonlight-user-installed".into(),
+        controllers: vec![ControllerProfile::KeyboardMouse, ControllerProfile::Gamepad],
+        lease_ms: Some(120_000),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1652,6 +1756,40 @@ mod tests {
                 )
                 .is_err()
         );
+    }
+
+    #[test]
+    fn macos_videotoolbox_and_external_moonlight_handoff_are_explicit() {
+        let adapters = builtin_adapters();
+        let native = adapters
+            .iter()
+            .find(|adapter| adapter.id == "macos-videotoolbox-native")
+            .unwrap();
+        assert!(license_gate(native, Distribution::Proprietary).is_cleared());
+        let linked = adapters
+            .iter()
+            .find(|adapter| adapter.id == "macos-moonlight-linked")
+            .unwrap();
+        assert!(matches!(
+            license_gate(linked, Distribution::Proprietary),
+            LicenseGate::Denied { .. }
+        ));
+        let external = adapters
+            .iter()
+            .find(|adapter| adapter.id == "macos-moonlight-user-installed")
+            .unwrap();
+        assert!(license_gate(external, Distribution::Proprietary).is_cleared());
+        let request =
+            macos_moonlight_handoff("100.80.85.86", "RetroArch 2048 (public domain)").unwrap();
+        assert_eq!(request.adapter_id, "macos-moonlight-user-installed");
+        assert_eq!(request.decode.backend, DecodeBackend::PlatformNative);
+        assert!(
+            request
+                .controllers
+                .contains(&ControllerProfile::KeyboardMouse)
+        );
+        let receipt = SessionRegistry::default().launch(&request, 1_000).unwrap();
+        assert_eq!(receipt.launch_plan.transport, "moonlight");
     }
 
     #[test]

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::process::Command;
 
 pub use canvas_core::layout::Rect;
+pub mod session;
 
 pub struct MacDesktop;
 
