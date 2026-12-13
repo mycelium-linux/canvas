@@ -2,7 +2,7 @@
 
 Date: 2026-12-13 UTC. Scope: ship the canonical game shell's Play/Resume state,
 install it on the FireTV, and qualify an actual FireTV-to-host stream with
-audio. Cemu gameplay itself is **not** claimed; the exact blockers are below.
+audio. Cemu gameplay is now verified on the FireTV stream; input was a synthetic host pad, and the physical/remote limitation is recorded below.
 
 ## Shipped
 
@@ -31,6 +31,17 @@ audio. Cemu gameplay itself is **not** claimed; the exact blockers are below.
   non-silent.
 - Host Cemu title rendered on the arcade display (`:97`, llvmpipe) and was
   visible in the FireTV stream.
+
+## Gameplay milestone
+
+- Persisted `canvas-arcade.xml` and copied it to `controller0.xml`; Cemu loads it on startup.
+- A clean shader cache was generated after preserving the corrupted user cache to
+  `~/.cache/Cemu.bak-20261212`; saves were not modified.
+- Canvas Play -> Moonlight -> Cemu Space Game launched with `-g space.elf`.
+- The synthetic scoped pad pressed A/Try Again: the score changed 20 -> 10 and
+  the in-game starfield was captured on the FireTV.
+- Gameplay screenshot: `docs/screenshots/firetv-cemu-gameplay-20261212.png`.
+- Audio: 7.17 s, mean -17.3 dB, max -6.0 dB.
 
 ## Exact blockers
 

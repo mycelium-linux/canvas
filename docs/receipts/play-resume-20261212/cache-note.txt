@@ -1,0 +1,3 @@
+The user shader cache at ~/.cache/Cemu was repeatedly reporting corrupted entries and Cemu hung on a black frame.
+It was preserved by moving to ~/.cache/Cemu.bak-20261212 and a clean cache was generated.
+Cemu saves at ~/.local/share/Cemu/mlc01 were not modified.

@@ -1,0 +1,7 @@
+Profile: canvas-arcade.xml saved; copied to controller0.xml for startup load.
+UUID: 0_030084855e0400008e02000010010000 (X360 Controller, SDLController)
+Mappings: A/B/X/Y, sticks, dpad, start/back populated.
+Host injector: canvas-virtual-pad@0.service (synthetic).
+Observed effect: score changed from 20 to 10 across Try Again; gameplay starfield captured.
+FireTV remote DPAD_CENTER/BUTTON_A: no observed game effect.
+Synthetic vs physical: synthetic host pad only. No physical controller available; remote forwarding remains unqualified.

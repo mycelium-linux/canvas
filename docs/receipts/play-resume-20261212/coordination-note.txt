@@ -1,0 +1,4 @@
+Canvas owner coordination: this milestone only changes the game shell's local
+Play/Resume footer and the FireTV-installed 0.1.70 APK. The shared content/
+tracker work is deferred. The installed APK uses the pre-typed-resolve JNI
+baseline; the typed-resolve source branch remains separate. No merge to main.

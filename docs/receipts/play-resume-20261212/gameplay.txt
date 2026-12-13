@@ -1,0 +1,11 @@
+MILESTONE: actual Canvas Play -> Cemu gameplay -> streamed FireTV frames
+- Canvas Games card: Space Game (Play)
+- Canvas Play -> Moonlight PcView -> Agora Canvas host -> Cemu Space Game app
+- Cemu command: /home/ajmwagar/.local/opt/cemu-2.6/Cemu_2.6/Cemu -g .../spacegame/space.elf
+- Cemu persisted profile: ~/.config/Cemu/controllerProfiles/controller0.xml (copied from canvas-arcade.xml)
+- Host pad: canvas-virtual-pad@0.service (synthetic uinput, User=ajmwagar, SupplementaryGroups=sunshine-input)
+- Controller effect: Game Over score 20 -> Try Again -> in-game starfield, score 10 on next Game Over
+- FireTV gameplay frame: docs/screenshots/firetv-cemu-gameplay-20261212.png
+- Host stream: h264_nvenc, 7308000 bps, 1 client
+- Audio: sink-sunshine-stereo.monitor, 7.17 s, mean -17.3 dB, max -6.0 dB
+- Input classification: SYNTHETIC host uinput. FireTV remote/key A did not advance the game; no physical/end-to-end client controller claim.
