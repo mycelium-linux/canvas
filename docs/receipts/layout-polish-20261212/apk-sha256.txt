@@ -1,0 +1,6 @@
+8467dd7f42915c5d5aaf7d27d28c2e55e931e0373ea6c155ce1871e769c0f350  /tmp/canvas-apk-layout/canvas-tv.apk
+package=dev.fpl.canvas.tv
+versionName=0.1.71-layout
+versionCode=72
+build=native lib from Canvas 0863698 + Play/Resume patch, local fpl-gfx c40a801; Java 0.1.71
+signer=existing local development key (same as 0.1.70)

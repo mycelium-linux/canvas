@@ -1,0 +1,6 @@
+Physical display: 3840x2160 @ 60 Hz, density 320 (2.0), 68 dpi
+Override used for FireTV UI: 1920x1080, logical Canvas size 960x540 dp
+Overscan setting: null (no device crop); Canvas adds its own 3% safe inset
+Game viewport: separate Moonlight Game activity; Cemu is 16:9 and the
+"stretch video to full-screen" option is off by default. Canvas never stretches
+the game surface.

@@ -1,0 +1,7 @@
+- 720p: 1280x720 override; card remains 16:9, centered, safe margins.
+- 1080p: 1920x1080 override; title-first card and focus ring.
+- 4K: 3840x2160 override; same logical dp layout, sharp at 2x.
+- Studio-like: 2560x1600 (16:10) override; card remains 16:9, centered.
+- Grid: 3 legal games -> 2 columns x 2 rows; focus right/down moves to 2048.
+Screenshots: layout-after-720.png, layout-after-1080.png, layout-after-4k.png,
+layout-after-studio-16x10.png, layout-grid3-1080.png, layout-grid3-focus-1080.png.

@@ -1,0 +1,12 @@
+Shared fpl-gfx branch: feat/canvas-taskdeck-responsive-1212
+Commit: c40a801 (gfx: make TaskDeck cards responsive and title-first)
+- 3% safe inset; count-aware 1/2-column grid
+- 16:9 card fit (no stretch); single card capped at 44% area width
+- title-first labels: kicker 0.07h, state 0.08h, title 0.15h, meta 0.07h
+- focus ring thickness max(2, 12% of min dimension)
+- navigation uses actual column count
+- restored shared voice_popup module required by Canvas Android
+Tests: cargo test panels:: -> 5 passed.
+Patch included at gfx-taskdeck.patch.
+BLOCKER: Canvas main Cargo.toml still pins fpl-gfx ba980e8; this APK used the
+local path build. Landing requires pushing/pinning c40a801.

@@ -1,0 +1,5 @@
+The TV task deck is D-pad driven. With the 2-column grid, Right moves within the
+row and Down moves by the actual column count; the focus ring moved from Space
+Game to Freedoom and then 2048. No pointer/touch mapping is used on this surface.
+The streamed game input is Moonlight's separate activity; the host controller
+profile/controller receipts are in the prior gameplay milestone.

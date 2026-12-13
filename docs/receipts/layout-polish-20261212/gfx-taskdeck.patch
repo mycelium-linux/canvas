@@ -1,0 +1,315 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index 63f3b54..55e2bff 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -53,6 +53,7 @@ mod theme;
+ pub mod topology;
+ pub mod video_matte;
+ pub mod view_appearance;
++pub mod voice_popup;
+ 
+ pub use clock::AnalogClock;
+ pub use color::Color;
+@@ -66,6 +67,7 @@ pub use globe::{
+     GlobeFrame, GlobeLineSegment, GlobeMarkerKind, GlobeMarkerStyle, GlobePoint, GlobeRenderError,
+     GlobeRenderStats, GlobeRenderer, GlobeRendererConfig, GlobeStyle,
+ };
++pub use motion::Ease;
+ pub use orbit::{
+     named_orientation, orientation_at, OrbitAction, OrbitController, OrbitLimits, OrbitPose,
+     DEFAULT_ORBIT_LIMITS, MAX_ORBIT_DISTANCE, MAX_ORBIT_PITCH_DEGREES, MIN_ORBIT_DISTANCE,
+@@ -88,7 +90,6 @@ pub use surface::{
+     NativeSurfaceHandle, PixelFormat, SurfaceDescriptor, SurfaceError, SurfaceLease,
+     SURFACE_DESCRIPTOR_VERSION,
+ };
+-pub use motion::Ease;
+ pub use theme::{MaterialTheme, MotionTheme, ShapeTheme, Theme, ThemeError, ThemeRole};
+ 
+ pub mod lovr;
+diff --git a/src/panels.rs b/src/panels.rs
+index 5eb7318..5f70674 100644
+--- a/src/panels.rs
++++ b/src/panels.rs
+@@ -280,25 +280,25 @@ impl TaskDeck {
+         let index = match (current, action) {
+             (None, _) => 0,
+             (Some(i), TaskNavigation::Left) => {
+-                if i % 2 == 1 {
++                if i % self.columns() > 0 {
+                     i - 1
+                 } else {
+                     i
+                 }
+             }
+             (Some(i), TaskNavigation::Right) => {
+-                if i % 2 == 0 && i + 1 < self.items.len() {
++                if i % self.columns() + 1 < self.columns() && i + 1 < self.items.len() {
+                     i + 1
+                 } else {
+                     i
+                 }
+             }
+-            (Some(i), TaskNavigation::Up) => i.saturating_sub(2),
++            (Some(i), TaskNavigation::Up) => i.saturating_sub(self.columns()),
+             (Some(i), TaskNavigation::Next) => (i + 1) % self.items.len(),
+             (Some(i), TaskNavigation::Previous) => (i + self.items.len() - 1) % self.items.len(),
+             (Some(i), TaskNavigation::Down) => {
+-                if i + 2 < self.items.len() {
+-                    i + 2
++                if i + self.columns() < self.items.len() {
++                    i + self.columns()
+                 } else {
+                     i
+                 }
+@@ -316,6 +316,13 @@ impl TaskDeck {
+     }
+ }
+ impl TaskDeck {
++    fn columns(&self) -> usize {
++        if self.items.len() <= 1 {
++            1
++        } else {
++            2
++        }
++    }
+     fn cells(&self, b: Rect) -> Result<Vec<Rect>, ViewError> {
+         valid(b)?;
+         if self.items.len() > 4
+@@ -340,17 +347,52 @@ impl TaskDeck {
+         {
+             return Err(ViewError);
+         }
+-        let gap = b.width.min(b.height) * 0.035;
++        if self.items.is_empty() {
++            return Ok(Vec::new());
++        }
+         if self.expanded && self.selected.is_some() {
+             return Ok(vec![b; 4]);
+         }
+-        Ok((0_u8..4)
++        // 10-foot safe area: keep cards off the bezel/overscan edge.
++        let inset = b.width.min(b.height) * 0.03;
++        let area = Rect::new(
++            b.x + inset,
++            b.y + inset,
++            (b.width - inset * 2.0).max(1.0),
++            (b.height - inset * 2.0).max(1.0),
++        );
++        let gap = b.width.min(b.height) * 0.025;
++        let columns = self.columns();
++        let rows = self.items.len().div_ceil(columns);
++        let cell_w = (area.width - gap * (columns.saturating_sub(1)) as f32) / columns as f32;
++        let cell_h = (area.height - gap * (rows.saturating_sub(1)) as f32) / rows as f32;
++        // Preserve a 16:9 card, fit inside the cell, and never stretch.
++        let mut width = cell_w;
++        let mut height = width * 9.0 / 16.0;
++        if height > cell_h {
++            height = cell_h;
++            width = height * 16.0 / 9.0;
++        }
++        if self.items.len() == 1 {
++            let cap = area.width * 0.44;
++            if width > cap {
++                width = cap;
++                height = width * 9.0 / 16.0;
++            }
++        }
++        let grid_w = width * columns as f32 + gap * (columns.saturating_sub(1)) as f32;
++        let grid_h = height * rows as f32 + gap * (rows.saturating_sub(1)) as f32;
++        let origin_x = area.x + (area.width - grid_w) * 0.5;
++        let origin_y = area.y + (area.height - grid_h) * 0.5;
++        Ok((0..self.items.len())
+             .map(|i| {
++                let column = i % columns;
++                let row = i / columns;
+                 Rect::new(
+-                    b.x + f32::from(i % 2) * (b.width + gap) * 0.5,
+-                    b.y + f32::from(i / 2) * (b.height + gap) * 0.5,
+-                    (b.width - gap) * 0.5,
+-                    (b.height - gap) * 0.5,
++                    origin_x + column as f32 * (width + gap),
++                    origin_y + row as f32 * (height + gap),
++                    width,
++                    height,
+                 )
+             })
+             .collect())
+@@ -375,7 +417,7 @@ impl TaskDeck {
+                 ThemeRole::SurfaceRaised,
+             ));
+             if item.id.is_some() && item.id == self.selected {
+-                let thickness = c.width.min(c.height) * 0.008;
++                let thickness = (c.width.min(c.height) * 0.012).max(2.0);
+                 for edge in [
+                     Rect::new(c.x, c.y, c.width, thickness),
+                     Rect::new(c.x, c.bottom() - thickness, c.width, thickness),
+@@ -427,27 +469,28 @@ impl TaskDeck {
+             } else {
+                 TaskState::Unknown
+             };
+-            let x = c.x + c.width * 0.07;
+-            let width = c.width * 0.86;
++            let x = c.x + c.width * 0.06;
++            let width = c.width * 0.88;
++            // Kicker, then state, then the game/title as the dominant line.
+             result.push(label(
+                 item.project.clone(),
+-                Rect::new(x, c.y + c.height * 0.10, c.width * 0.64, c.height * 0.16),
+-                ThemeRole::Text,
++                Rect::new(x, c.y + c.height * 0.07, c.width * 0.64, c.height * 0.07),
++                ThemeRole::TextMuted,
+             ));
+             result.push(label(
+                 state.label().into(),
+-                Rect::new(x, c.y + c.height * 0.32, width, c.height * 0.10),
++                Rect::new(x, c.y + c.height * 0.18, width, c.height * 0.08),
+                 state.role(),
+             ));
+-            let (lines, _) = wrapped(&item.title, Rect::new(x, 0., width, c.height * 0.12), 2);
+-            let mut y = c.y + c.height * 0.49;
++            let (lines, _) = wrapped(&item.title, Rect::new(x, 0., width, c.height * 0.15), 2);
++            let mut y = c.y + c.height * 0.38;
+             for text in lines {
+                 result.push(label(
+                     text,
+-                    Rect::new(x, y, width, c.height * 0.12),
++                    Rect::new(x, y, width, c.height * 0.15),
+                     ThemeRole::Text,
+                 ));
+-                y += c.height * 0.14;
++                y += c.height * 0.17;
+             }
+             result.push(label(
+                 if self.fresh {
+@@ -455,7 +498,7 @@ impl TaskDeck {
+                 } else {
+                     "Telemetry stale".into()
+                 },
+-                Rect::new(x, c.y + c.height * 0.85, width, c.height * 0.08),
++                Rect::new(x, c.y + c.height * 0.86, width, c.height * 0.07),
+                 ThemeRole::TextMuted,
+             ));
+             if self.expanded && self.selected.is_some() {
+diff --git a/src/voice_popup.rs b/src/voice_popup.rs
+new file mode 100644
+index 0000000..1edfd74
+--- /dev/null
++++ b/src/voice_popup.rs
+@@ -0,0 +1,117 @@
++//! Shared visual contract for the compact assistant heard-text capsule.
++//! Hosts own lifecycle, input delivery and native drawing; this module owns
++//! proportions, semantic colors, text bounds and the reveal animation.
++use crate::reactor::Activity;
++
++/// Logical capsule bounds, independent of display scale.
++pub const SIZE: [f32; 2] = [340.0, 54.0];
++/// Capsule corner radius.
++pub const RADIUS: f32 = 27.0;
++/// Center of the small shared reactor in capsule coordinates.
++pub const REACTOR_CENTER: [f32; 2] = [28.0, 27.0];
++/// Width of the reactor's canonical coordinate space in the capsule.
++pub const REACTOR_WIDTH: f32 = 40.0;
++/// Text rectangle in top-left-origin capsule coordinates.
++pub const TEXT_RECT: [f32; 4] = [53.0, 16.0, 268.0, 21.0];
++/// System font size in logical pixels.
++pub const FONT_SIZE: f32 = 15.0;
++/// Maximum visible Unicode scalar count, including the leading ellipsis.
++pub const TEXT_LIMIT: usize = 50;
++/// Readback linger after activity ends, in seconds.
++pub const LINGER_SECONDS: f32 = 1.4;
++/// Reveal duration, in seconds.
++pub const REVEAL_SECONDS: f32 = 0.14;
++/// Dismiss duration, in seconds.
++pub const DISMISS_SECONDS: f32 = 0.18;
++/// Distance travelled during reveal, in logical pixels.
++pub const SLIDE: f32 = 8.0;
++/// RGBA capsule surface; independent of the workspace palette.
++pub const SURFACE: [f32; 4] = [0.065, 0.075, 0.095, 0.96];
++/// RGBA fine capsule border.
++pub const BORDER: [f32; 4] = [0.75, 0.82, 0.95, 0.15];
++/// RGBA heard-text foreground.
++pub const TEXT: [f32; 4] = [0.94, 0.96, 0.99, 1.0];
++/// RGB reactor bar ink.
++pub const INK: [f32; 3] = [0.02, 0.08, 0.10];
++
++/// State-dependent RGB accent used by every renderer.
++pub fn accent(activity: Activity) -> [f32; 3] {
++    if activity == Activity::Thinking {
++        [0.65, 0.72, 1.0]
++    } else {
++        [0.42, 0.85, 0.96]
++    }
++}
++
++/// One whitespace-normalized line. Long speech retains its newest words.
++pub fn heard_text(text: &str) -> String {
++    let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
++    let length = clean.chars().count();
++    if length <= TEXT_LIMIT {
++        clean
++    } else {
++        format!(
++            "…{}",
++            clean
++                .chars()
++                .skip(length - TEXT_LIMIT + 1)
++                .collect::<String>()
++        )
++    }
++}
++
++/// Text fallback when the transcript has not arrived yet.
++pub fn label(activity: Activity, heard: Option<&str>) -> String {
++    if let Some(text) = heard.filter(|s| !s.trim().is_empty()) {
++        return heard_text(text);
++    }
++    match activity {
++        Activity::Thinking => "Thinking…",
++        Activity::Speaking => "Speaking…",
++        Activity::Resting => "Ready for you…",
++        _ => "Listening…",
++    }
++    .into()
++}
++
++/// Advance a host-retained linear reveal position; no clock or allocation.
++pub fn advance(progress: f32, visible: bool, elapsed_seconds: f32) -> f32 {
++    let dt = elapsed_seconds.clamp(0.0, 0.05);
++    if visible {
++        (progress + dt / REVEAL_SECONDS).min(1.0)
++    } else {
++        (progress - dt / DISMISS_SECONDS).max(0.0)
++    }
++}
++
++/// Cubic reveal opacity. The slide distance is `SLIDE * (1 - opacity)`.
++pub fn opacity(progress: f32) -> f32 {
++    1.0 - (1.0 - progress.clamp(0.0, 1.0)).powi(3)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn transcript_is_verbatim_except_whitespace_and_bounded_unicode_tail() {
++        assert_eq!(heard_text("Jarvis,  open\nSafari"), "Jarvis, open Safari");
++        let line = heard_text(&"👋".repeat(100));
++        assert_eq!(line.chars().count(), TEXT_LIMIT);
++        assert!(line.starts_with('…'));
++        assert_eq!(
++            label(Activity::Thinking, Some("opened Safari")),
++            "opened Safari"
++        );
++    }
++    #[test]
++    fn animation_reverses_without_jumping_and_finishes_in_bounds() {
++        let halfway = advance(0.0, true, REVEAL_SECONDS / 3.0);
++        assert!(halfway > 0.0 && halfway < 1.0);
++        let reversed = advance(halfway, false, 0.01);
++        assert!(reversed < halfway && reversed > 0.0);
++        assert_eq!(opacity(0.0), 0.0);
++        assert_eq!(opacity(1.0), 1.0);
++        assert_eq!(advance(1.0, true, 1.0), 1.0);
++        assert_eq!(advance(0.0, false, 1.0), 0.0);
++    }
++}
