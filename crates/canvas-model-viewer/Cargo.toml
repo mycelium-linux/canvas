@@ -6,7 +6,7 @@ license.workspace = true
 
 [dependencies]
 canvas-core.workspace = true
-fpl-gfx = { path = "../../../gfx", default-features = false, features = ["wgpu"] }
+fpl-gfx = { git = "https://github.com/ajmwagar/gfx.git", rev = "0d7c35b10a54f61d2d754eb79f20eab46bb6fc63", default-features = false, features = ["wgpu"] }
 canvas-widgets = { path = "../canvas-widgets", features = ["live"] }
 iced = { version = "0.14", default-features = false, features = ["wgpu", "canvas"] }
 wgpu = "27"

@@ -13,7 +13,7 @@ crate-type = ["staticlib", "rlib"]
 [dependencies]
 canvas-core = { path = "../canvas-core" }
 canvas-workspace = { path = "../canvas-workspace" }
-fpl-gfx = { path = "../../../gfx", default-features = false }
+fpl-gfx = { git = "https://github.com/ajmwagar/gfx.git", rev = "0d7c35b10a54f61d2d754eb79f20eab46bb6fc63", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
