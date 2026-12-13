@@ -2849,12 +2849,7 @@ impl App {
                     }
                 }
                 if let Some(surface_id) = self.document.focused_surface_id.clone()
-                    && self
-                        .spores
-                        .get(&surface_id)
-                        .is_some_and(|presented| {
-                            matches!(presented.present, soil_scene::Present::GpuLease(_))
-                        })
+                    && self.spores.contains_key(&surface_id)
                     && let Some(event) = spore_key_event(&kbd_event)
                 {
                     let message = serde_json::to_value(event)
@@ -8129,9 +8124,12 @@ impl App {
         true
     }
 
-    /// The producer owning a GPU lease under the pointer, with module-local
+    /// The producer-owned surface under the pointer, with module-local
     /// normalized coordinates. Canvas owns the hit test and the window
-    /// geometry; the producer only ever sees the normalized event.
+    /// geometry; the producer only ever sees the normalized event. Scene and
+    /// RGBA producers receive input exactly like GPU-lease producers: the
+    /// surface is producer-owned in every case, and Canvas does not know which
+    /// payload kind the producer will present next.
     fn spore_input_target(
         &self,
         position: LogicalPoint,
@@ -8148,10 +8146,7 @@ impl App {
         if !matches!(target.region, HitRegion::Body | HitRegion::TopBar) {
             return None;
         }
-        let presented = self.spores.get(&target.surface_id)?;
-        if !matches!(presented.present, soil_scene::Present::GpuLease(_)) {
-            return None;
-        }
+        self.spores.get(&target.surface_id)?;
         let geometry = surfaces
             .iter()
             .find(|surface| surface.surface_id == target.surface_id)?;
