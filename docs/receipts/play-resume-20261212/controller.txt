@@ -1,0 +1,6 @@
+scoped injector: canvas-virtual-pad@0.service (User=ajmwagar, SupplementaryGroups=sunshine-input)
+device: Canvas Test Gamepad -> /dev/input/event20 root:sunshine-input 0660
+Cemu Input Settings -> Add: API=SDLController, Controller=X360 Controller
+mappings observed: A=b, B=a, X=y, Y=x, left/right sticks, dpad up/down/left/right
+FireTV remote/key A did not advance the Cemu title; host pad burst did not start gameplay before the process/stream ended
+exact blocker: Cemu had no persisted controller profile; mapping was in-memory only and was lost when the process exited. No gameplay frame is claimed.

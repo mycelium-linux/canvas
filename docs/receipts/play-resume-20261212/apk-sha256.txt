@@ -1,0 +1,6 @@
+6c5a1834922996efb0f2d6c27fc34de336631562588378a56bef18501da7efee  /tmp/canvas-apk-build/canvas-tv.apk
+package=dev.fpl.canvas.tv
+versionName=0.1.70-playresume
+versionCode=71
+signer=new local development key (not production); old app uninstalled, app data backed up and restored
+build=Java-only from 0863698 + Play/Resume patch, prebuilt libcanvas_android.so/libsoil_android.so from 0.1.69

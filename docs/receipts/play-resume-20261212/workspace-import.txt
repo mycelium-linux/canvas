@@ -1,0 +1,6 @@
+canonical Games workspace imported through the authenticated app control endpoint (127.0.0.1:27841 via ADB)
+expected_revision=18541
+catalog project: arcade -> displayed label Library
+surface: Games
+card: Space Game, meta Play · MIT · gamepad, id arcade|Wii U|space-game
+screenshot: docs/screenshots/firetv-games-play-20261212.png

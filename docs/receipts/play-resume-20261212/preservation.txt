@@ -1,0 +1,6 @@
+founder Sunshine pid: 5053 (unchanged)
+founder streams: none started/stopped
+Cemu saves: /home/ajmwagar/.local/share/Cemu/mlc01 untouched
+Neo access: none
+GPU passthrough: unchanged
+FireTV app data: backed up and restored; Moonlight app data cleared to remove a stale host entry and re-paired to the arcade instance

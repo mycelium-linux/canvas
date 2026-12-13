@@ -1,0 +1,5 @@
+capture source: sink-sunshine-stereo.monitor
+duration 7.17 s, 48 kHz stereo
+mean_volume -14.6 dB
+max_volume -1.5 dB
+non_silent true

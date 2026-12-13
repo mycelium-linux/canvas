@@ -1,0 +1,8 @@
+host arcade instance: 192.168.2.67:48999 (web 49000, RTSP 49020)
+state=running
+active_codec=h264_nvenc
+active_bitrate_kbps=7308000
+active_clients=1
+FireTV focus during stream: com.limelight/com.limelight.Game
+host display: Xvfb :97, 1280x720
+Cemu backend on :97: llvmpipe (software Vulkan; hardware Vulkan separately qualified)
