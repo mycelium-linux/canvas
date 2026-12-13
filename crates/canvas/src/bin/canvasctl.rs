@@ -58,6 +58,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("       echo 'manifest PROJECT FILE.json' | canvasctl");
         eprintln!("       echo 'manifest-search PROJECT [QUERY]' | canvasctl");
         eprintln!("       echo 'patch /tmp/patch.json' | canvasctl");
+        eprintln!("       echo 'focus surf-id|none' | canvasctl");
+        eprintln!("       echo 'layout /tmp/layout.json' | canvasctl");
+        eprintln!("       echo 'nav|input surf-id next' | canvasctl");
         eprintln!("       echo 'focus surf-id' | canvasctl --android ADB_SERIAL");
         eprintln!("       echo 'layout /tmp/layout.json' | canvasctl --android ADB_SERIAL");
         eprintln!("       echo 'nav surf-id next' | canvasctl --android ADB_SERIAL");
@@ -104,6 +107,12 @@ fn handle_line(line: &str) -> Result<(), String> {
 
     if tokens[0] == "patch" {
         return handle_patch(&tokens);
+    }
+    if tokens[0] == "layout" {
+        return handle_layout(&tokens);
+    }
+    if tokens[0] == "focus" && tokens.len() > 1 {
+        return handle_focus_surface(&tokens);
     }
     if tokens[0] == "surfaces" {
         return handle_surfaces(&tokens);
@@ -527,17 +536,75 @@ fn handle_patch(tokens: &[String]) -> Result<(), String> {
         fs::read_to_string(path).map_err(|e| format!("read patch file {path}: {e}"))?;
     let mut patch: WorkspacePatch =
         serde_json::from_str(&file_content).map_err(|e| format!("parse patch: {e}"))?;
-
-    let (doc_rev, _) = get_document_and_runtime_revisions()?;
+    let document = active_document()?;
+    let doc_rev = document.revision;
+    // The host is the revision authority, not the file. This is the same
+    // translation the Fire TV host path uses: read the active document once,
+    // then bind exactly one patch to its id and next revision.
+    patch.schema_version = SCHEMA_VERSION;
+    patch.workspace_id = document.id;
     patch.base_revision = doc_rev;
     patch.revision = doc_rev + 1;
-    patch.schema_version = SCHEMA_VERSION;
     if let Some(rev) = parse_explicit_rev(tokens) {
         send_single(rev, Command::ApplyPatch { patch })?;
     } else {
         send_mutation(Command::ApplyPatch { patch })?;
     }
     Ok(())
+}
+
+/// Hysteresis layout control over the existing revision-bound ApplyPatch.
+///
+/// The file carries only a `Layout`; the host supplies the active workspace id
+/// and the next document revision. This is host-side translation, not policy:
+/// the same command the Fire TV host path exposes through `canvas-tvctl`.
+fn handle_layout(tokens: &[String]) -> Result<(), String> {
+    if tokens.len() < 2 {
+        return Err("usage: layout <path> [rev <N>]".into());
+    }
+    let path = &tokens[1];
+    let file_content =
+        fs::read_to_string(path).map_err(|e| format!("read layout file {path}: {e}"))?;
+    let layout: Layout =
+        serde_json::from_str(&file_content).map_err(|e| format!("parse layout: {e}"))?;
+    let document = active_document()?;
+    let patch = WorkspacePatch {
+        schema_version: SCHEMA_VERSION,
+        workspace_id: document.id,
+        base_revision: document.revision,
+        revision: document.revision + 1,
+        operations: vec![canvas::PatchOperation::SetLayout { layout }],
+    };
+    if let Some(rev) = parse_explicit_rev(tokens) {
+        send_single(rev, Command::ApplyPatch { patch })?;
+    } else {
+        send_mutation(Command::ApplyPatch { patch })?;
+    }
+    Ok(())
+}
+
+/// Hysteresis focus control over the existing revision-bound ApplyPatch.
+///
+/// `focus none` is a real unfocused state, not an omitted field.
+fn handle_focus_surface(tokens: &[String]) -> Result<(), String> {
+    if tokens.len() != 2 {
+        return Err("usage: focus <surface_id|none>".into());
+    }
+    let document = active_document()?;
+    let surface_id = (tokens[1] != "none").then(|| tokens[1].clone());
+    if let Some(id) = &surface_id
+        && !document.surfaces.iter().any(|surface| &surface.id == id)
+    {
+        return Err(format!("unknown surface: {id}"));
+    }
+    let patch = WorkspacePatch {
+        schema_version: SCHEMA_VERSION,
+        workspace_id: document.id,
+        base_revision: document.revision,
+        revision: document.revision + 1,
+        operations: vec![canvas::PatchOperation::SetFocus { surface_id }],
+    };
+    send_mutation(Command::ApplyPatch { patch })
 }
 
 fn handle_doc(tokens: &[String]) -> Result<(), String> {
@@ -1096,19 +1163,19 @@ fn get_runtime_revision() -> Result<u64, String> {
     extract_runtime_revision(&reply)
 }
 
-fn get_document_and_runtime_revisions() -> Result<(u64, u64), String> {
+fn active_document() -> Result<WorkspaceDocument, String> {
     let req = ControlRequest {
         schema_version: CONTROL_VERSION,
-        request_id: format!("doc-rev-{}", id()),
+        request_id: format!("doc-active-{}", id()),
         expected_revision: None,
         actor: None,
         command: Command::ReadDocument,
     };
     let reply = control::send(&req)?;
-    match &reply.outcome {
+    match reply.outcome {
         Outcome::Ok {
-            receipt: Receipt::DocumentSnapshot { document, snapshot },
-        } => Ok((document.revision, snapshot.revision)),
+            receipt: Receipt::DocumentSnapshot { document, .. },
+        } => Ok(*document),
         _ => Err(format_reply_error(&reply)),
     }
 }
