@@ -92,7 +92,9 @@ public final class TvActivity extends Activity {
                 for(View widget:widgets) {
                     widget.animate().cancel();
                     if(widget instanceof ConwaysView)((ConwaysView)widget).setActive(false);
+                    if(widget instanceof SoilSurface)((SoilSurface)widget).setActive(false);
                     if(widget instanceof PdfSurface)((PdfSurface)widget).dispose();
+                    if(widget instanceof SoilSurface)((SoilSurface)widget).dispose();
                     frame.removeView(widget);
                 }
                 widgets.clear(); statusLists.clear(); richCards.clear();
@@ -128,7 +130,10 @@ public final class TvActivity extends Activity {
                 lastProjection=""; lastStructure="";
                 if(workspaceMode)currentUrl="";
                 background.setActive(resumed);
-                for(View widget:widgets)if(widget instanceof ConwaysView)((ConwaysView)widget).setActive(resumed);
+                for(View widget:widgets) {
+                    if(widget instanceof ConwaysView)((ConwaysView)widget).setActive(resumed);
+                    if(widget instanceof SoilSurface)((SoilSurface)widget).setActive(resumed);
+                }
                 if(libraryScreen==null)refreshWorkspace();
                 else libraryScreen.enter();
                 if(!workspaceMode && !currentUrl.isEmpty()) { video.setVideoURI(Uri.parse(currentUrl)); if(resumed)video.start(); }
@@ -897,7 +902,10 @@ public final class TvActivity extends Activity {
         disposeExtraStreams();
         if(cachedLibraryScreen!=null)cachedLibraryScreen.dispose();
         if (background != null) background.dispose();
-        for (View widget : widgets) if (widget instanceof PdfSurface) ((PdfSurface)widget).dispose();
+        for (View widget : widgets) {
+            if (widget instanceof PdfSurface) ((PdfSurface)widget).dispose();
+            if (widget instanceof SoilSurface) ((SoilSurface)widget).dispose();
+        }
         pdfJobs.shutdownNow();
         super.onDestroy();
     }
@@ -2083,6 +2091,7 @@ public final class TvActivity extends Activity {
                     continue;
                 }
                 if (widget instanceof PdfSurface) ((PdfSurface)widget).dispose();
+                if (widget instanceof SoilSurface) ((SoilSurface)widget).dispose();
                 frame.removeView(widget);
             }
             widgets.clear();
@@ -2176,6 +2185,9 @@ public final class TvActivity extends Activity {
                     && content.getJSONObject("asset").getString("media_type").equals("application/pdf")) {
                     PdfSurface pdf = new PdfSurface(content.getJSONObject("asset"), surface.getString("title"), palette, w, h);
                     frame.addView(pdf, geometry); widgets.add(pdf);
+                } else if (content.getString("kind").equals("soil")) {
+                    SoilSurface spore = new SoilSurface(this, palette, surface.getString("title"));
+                    frame.addView(spore, geometry); widgets.add(spore);
                 } else if (content.getString("kind").equals("widget")
                     && content.getJSONObject("spec").getString("kind").equals("clock")
                     && content.getJSONObject("spec").optString("mode", "digital").equals("analog")) {
