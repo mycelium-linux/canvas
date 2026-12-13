@@ -9,7 +9,10 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.TextView;
 import java.io.File;
+import java.io.FileInputStream;
 import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.util.Locale;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -33,6 +36,7 @@ final class SoilSurface extends FrameLayout {
     private static final int SURFACE_HEIGHT = 128;
     private static final long FRAME_INTERVAL_MS = 250;
     private static final long ACTIVATION_POLL_MS = 500;
+    private static final int RECONNECT_FAILURES = 3;
 
     static {
         System.loadLibrary("soil_android");
@@ -61,6 +65,7 @@ final class SoilSurface extends FrameLayout {
     private volatile String policyRevision = "";
     private volatile String moduleName = "";
     private volatile String error = "";
+    private int presentFailures;
     private ScheduledFuture<?> frameTask;
     private FileObserver observer;
 
@@ -131,10 +136,21 @@ final class SoilSurface extends FrameLayout {
         synchronized (activationGate) {
             try {
                 if (!activation.isFile()) {
-                    if (handle == 0) {
-                        handle = nativeCreate(SURFACE_WIDTH, SURFACE_HEIGHT);
-                        generation = nativeGeneration(handle);
+                    // Removing the activation record is the explicit rollback path. Restore the
+                    // embedded Canvas guest instead of leaving the last dynamic image installed.
+                    if (handle == 0 || !moduleName.isEmpty()) {
+                        long nextHandle = nativeCreate(SURFACE_WIDTH, SURFACE_HEIGHT);
+                        if (nextHandle == 0) throw new IllegalStateException("embedded Canvas activation returned no handle");
+                        long previous = handle;
+                        handle = nextHandle;
+                        generation = nativeGeneration(nextHandle);
+                        moduleName = "";
+                        policyRevision = "";
+                        presentFailures = 0;
+                        error = "";
+                        if (previous != 0) nativeDestroy(previous);
                         updateLabel("embedded Canvas guest", "");
+                        presentOnce();
                     }
                     return;
                 }
@@ -144,26 +160,54 @@ final class SoilSurface extends FrameLayout {
                 String nextRevision = spec.optString("revision", spec.optString("generation", "")).trim();
                 if (nextModule.equals(moduleName) && nextRevision.equals(policyRevision)) return;
                 File imageFile = resolveModule(nextModule);
+                if (imageFile != null) verifyDigest(imageFile, spec.optString("sha256", "").trim());
                 long nextHandle = imageFile == null ? nativeCreate(SURFACE_WIDTH, SURFACE_HEIGHT)
                     : nativeCreateSurface(SURFACE_WIDTH, SURFACE_HEIGHT, imageFile.getAbsolutePath());
                 if (nextHandle == 0) throw new IllegalStateException("native surface activation returned no handle");
+                // Create first, then swap. A failed activation never destroys the last good
+                // surface, so the previous image remains usable as the rollback target.
                 long previous = handle;
                 handle = nextHandle;
                 generation = nativeGeneration(nextHandle);
                 moduleName = nextModule;
                 policyRevision = nextRevision;
-                if (previous != 0) nativeDestroy(previous);
+                presentFailures = 0;
                 error = "";
+                if (previous != 0) nativeDestroy(previous);
                 updateLabel(nextModule.isEmpty() ? "embedded Canvas guest" : nextModule, nextRevision);
                 presentOnce();
             } catch (Exception failure) {
                 error = failure.getMessage() == null ? failure.toString() : failure.getMessage();
                 android.util.Log.e("CanvasSoil", "Spore activation failed", failure);
+                if (handle == 0) {
+                    try {
+                        handle = nativeCreate(SURFACE_WIDTH, SURFACE_HEIGHT);
+                        generation = nativeGeneration(handle);
+                        updateLabel("embedded Canvas guest", "");
+                    } catch (Exception fallbackFailure) {
+                        android.util.Log.e("CanvasSoil", "Embedded Canvas fallback failed", fallbackFailure);
+                    }
+                }
                 post(() -> {
                     status.setText("Soil activation failed: " + error);
                     status.setVisibility(VISIBLE);
                 });
             }
+        }
+    }
+
+    private static void verifyDigest(File file, String expected) throws Exception {
+        if (expected.isEmpty()) return;
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (FileInputStream input = new FileInputStream(file)) {
+            byte[] buffer = new byte[16 * 1024];
+            int count;
+            while ((count = input.read(buffer)) > 0) digest.update(buffer, 0, count);
+        }
+        StringBuilder actual = new StringBuilder();
+        for (byte value : digest.digest()) actual.append(String.format(Locale.ROOT, "%02x", value));
+        if (!actual.toString().equals(expected.toLowerCase(Locale.ROOT))) {
+            throw new IllegalStateException("activation module digest does not match the Loam artifact");
         }
     }
 
@@ -195,13 +239,39 @@ final class SoilSurface extends FrameLayout {
         if (disposed || !active || handle == 0) return;
         try {
             presentOnce();
+            presentFailures = 0;
         } catch (Exception failure) {
             error = failure.getMessage() == null ? failure.toString() : failure.getMessage();
             android.util.Log.e("CanvasSoil", "Spore present failed", failure);
-            post(() -> {
-                status.setText("Soil present failed: " + error);
-                status.setVisibility(VISIBLE);
-            });
+            presentFailures++;
+            if (presentFailures >= RECONNECT_FAILURES) {
+                presentFailures = 0;
+                reconnect();
+            } else {
+                post(() -> {
+                    status.setText("Soil present failed: " + error);
+                    status.setVisibility(VISIBLE);
+                });
+            }
+        }
+    }
+
+    /** Recreate the active surface after repeated frame failures, without rebuilding the APK. */
+    private void reconnect() {
+        if (disposed) return;
+        synchronized (activationGate) {
+            try {
+                long previous = handle;
+                handle = 0;
+                generation = 0;
+                moduleName = "";
+                policyRevision = "";
+                if (previous != 0) nativeDestroy(previous);
+                android.util.Log.i("CanvasSoil", "reconnecting Soil surface");
+                reloadIfNeeded();
+            } catch (Exception failure) {
+                android.util.Log.e("CanvasSoil", "Spore reconnect failed", failure);
+            }
         }
     }
 

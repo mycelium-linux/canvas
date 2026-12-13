@@ -21,13 +21,13 @@ only supplies the app-private activation record and the platform presenter.
 
 ## APK
 
-- Package `dev.fpl.canvas.tv`, version `0.1.72-spore` (`versionCode=73`).
+- Package `dev.fpl.canvas.tv`, version `0.1.73-spore` (`versionCode=74`).
 - Built from `feat/canvas-play-resume-apk-1212` + this change; the Canvas native
   library is the existing 0.1.71 library, so playback/session code is unchanged.
 - New `libsoil_android.so` is ARMv7 Android 24, built with NDK r26d.
 - Signed with the same debug certificate as 0.1.71 (`CN=Canvas Play Resume
   Debug`, SHA-256 `849fb92d...f29e40`) so an upgrade is signature-compatible.
-- SHA-256 `34ed7180d9bd57cb7840a2e5d79f36ffd1e4dcf0f7b9634d0d4a583e8fd5d7a1`.
+- SHA-256 `2f616ee038c431b1d6fe643756700582e090231fd79a554565a907f3cbd5d1d4`.
 
 ## Activation record
 
@@ -70,7 +70,7 @@ adb -s 192.168.2.97:5555 install -r /tmp/canvas-apk-layout/canvas-tv.apk
 ```
 
 Before upgrade, record `dumpsys package dev.fpl.canvas.tv` and pull the current
-APK as a second rollback source. After upgrade, verify version 73, foreground
+APK as a second rollback source. After upgrade, verify version 74, foreground
 Canvas, then push fixtures:
 
 ```sh
