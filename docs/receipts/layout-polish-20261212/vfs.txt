@@ -1,0 +1,8 @@
+Authorized Desktop VFS (desktop fpl), artifacts/canvas/layout-polish-20261212/:
+before-1080.png       blake3:3d0cd4a39e3eabdfb8d9a0eeedc2821a665f23a92ce8b9332535ffa31150a258
+after-1080.png        blake3:c030e075ae9e02e4c78e4303d1050919bfd670a4995b5b501f7fd007616c5a07
+after-720.png         blake3:9f2c31459a05c1345411271462d466515f149fbe969b2c031021825d8df5382d
+after-4k.png          blake3:7692f0bea3244bc92d532f47fd42e514b8f2580d1064e2db96703c45b21663ea
+after-studio-16x10.png blake3:1f062cfc2a5b3ad3dd3131c7fec109fedb544e8b4d7f5bc8b93a80f73d20c31d
+grid3-1080.png        blake3:c2e580568fba94db1474564061344b9be36b372be6287f78f90bd1cc2cef3e54
+grid3-focus-1080.png  blake3:e6a4f1d1db9d9a53e2f7f1b113371d93896522b642a972a84b1656e59bdebfdf
