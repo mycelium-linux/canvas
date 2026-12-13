@@ -1234,9 +1234,16 @@ public final class TvActivity extends Activity {
                 JSONObject result = new JSONObject(nativeTaskNavigate(surfaceId, action));
                 if (result.has("error")) throw new IllegalStateException(result.getString("error"));
                 if (taskPlot != null) taskPlot.invalidate();
+                if (surfaceId.startsWith("arcade")) {
+                    String focusedGame = result.optString("selected", "");
+                    if (action.equals("focus") && !focusedGame.isEmpty()) {
+                        footer.setText(arcadeActionLabel(focusedGame) + " · OK");
+                    }
+                }
                 if (surfaceId.startsWith("arcade") && action.equals("open") && result.optBoolean("handled", false)) {
                     String selected = result.optString("selected", "");
                     if (!selected.isEmpty()) {
+                        String arcadeAction = arcadeActionLabel(selected);
                         JSONObject games = arcadeAssetJson("arcade-games.json", 131072);
                         JSONObject session = arcadeAssetJson("arcade-session.json", 65536);
                         JSONObject receipt = new JSONObject(nativeArcadeResolveLaunch(selected,
@@ -1259,6 +1266,8 @@ public final class TvActivity extends Activity {
                             }
                             if (intent == null) throw new IllegalStateException("Arcade client is not installed: " + pkg);
                             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            markArcadePlayed(selected);
+                            footer.setText(arcadeAction + " · Space Game");
                             TvActivity.this.startActivity(intent);
                         } else {
                             footer.setText("Arcade title launched on host display");
@@ -1788,6 +1797,14 @@ public final class TvActivity extends Activity {
             if(event.getAction()==KeyEvent.ACTION_DOWN) focusWorkspaceSelector();
             return true;
         });
+    }
+    private String arcadeActionLabel(String gameId) {
+        return getSharedPreferences("canvas-arcade", MODE_PRIVATE).contains(gameId)
+            ? "Resume" : "Play";
+    }
+    private void markArcadePlayed(String gameId) {
+        getSharedPreferences("canvas-arcade", MODE_PRIVATE).edit()
+            .putLong(gameId, System.currentTimeMillis()).apply();
     }
     private JSONObject arcadeAssetJson(String name, int max) throws Exception {
         try (java.io.InputStream input = getAssets().open(name)) {
