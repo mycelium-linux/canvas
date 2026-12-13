@@ -1,0 +1,11 @@
+Authorized Desktop VFS (desktop fpl):
+- artifacts/canvas/arcade/play-resume-games-20261212.png
+  blake3:428db483420d917ea83b23bc3557c8d621571cb969c5ec2eb84296d3d7ad479d
+- artifacts/canvas/arcade/play-resume-cemu-stream-20261212.png
+  blake3:ac862deaded4b5b9fefc9a8b83c8de7c357fd55b59d8a30853d07971c2fd90ce
+- artifacts/canvas/arcade/play-resume-host-cemu-20261212.png
+  blake3:ab0468be78e19de8a1b419bc635b9ceef55508c205740bb1edd7b2ddb715f8ee
+- artifacts/canvas/arcade/play-resume-cemu-gameplay-20261212.png
+  blake3:8738b384dda7fa78ef9d3417512108f5468f6b896440eec8e7f1537f62caaf03
+- artifacts/canvas/arcade/play-resume-cemu-gameplay-audio-20261212.wav
+  blake3:a275f3a1cf2408fe4cb31f76508f08d7a0955b9524ac7ac7c1461a3e202ed967
