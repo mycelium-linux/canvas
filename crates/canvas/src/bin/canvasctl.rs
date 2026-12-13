@@ -58,6 +58,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("       echo 'manifest PROJECT FILE.json' | canvasctl");
         eprintln!("       echo 'manifest-search PROJECT [QUERY]' | canvasctl");
         eprintln!("       echo 'patch /tmp/patch.json' | canvasctl");
+        eprintln!("       echo 'focus surf-id' | canvasctl --android ADB_SERIAL");
+        eprintln!("       echo 'layout /tmp/layout.json' | canvasctl --android ADB_SERIAL");
+        eprintln!("       echo 'nav surf-id next' | canvasctl --android ADB_SERIAL");
         eprintln!("       echo '{{\"schema_version\":1,...}}' | canvasctl  (JSON mode)");
         std::process::exit(1);
     }
