@@ -1,3 +1,13 @@
+> **Canonical UX correction (2026-12-13):** this slice is content-first. The
+> canonical surfaces are Home / Discover / Library / Search; domains (Games,
+> Movies, TV, Music, Books, Models) are content filters, not platform/provider
+> tabs. The game card is `Space Game`; platform/runtime ("Wii U", "Cemu") are
+> detail metadata. Emulator/utility apps stay in Settings/advanced host tools.
+> Actions are Play / Resume / Load from canonical Records progress/history.
+> Provider/Sunshine details appear only in the detail source line and Settings.
+> See the Soil design notes `docs/canonical-ux.md` and
+> `docs/soil-trackers.md` in the content proposal.
+
 # Backend-independent Arcade games and typed launch resolution
 
 Status: **implemented in `canvas_core::arcade`; qualified on Agora One with the

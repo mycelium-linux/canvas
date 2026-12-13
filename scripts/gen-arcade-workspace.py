@@ -14,7 +14,9 @@ for game in catalog["games"]:
     hint = game.get("controller", "gamepad")
     items.append({
         "id": game["id"],
-        "project": game["platform"],
+        # Canonical content domain, not a platform/emulator tab. Platform and
+        # runtime remain detail metadata in the catalog.
+        "project": "Games",
         "title": game["title"],
         "meta": f"{game['license']} · {hint}",
         "state": "active",
