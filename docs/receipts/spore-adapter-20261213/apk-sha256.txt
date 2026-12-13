@@ -1,0 +1,5 @@
+2f616ee038c431b1d6fe643756700582e090231fd79a554565a907f3cbd5d1d4  canvas-tv.apk
+package=dev.fpl.canvas.tv
+versionName=0.1.73-spore
+versionCode=74
+signer=CN=Canvas Play Resume Debug sha256 849fb92da6567e3880dc8d2c82b07b7b2fafff2d5c6b128b7f898a29d5f29e40
