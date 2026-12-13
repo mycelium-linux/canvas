@@ -1,0 +1,30 @@
+{
+  "schema": "fungos.sunshine.session.v1",
+  "node": "agora-one",
+  "instance": "founder",
+  "state": "running",
+  "endpoints": [
+    { "class": "lan", "host": "192.168.2.67", "port": 47989 },
+    { "class": "overlay", "host": "100.80.85.86", "port": 47989 }
+  ],
+  "display": ":95",
+  "video": { "resolution": "1920x1080", "fps": 60 },
+  "capabilities": ["moonlight", "gpu.lease", "display.local", "saves.persistent"],
+  "apps": [
+    {
+      "name": "Cemu Space Game (open-source homebrew)",
+      "game_ids": ["space-game"],
+      "command": ["/home/ajmwagar/.local/bin/canvas-cemu", "-g", "/home/ajmwagar/.local/share/mycelium/emulators/cemu-homebrew/spacegame/space.elf"]
+    },
+    {
+      "name": "RetroArch Freedoom (open source)",
+      "game_ids": ["freedoom"],
+      "command": ["/usr/bin/retroarch", "-f", "-L", "/usr/lib/x86_64-linux-gnu/libretro/prboom_libretro.so", "/usr/share/games/doom/freedoom1.wad"]
+    },
+    {
+      "name": "RetroArch 2048 (public domain)",
+      "game_ids": ["2048"],
+      "command": ["/usr/bin/retroarch", "-f", "-L", "/usr/lib/x86_64-linux-gnu/libretro/2048_libretro.so"]
+    }
+  ]
+}

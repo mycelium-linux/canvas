@@ -1,0 +1,72 @@
+{
+  "schema": "canvas.arcade.ui-qualification.v1",
+  "host": "agora-one",
+  "captured_at": "2026-12-12T16:57:00Z",
+  "catalog": {
+    "schema": "canvas.arcade.games.v2",
+    "path": "config/deploy/firetv/arcade-games.json",
+    "entries": ["space-game", "freedoom", "2048"],
+    "first_real_entry": "space-game",
+    "first_real_entry_license": "MIT",
+    "backend_independent": true,
+    "tv_document_contains_paths_or_backends": false
+  },
+  "host_binding": {
+    "source": "fungos.sunshine.session.v1 + apps/capabilities",
+    "capabilities": ["moonlight", "gpu.lease", "saves.persistent", "display.local"],
+    "app_for_space_game": "Cemu Space Game (open-source homebrew)",
+    "direct_title_argv": ["/home/ajmwagar/.local/bin/canvas-cemu", "-g", "/home/ajmwagar/.local/share/mycelium/emulators/cemu-homebrew/spacegame/space.elf"]
+  },
+  "local_display_qualification": {
+    "resolved_backend": "local_display",
+    "endpoint": null,
+    "transport": "native display::94",
+    "gpu_lease": {"kind": "nvenc-session", "exclusive": true, "ttl_ms": 120000, "width": 1920, "height": 1080, "fps": 60},
+    "saves": {"root": "/home/ajmwagar/.local/share/Cemu/mlc01", "persistent": true},
+    "controller": "gamepad",
+    "cemu_device": "NVIDIA GeForce RTX 3060",
+    "cemu_vulkan_instance": "1.4",
+    "present_wait": true,
+    "audio_backend": "Cubeb",
+    "audio_stats": {"duration_s": 8.19, "mean_db": -17.2, "max_db": -6.1, "non_silent": true},
+    "gpu_samples": {"utilization_pct": 0, "vram_mib": 422},
+    "gameplay_started_by_scoped_pad": true,
+    "pad_service": {"unit": "canvas-virtual-pad@0.service", "result": "success", "device_group": "sunshine-input", "device_mode": "0660", "broad_permissions": false}
+  },
+  "stream_qualification": {
+    "server_instance": "arcade",
+    "transport": "moonlight",
+    "state": "running",
+    "active_codec": "hevc_nvenc",
+    "active_bitrate_kbps": 8908000,
+    "active_clients": 1,
+    "client_decode": "HEVC Vulkan video decode (vk_std_vulkan_video_codec_h265_decode)",
+    "client_frame": "docs/screenshots/arcade-space-game-moonlight-hevc-20261212.png",
+    "render_backend_on_xvfb": "software Vulkan (lavapipe)",
+    "streamed_gameplay_input_advanced": false
+  },
+  "failure_states": {
+    "stopped_host": "resolution failed: host_not_running",
+    "unknown_game": "resolution failed: unknown game id: no-such-game",
+    "tests": "canvas-core and canvas-workspace suites pass"
+  },
+  "vfs_publish": [
+    {"desktop": "fpl", "path": "artifacts/canvas/arcade/space-game-hw-vulkan-20261212.png", "content_id": "blake3:dad9015fc5ecd3faec4cf16672d01bf787c507b8334d4c91eb7c4b8b0815ae82", "size": 11404},
+    {"desktop": "fpl", "path": "artifacts/canvas/arcade/space-game-moonlight-hevc-20261212.png", "content_id": "blake3:7d08ef2486b8661f1ea5a56d5d96b6e11c6b1724f656cc0980465dfc08d55edd", "size": 83867}
+  ],
+  "preservation": {
+    "sunshine_founder_pid_before": 5053,
+    "sunshine_founder_pid_after": 5053,
+    "neo_access": false,
+    "foreground_takeover": false,
+    "gpu_passthrough_changed": false,
+    "unauthorized_downloads": false
+  },
+  "blockers": [
+    "Streamed gameplay input on the Sunshine-launched Cemu did not advance the title; local-display Cemu did.",
+    "Live codec/bitrate/clients are in adapter status but not refreshed into session.json, so Canvas shows negotiating after a stream starts.",
+    "Sunshine X11/KMS capture cannot initialize on the no-scanout NVIDIA :94 (no CRTC/output); hardware-Vulkan receipt is local-display, stream receipt uses Xvfb software Vulkan + NVENC.",
+    "Xenia has no legal homebrew XEX test title; adapter unqualified.",
+    "APK not rebuilt/installed in this increment; JNI/Kotlin/assets are committed."
+  ]
+}

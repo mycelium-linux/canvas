@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "tv-arcade",
   "project_id": "arcade",
-  "revision": 2,
+  "revision": 3,
   "theme": {
     "source": "project"
   },
@@ -14,45 +14,38 @@
   "surfaces": [
     {
       "id": "arcade-0",
-      "title": "Arcade 1",
+      "title": "Games",
       "content": {
         "kind": "widget",
         "spec": {
           "schema_version": 2,
           "id": "arcade-0",
           "kind": "signal_view",
-          "title": "Arcade 1",
+          "title": "Games",
           "refresh_ms": 2000,
           "frame": {
             "view": "task_deck",
             "panel": {
               "items": [
                 {
-                  "id": "arcade|GBA|Kirby - Nightmare in Dreamland (U) [!].gba",
-                  "project": "GBA",
-                  "title": "Kirby - Nightmare in Dreamland (U) [!]",
-                  "meta": ".gba \u00b7 host-side content",
+                  "id": "space-game",
+                  "project": "Wii U",
+                  "title": "Space Game",
+                  "meta": "MIT · gamepad",
                   "state": "active"
                 },
                 {
-                  "id": "arcade|GBA|Pokemon - Fire Red Version (U) (V1.1).gba",
-                  "project": "GBA",
-                  "title": "Pokemon - Fire Red Version (U) (V1.1)",
-                  "meta": ".gba \u00b7 host-side content",
+                  "id": "freedoom",
+                  "project": "Retro",
+                  "title": "Freedoom: Phase 1",
+                  "meta": "BSD-3-Clause · gamepad",
                   "state": "active"
                 },
                 {
-                  "id": "arcade|GBA|Pokemon Red-Blue 2-in-1 (Unl) [S].gb",
-                  "project": "GBA",
-                  "title": "Pokemon Red-Blue 2-in-1 (Unl) [S]",
-                  "meta": ".gb \u00b7 host-side content",
-                  "state": "active"
-                },
-                {
-                  "id": "arcade|NES|GALAGA.NES",
-                  "project": "NES",
-                  "title": "GALAGA",
-                  "meta": ".nes \u00b7 host-side content",
+                  "id": "2048",
+                  "project": "Retro",
+                  "title": "2048",
+                  "meta": "CC0-1.0 · gamepad",
                   "state": "active"
                 }
               ],
@@ -61,419 +54,15 @@
           },
           "data": {
             "state": "ready",
-            "source": "ajmwagar/arcade metadata",
+            "source": "agora-one host Spore dev.fungos.sunshine.managed",
             "observed_at": null,
             "window": null,
             "detail": null,
-            "provenance": "sample"
-          }
-        }
-      },
-      "inputs": []
-    },
-    {
-      "id": "arcade-1",
-      "title": "NES",
-      "content": {
-        "kind": "widget",
-        "spec": {
-          "schema_version": 2,
-          "id": "arcade-1",
-          "kind": "signal_view",
-          "title": "NES",
-          "refresh_ms": 2000,
-          "frame": {
-            "view": "task_deck",
-            "panel": {
-              "items": [
-                {
-                  "id": "arcade|NES|Kirby's Adventure (E).nes",
-                  "project": "NES",
-                  "title": "Kirby's Adventure (E)",
-                  "meta": ".nes \u00b7 host-side content",
-                  "state": "active"
-                },
-                {
-                  "id": "arcade|NES|Kung Fu (U).nes",
-                  "project": "NES",
-                  "title": "Kung Fu (U)",
-                  "meta": ".nes \u00b7 host-side content",
-                  "state": "active"
-                },
-                {
-                  "id": "arcade|NES|Mega Man (U).nes",
-                  "project": "NES",
-                  "title": "Mega Man (U)",
-                  "meta": ".nes \u00b7 host-side content",
-                  "state": "active"
-                },
-                {
-                  "id": "arcade|NES|Metroid (U).nes",
-                  "project": "NES",
-                  "title": "Metroid (U)",
-                  "meta": ".nes \u00b7 host-side content",
-                  "state": "active"
-                }
-              ],
-              "fresh": true
-            }
-          },
-          "data": {
-            "state": "ready",
-            "source": "ajmwagar/arcade metadata",
-            "observed_at": null,
-            "window": null,
-            "detail": null,
-            "provenance": "sample"
-          }
-        }
-      },
-      "inputs": []
-    },
-    {
-      "id": "arcade-2",
-      "title": "NES",
-      "content": {
-        "kind": "widget",
-        "spec": {
-          "schema_version": 2,
-          "id": "arcade-2",
-          "kind": "signal_view",
-          "title": "NES",
-          "refresh_ms": 2000,
-          "frame": {
-            "view": "task_deck",
-            "panel": {
-              "items": [
-                {
-                  "id": "arcade|NES|Mike Tyson's Punch-Out!! (PC10).nes",
-                  "project": "NES",
-                  "title": "Mike Tyson's Punch-Out!! (PC10)",
-                  "meta": ".nes \u00b7 host-side content",
-                  "state": "active"
-                },
-                {
-                  "id": "arcade|NES|Ninja Gaiden (U).nes",
-                  "project": "NES",
-                  "title": "Ninja Gaiden (U)",
-                  "meta": ".nes \u00b7 host-side content",
-                  "state": "active"
-                },
-                {
-                  "id": "arcade|NES|Pac-Man (U) (Namco).nes",
-                  "project": "NES",
-                  "title": "Pac-Man (U) (Namco)",
-                  "meta": ".nes \u00b7 host-side content",
-                  "state": "active"
-                },
-                {
-                  "id": "arcade|NES|Silver Surfer (U).nes",
-                  "project": "NES",
-                  "title": "Silver Surfer (U)",
-                  "meta": ".nes \u00b7 host-side content",
-                  "state": "active"
-                }
-              ],
-              "fresh": true
-            }
-          },
-          "data": {
-            "state": "ready",
-            "source": "ajmwagar/arcade metadata",
-            "observed_at": null,
-            "window": null,
-            "detail": null,
-            "provenance": "sample"
-          }
-        }
-      },
-      "inputs": []
-    },
-    {
-      "id": "arcade-3",
-      "title": "NES",
-      "content": {
-        "kind": "widget",
-        "spec": {
-          "schema_version": 2,
-          "id": "arcade-3",
-          "kind": "signal_view",
-          "title": "NES",
-          "refresh_ms": 2000,
-          "frame": {
-            "view": "task_deck",
-            "panel": {
-              "items": [
-                {
-                  "id": "arcade|NES|Street Fighter 3.nes",
-                  "project": "NES",
-                  "title": "Street Fighter 3",
-                  "meta": ".nes \u00b7 host-side content",
-                  "state": "active"
-                },
-                {
-                  "id": "arcade|NES|Super Mario Adventure (SMB1 Hack).nes",
-                  "project": "NES",
-                  "title": "Super Mario Adventure (SMB1 Hack)",
-                  "meta": ".nes \u00b7 host-side content",
-                  "state": "active"
-                },
-                {
-                  "id": "arcade|NES|Super Mario Bros (E).nes",
-                  "project": "NES",
-                  "title": "Super Mario Bros (E)",
-                  "meta": ".nes \u00b7 host-side content",
-                  "state": "active"
-                },
-                {
-                  "id": "arcade|NES|Super Mario Bros 2 (E) [!].nes",
-                  "project": "NES",
-                  "title": "Super Mario Bros 2 (E) [!]",
-                  "meta": ".nes \u00b7 host-side content",
-                  "state": "active"
-                }
-              ],
-              "fresh": true
-            }
-          },
-          "data": {
-            "state": "ready",
-            "source": "ajmwagar/arcade metadata",
-            "observed_at": null,
-            "window": null,
-            "detail": null,
-            "provenance": "sample"
-          }
-        }
-      },
-      "inputs": []
-    },
-    {
-      "id": "arcade-4",
-      "title": "Arcade 5",
-      "content": {
-        "kind": "widget",
-        "spec": {
-          "schema_version": 2,
-          "id": "arcade-4",
-          "kind": "signal_view",
-          "title": "Arcade 5",
-          "refresh_ms": 2000,
-          "frame": {
-            "view": "task_deck",
-            "panel": {
-              "items": [
-                {
-                  "id": "arcade|NES|Super Mario Bros 3 (E).nes",
-                  "project": "NES",
-                  "title": "Super Mario Bros 3 (E)",
-                  "meta": ".nes \u00b7 host-side content",
-                  "state": "active"
-                },
-                {
-                  "id": "arcade|NES|Zelda 2 - The Adventure of Link (U).nes",
-                  "project": "NES",
-                  "title": "Zelda 2 - The Adventure of Link (U)",
-                  "meta": ".nes \u00b7 host-side content",
-                  "state": "active"
-                },
-                {
-                  "id": "arcade|Nintendo 64|Legend of Zelda, The - Ocarina of Time (U) (V1.2) [!].srm",
-                  "project": "Nintendo 64",
-                  "title": "Legend of Zelda, The - Ocarina of Time (U) (V1.2) [!]",
-                  "meta": ".srm \u00b7 host-side content",
-                  "state": "active"
-                },
-                {
-                  "id": "arcade|Nintendo 64|Legend of Zelda, The - Ocarina of Time (U) (V1.2) [!].z64",
-                  "project": "Nintendo 64",
-                  "title": "Legend of Zelda, The - Ocarina of Time (U) (V1.2) [!]",
-                  "meta": ".z64 \u00b7 host-side content",
-                  "state": "active"
-                }
-              ],
-              "fresh": true
-            }
-          },
-          "data": {
-            "state": "ready",
-            "source": "ajmwagar/arcade metadata",
-            "observed_at": null,
-            "window": null,
-            "detail": null,
-            "provenance": "sample"
-          }
-        }
-      },
-      "inputs": []
-    },
-    {
-      "id": "arcade-5",
-      "title": "Arcade 6",
-      "content": {
-        "kind": "widget",
-        "spec": {
-          "schema_version": 2,
-          "id": "arcade-5",
-          "kind": "signal_view",
-          "title": "Arcade 6",
-          "refresh_ms": 2000,
-          "frame": {
-            "view": "task_deck",
-            "panel": {
-              "items": [
-                {
-                  "id": "arcade|Nintendo 64|Super Smash Bros.z64",
-                  "project": "Nintendo 64",
-                  "title": "Super Smash Bros",
-                  "meta": ".z64 \u00b7 host-side content",
-                  "state": "active"
-                },
-                {
-                  "id": "arcade|SNES|Frogger (U).smc",
-                  "project": "SNES",
-                  "title": "Frogger (U)",
-                  "meta": ".smc \u00b7 host-side content",
-                  "state": "active"
-                },
-                {
-                  "id": "arcade|SNES|Legend of Zelda, The - A Link to the Past (U) [!].smc",
-                  "project": "SNES",
-                  "title": "Legend of Zelda, The - A Link to the Past (U) [!]",
-                  "meta": ".smc \u00b7 host-side content",
-                  "state": "active"
-                },
-                {
-                  "id": "arcade|SNES|NBA Jam - Tournament Edition (U).smc",
-                  "project": "SNES",
-                  "title": "NBA Jam - Tournament Edition (U)",
-                  "meta": ".smc \u00b7 host-side content",
-                  "state": "active"
-                }
-              ],
-              "fresh": true
-            }
-          },
-          "data": {
-            "state": "ready",
-            "source": "ajmwagar/arcade metadata",
-            "observed_at": null,
-            "window": null,
-            "detail": null,
-            "provenance": "sample"
-          }
-        }
-      },
-      "inputs": []
-    },
-    {
-      "id": "arcade-6",
-      "title": "SNES",
-      "content": {
-        "kind": "widget",
-        "spec": {
-          "schema_version": 2,
-          "id": "arcade-6",
-          "kind": "signal_view",
-          "title": "SNES",
-          "refresh_ms": 2000,
-          "frame": {
-            "view": "task_deck",
-            "panel": {
-              "items": [
-                {
-                  "id": "arcade|SNES|Sonic the Hedgehog (Unl) [p1].smc",
-                  "project": "SNES",
-                  "title": "Sonic the Hedgehog (Unl) [p1]",
-                  "meta": ".smc \u00b7 host-side content",
-                  "state": "active"
-                },
-                {
-                  "id": "arcade|SNES|Super Mario Kart (U) [!].smc",
-                  "project": "SNES",
-                  "title": "Super Mario Kart (U) [!]",
-                  "meta": ".smc \u00b7 host-side content",
-                  "state": "active"
-                },
-                {
-                  "id": "arcade|SNES|Super Mario World.smc",
-                  "project": "SNES",
-                  "title": "Super Mario World",
-                  "meta": ".smc \u00b7 host-side content",
-                  "state": "active"
-                },
-                {
-                  "id": "arcade|SNES|Ultimate Mortal Kombat 3.smc",
-                  "project": "SNES",
-                  "title": "Ultimate Mortal Kombat 3",
-                  "meta": ".smc \u00b7 host-side content",
-                  "state": "active"
-                }
-              ],
-              "fresh": true
-            }
-          },
-          "data": {
-            "state": "ready",
-            "source": "ajmwagar/arcade metadata",
-            "observed_at": null,
-            "window": null,
-            "detail": null,
-            "provenance": "sample"
+            "provenance": "host-catalog"
           }
         }
       },
       "inputs": []
     }
-  ],
-  "layout": {
-    "kind": "surface",
-    "surface_id": "arcade-0"
-  },
-  "pages": [
-    {
-      "name": "NES",
-      "layout": {
-        "kind": "surface",
-        "surface_id": "arcade-1"
-      }
-    },
-    {
-      "name": "NES",
-      "layout": {
-        "kind": "surface",
-        "surface_id": "arcade-2"
-      }
-    },
-    {
-      "name": "NES",
-      "layout": {
-        "kind": "surface",
-        "surface_id": "arcade-3"
-      }
-    },
-    {
-      "name": "Arcade 5",
-      "layout": {
-        "kind": "surface",
-        "surface_id": "arcade-4"
-      }
-    },
-    {
-      "name": "Arcade 6",
-      "layout": {
-        "kind": "surface",
-        "surface_id": "arcade-5"
-      }
-    },
-    {
-      "name": "SNES",
-      "layout": {
-        "kind": "surface",
-        "surface_id": "arcade-6"
-      }
-    }
-  ],
-  "bindings": [],
-  "focused_surface_id": null
+  ]
 }

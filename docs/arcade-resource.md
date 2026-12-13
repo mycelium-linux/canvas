@@ -1,3 +1,7 @@
+> **Superseded for launch (2026-12-12):** the backend-independent game
+> catalog and typed resolution are in `docs/arcade-games-resolution.md`. This
+> file remains as the metadata-only library history.
+
 # Arcade resource on Canvas TV
 
 Status: **controller-navigable metadata library and live RetroArch/Sunshine

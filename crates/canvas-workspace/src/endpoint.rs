@@ -113,6 +113,19 @@ pub enum Command {
         port: u16,
         app: String,
     },
+    /// Resolve a backend-independent game against a host session snapshot and
+    /// return the typed launch plan. For the Moonlight backend the session is
+    /// admitted and its receipt is included; for a local display no network
+    /// session is created. The host command is returned for the host adapter.
+    ArcadeResolveLaunch {
+        game_id: String,
+        games: canvas_core::arcade::GameCatalog,
+        session: canvas_core::arcade::HostBinding,
+        #[serde(default)]
+        prefer_local: bool,
+        #[serde(default)]
+        local_node: String,
+    },
 }
 
 #[derive(Clone)]
@@ -152,7 +165,8 @@ impl Endpoint {
         let mut snapshot = serde_json::json!({
             "owner":self.owner, "revision":self.revision,
             "capabilities":["workspace_read", "workspace_import", "ambient",
-                "session_launch", "session_attach", "session_detach", "session_inspect"],
+                "session_launch", "session_attach", "session_detach", "session_inspect",
+                "arcade_resolve"],
             "ambient":self.ambient.snapshot(),
             "catalog":self.session.as_ref().map(Workspaces::selector_projection),
             "palette":self.session.as_ref().and_then(|session| session.palette().ok().flatten()),
@@ -535,6 +549,35 @@ impl Endpoint {
                 value["launch_plan"]["intent_extras"]["canvas_launch_activity"] =
                     serde_json::json!("com.limelight.PcView");
                 self.revision = next_revision;
+                return Ok(value);
+            }
+            Command::ArcadeResolveLaunch {
+                game_id,
+                games,
+                session,
+                prefer_local,
+                local_node,
+            } => {
+                let resolved = canvas_core::arcade::resolve_launch(
+                    &games,
+                    &game_id,
+                    &session,
+                    &local_node,
+                    prefer_local,
+                )?;
+                let mut value = serde_json::json!({
+                    "resolution": resolved,
+                    "session": serde_json::Value::Null,
+                });
+                if let Some(request) = resolved.session_request() {
+                    let receipt = self
+                        .sessions
+                        .launch(&request, now_ms())
+                        .map_err(|error| error.to_string())?;
+                    value["session"] = serde_json::to_value(receipt)
+                        .map_err(|error| error.to_string())?;
+                    self.revision = next_revision;
+                }
                 return Ok(value);
             }
             Command::Inspect => {}
