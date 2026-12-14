@@ -34,6 +34,7 @@ use base64::Engine as _;
 use canvas_core::display_watch::{DisplayWatch, WatchStatus};
 use canvas_core::global_hotkey::{GlobalHotkey, HotkeySpec};
 use canvas_core::notification::Notification;
+use canvas_core::stream_lifecycle::{StreamLifecycle, StreamPhase};
 use canvas_core::{Catalog, ThemePalette, VisualTheme, desktop::WallpaperRequest, layout::Rect};
 use iced::mouse;
 use iced::widget::canvas::{self, Canvas, Frame, Geometry, Path as CanvasPath, Stroke};
@@ -1057,6 +1058,10 @@ struct App {
     live_frame_cache: BTreeMap<String, ((std::time::SystemTime, u64), PreparedFrame)>,
     camera_detections: BTreeMap<String, CameraDetections>,
     camera_detection_stamps: BTreeMap<String, (std::time::SystemTime, u64)>,
+    /// Source-first lifecycle for live video/desktop streams. This never
+    /// claims an application exited; it only says whether the source is still
+    /// speaking.
+    stream_lifecycle: BTreeMap<String, StreamLifecycle>,
     /// This screen's position in the retained stream log. Held rather than
     /// implied by consumption, so a gap can be named instead of looking like a
     /// quiet producer.
@@ -1518,6 +1523,7 @@ impl App {
             live_frame_cache: BTreeMap::new(),
             camera_detections: BTreeMap::new(),
             camera_detection_stamps: BTreeMap::new(),
+            stream_lifecycle: BTreeMap::new(),
             #[cfg(feature = "lua-scenes")]
             stream_position: 0,
             windows: BTreeMap::new(),
@@ -2427,6 +2433,7 @@ impl App {
                     self.bump();
                 }
                 self.refresh_camera_detections();
+                self.reconcile_stream_lifecycle(now_unix_ms());
                 self.reconcile_external_stream_visibility();
                 #[cfg(feature = "lua-scenes")]
                 {
@@ -11211,6 +11218,17 @@ impl App {
                         fit,
                         ..
                     } => {
+                        if let Some(lifecycle) = self.stream_lifecycle.get(source_id)
+                            && lifecycle.phase != StreamPhase::Live
+                        {
+                            return self.stream_status_card(
+                                source_id,
+                                lifecycle.phase,
+                                lifecycle.generation,
+                                width,
+                                height,
+                            );
+                        }
                         let stream = source_id.clone();
                         let hook = orbitable.then(|| {
                             std::sync::Arc::new(move |event| Message::ModelOrbit {
@@ -12141,6 +12159,98 @@ impl App {
             })
             .min()
             .map(Duration::from_millis)
+    }
+
+    /// Observe each live-video source once per tick. Only a real phase change
+    /// bumps the wall; a new frame generation is recorded silently so an 8 fps
+    /// producer cannot turn the idle tick into an endless repaint loop.
+    fn reconcile_stream_lifecycle(&mut self, now_ms: u64) {
+        let observations = self
+            .decoded
+            .values()
+            .filter_map(|surface| {
+                let ContentSource::LiveVideo { source_id, path, .. } = &surface.source else {
+                    return None;
+                };
+                let stamp = std::fs::metadata(path).ok().and_then(|metadata| {
+                    let modified = metadata.modified().ok()?;
+                    let millis = modified
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .ok()?
+                        .as_millis()
+                        .try_into()
+                        .ok()?;
+                    Some((millis, metadata.len()))
+                });
+                Some((source_id.clone(), stamp))
+            })
+            .collect::<Vec<_>>();
+        let live_sources = observations
+            .iter()
+            .map(|(source_id, _)| source_id.clone())
+            .collect::<BTreeSet<_>>();
+        self.stream_lifecycle
+            .retain(|source_id, _| live_sources.contains(source_id));
+        let mut phase_changed = false;
+        for (source_id, stamp) in observations {
+            let lifecycle = self
+                .stream_lifecycle
+                .entry(source_id.clone())
+                .or_insert_with(|| StreamLifecycle::new(source_id));
+            let previous_phase = lifecycle.phase;
+            lifecycle.observe(now_ms, stamp, 5_000, 30_000);
+            phase_changed |= lifecycle.phase != previous_phase;
+        }
+        if phase_changed {
+            self.bump();
+        }
+    }
+
+    fn stream_status_card<'a>(
+        &self,
+        source_id: &str,
+        phase: StreamPhase,
+        generation: u64,
+        width: Length,
+        height: Length,
+    ) -> Element<'a, Message> {
+        let visual = self.presented_visual_theme();
+        let palette = visual.palette;
+        let (heading, detail) = match phase {
+            StreamPhase::Live => ("LIVE", "Source is delivering frames."),
+            StreamPhase::Reconnecting => (
+                "RECONNECTING",
+                "No frames from the source yet; waiting for the same session to resume.",
+            ),
+            StreamPhase::Ended => (
+                "STREAM ENDED",
+                "No frames arrived after the timeout. This does not assert that the game exited.",
+            ),
+        };
+        container(
+            column![
+                text(heading)
+                    .size(visual.metrics.small)
+                    .color(color(palette.primary)),
+                text(source_id.to_owned())
+                    .size(visual.metrics.title)
+                    .color(color(palette.text)),
+                text(format!("{detail} · generation {generation}"))
+                    .size(visual.metrics.small)
+                    .color(color(palette.text_muted)),
+            ]
+            .spacing(visual.metrics.space_2),
+        )
+        .padding(visual.metrics.space_4)
+        .width(width)
+        .height(height)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(color(palette.surface).into()),
+            ..Default::default()
+        })
+        .into()
     }
 
     fn refresh_camera_detections(&mut self) {
