@@ -438,8 +438,39 @@ pub struct Surface {
     pub id: String,
     pub title: String,
     pub content: SurfaceContent,
+    /// How this surface presents its own frame. Standard keeps the workspace's
+    /// titlebar policy; chromeless is edge-to-edge content with no permanent
+    /// controls; immersive is borderless and shadowless. Policy still belongs
+    /// to the desktop owner -- this is only durable presentation intent.
+    #[serde(default, skip_serializing_if = "SurfacePresentation::is_standard")]
+    pub presentation: SurfacePresentation,
     #[serde(default)]
     pub inputs: Vec<InputPort>,
+}
+
+/// Per-surface presentation modes. The native host owns rendering and input
+/// plumbing; where a surface is allowed to move, dock, or take focus remains
+/// the Hysteresis/Soil policy owner's decision.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum SurfacePresentation {
+    /// Workspace titlebar policy applies (the existing behaviour).
+    #[default]
+    Standard,
+    /// Edge-to-edge content, rounded clipped corners, subtle shadow, and no
+    /// permanent controls. The surface remains a normal window for input and
+    /// Hysteresis placement.
+    Chromeless,
+    /// Borderless and shadowless. Reserved for a surface the policy owner has
+    /// deliberately made immersive.
+    Immersive,
+}
+
+impl SurfacePresentation {
+    pub const fn is_standard(&self) -> bool {
+        matches!(self, Self::Standard)
+    }
 }
 
 /// Surface kinds this build understands, plus everything it does not.
@@ -1064,15 +1095,37 @@ pub struct WorkspacePatch {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum PatchOperation {
-    UpsertSurface { surface: Surface },
-    RemoveSurface { surface_id: String },
-    SetLayout { layout: Layout },
-    SetTheme { theme: ThemeRef },
-    SetBackground { background: Background },
-    SetChrome { chrome: SurfaceChrome },
-    SetFocus { surface_id: Option<String> },
-    UpsertBinding { binding: DataBinding },
-    RemoveBinding { binding_id: String },
+    UpsertSurface {
+        surface: Surface,
+    },
+    RemoveSurface {
+        surface_id: String,
+    },
+    SetLayout {
+        layout: Layout,
+    },
+    SetTheme {
+        theme: ThemeRef,
+    },
+    SetBackground {
+        background: Background,
+    },
+    SetChrome {
+        chrome: SurfaceChrome,
+    },
+    SetSurfacePresentation {
+        surface_id: String,
+        presentation: SurfacePresentation,
+    },
+    SetFocus {
+        surface_id: Option<String>,
+    },
+    UpsertBinding {
+        binding: DataBinding,
+    },
+    RemoveBinding {
+        binding_id: String,
+    },
 }
 
 impl AssetRef {
@@ -1629,6 +1682,18 @@ impl WorkspaceDocument {
                     next.background.clone_from(background)
                 }
                 PatchOperation::SetChrome { chrome } => next.chrome = *chrome,
+                PatchOperation::SetSurfacePresentation {
+                    surface_id,
+                    presentation,
+                } => {
+                    if let Some(surface) = next
+                        .surfaces
+                        .iter_mut()
+                        .find(|surface| surface.id == *surface_id)
+                    {
+                        surface.presentation = *presentation;
+                    }
+                }
                 PatchOperation::SetFocus { surface_id } => {
                     next.focused_surface_id.clone_from(surface_id)
                 }
@@ -1960,6 +2025,7 @@ mod tests {
                     content: SurfaceContent::ProjectResource {
                         resource_id: "docs".into(),
                     },
+                    presentation: SurfacePresentation::Standard,
                     inputs: vec![InputPort {
                         id: "presence".into(),
                         contract: "jarvis.presence.v1".into(),
@@ -1971,6 +2037,7 @@ mod tests {
                     content: SurfaceContent::Terminal {
                         resource_id: "shell".into(),
                     },
+                    presentation: SurfacePresentation::Standard,
                     inputs: vec![],
                 },
             ],
@@ -2035,6 +2102,55 @@ mod tests {
 
         let error = next.apply_patch(&patch, &catalog).unwrap_err();
         assert!(error.to_string().contains("revision"));
+    }
+
+    #[test]
+    fn surfaces_default_to_standard_and_presentation_is_patchable() {
+        let catalog = catalog();
+        let document = document();
+        assert!(
+            document
+                .surfaces
+                .iter()
+                .all(|surface| surface.presentation == SurfacePresentation::Standard)
+        );
+
+        let mut legacy = serde_json::to_value(&document).unwrap();
+        for surface in legacy["surfaces"].as_array_mut().unwrap() {
+            surface.as_object_mut().unwrap().remove("presentation");
+        }
+        let legacy = WorkspaceDocument::parse(&legacy.to_string(), &catalog).unwrap();
+        assert!(
+            legacy
+                .surfaces
+                .iter()
+                .all(|surface| surface.presentation == SurfacePresentation::Standard)
+        );
+
+        let patch = WorkspacePatch {
+            schema_version: SCHEMA_VERSION,
+            workspace_id: document.id.clone(),
+            base_revision: document.revision,
+            revision: document.revision + 1,
+            operations: vec![PatchOperation::SetSurfacePresentation {
+                surface_id: "browser".into(),
+                presentation: SurfacePresentation::Chromeless,
+            }],
+        };
+        let applied = document.apply_patch(&patch, &catalog).unwrap();
+        assert_eq!(
+            applied.surfaces[0].presentation,
+            SurfacePresentation::Chromeless
+        );
+        assert_eq!(
+            applied.surfaces[1].presentation,
+            SurfacePresentation::Standard
+        );
+        let encoded = serde_json::to_string(&applied).unwrap();
+        assert_eq!(
+            WorkspaceDocument::parse(&encoded, &catalog).unwrap(),
+            applied
+        );
     }
 
     #[test]
@@ -2261,6 +2377,7 @@ mod tests {
                     }],
                 },
             },
+            presentation: SurfacePresentation::Standard,
             inputs: vec![],
         });
         assert!(
