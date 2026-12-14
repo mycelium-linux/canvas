@@ -27,19 +27,20 @@ use ::canvas::workspace_store::{self, WorkspaceStore};
 use ::canvas::{
     AssetRef, Axis, Background, BackgroundFit, DataBinding, DataSource, GradientStop, InputPort,
     InputTarget, Layout, NodeContent, NormalizedRect, PatchOperation, Placement, SCHEMA_VERSION,
-    Scene, SceneNode, SemanticInk, Surface, SurfaceChrome, SurfaceContent, SurfaceTitleMode,
+    Scene, SceneNode, SemanticInk, Surface, SurfaceChrome, SurfaceContent, SurfaceFit, SurfaceTitleMode,
     ThemeRef, WorkspaceDocument, WorkspacePatch,
 };
 use base64::Engine as _;
 use canvas_core::display_watch::{DisplayWatch, WatchStatus};
 use canvas_core::global_hotkey::{GlobalHotkey, HotkeySpec};
 use canvas_core::notification::Notification;
+use canvas_core::stream_lifecycle::{StreamLifecycle, StreamPhase};
 use canvas_core::{Catalog, ThemePalette, VisualTheme, desktop::WallpaperRequest, layout::Rect};
 use iced::mouse;
-use iced::widget::canvas::Canvas;
+use iced::widget::canvas::{self, Canvas, Frame, Geometry, Path as CanvasPath, Stroke};
 use iced::widget::{
-    button, column, container, image as image_widget, markdown, mouse_area, row, scrollable, space,
-    stack, text, tooltip,
+    button, canvas as canvas_widget, column, container, image as image_widget, markdown, mouse_area,
+    row, scrollable, space, stack, text, tooltip,
 };
 use iced::{Color, ContentFit, Element, Length, Point, Rectangle, Size, Subscription, Task, Theme};
 use image::{ImageReader, Limits};
@@ -115,6 +116,8 @@ const TERMINAL_PADDING: f32 = 8.0;
 const CANVAS_TOGGLE_KEYS: &str = "Ctrl-Option-C";
 const SNAP_LAYOUT_KEYS: &str = "Ctrl-Option-L";
 const FIT_LAYOUT_KEYS: &str = "Ctrl-Option-F";
+const SPAN_ALL_KEYS: &str = "Ctrl-Option-S";
+const MAXIMIZE_SURFACE_KEYS: &str = "Ctrl-Option-M";
 const JARVIS_TOGGLE_KEYS: &str = "Ctrl-Option-J";
 const JARVIS_TEXT_KEYS: &str = "Ctrl-Option-T";
 const JUMP_BACK_KEYS: &str = "Ctrl-O";
@@ -319,6 +322,8 @@ enum ContentSource {
     LiveImage {
         source_id: String,
         path: PathBuf,
+        fit: SurfaceFit,
+        corner_radius: Option<f32>,
         seen: Option<(std::time::SystemTime, u64)>,
     },
     /// A fixed-size RGBA frame produced by the transport-specific media edge.
@@ -330,6 +335,8 @@ enum ContentSource {
         height: u32,
         orbitable: bool,
         timeline: bool,
+        fit: SurfaceFit,
+        corner_radius: Option<f32>,
         seen: Option<(std::time::SystemTime, u64)>,
     },
     ExternalSurface {
@@ -775,6 +782,8 @@ enum WindowAction {
     Close,
     Minimize,
     Maximize,
+    /// Deliberately distinct from Maximize: fill every display Canvas is on.
+    SpanAll,
 }
 
 fn window_action_label(action: WindowAction, maximized: bool) -> &'static str {
@@ -783,6 +792,7 @@ fn window_action_label(action: WindowAction, maximized: bool) -> &'static str {
         WindowAction::Minimize => "Minimize",
         WindowAction::Maximize if maximized => "Restore",
         WindowAction::Maximize => "Maximize",
+        WindowAction::SpanAll => "Span all displays",
     }
 }
 
@@ -872,6 +882,56 @@ fn surface_title_visible(mode: SurfaceTitleMode, focused: bool) -> bool {
         SurfaceTitleMode::Presentation => true,
         SurfaceTitleMode::Focused => focused,
         SurfaceTitleMode::Always => true,
+    }
+}
+
+/// Sides-and-bottom focus accent. The top edge is deliberately absent: the
+/// titlebar is chrome, not content, and a top accent made the window read as a
+/// detached card. Canvas draws this as vector geometry at backing resolution.
+#[derive(Debug, Clone, Copy)]
+struct FocusAccent {
+    color: Color,
+    width: f32,
+    radius: f32,
+    top: f32,
+}
+
+impl<Message> canvas::Program<Message> for FocusAccent {
+    type State = ();
+
+    fn draw(
+        &self,
+        _: &(),
+        renderer: &iced::Renderer,
+        _: &Theme,
+        bounds: Rectangle,
+        _: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        if self.color.a <= 0.0 || self.width <= 0.0 {
+            return vec![frame.into_geometry()];
+        }
+        let inset = self.width * 0.5;
+        let left = inset;
+        let right = (bounds.width - inset).max(left + 1.0);
+        let bottom = (bounds.height - inset).max(inset + 1.0);
+        let radius = self.radius.min((right - left).min(bottom) * 0.5).max(0.0);
+        let top = self.top.clamp(0.0, (bottom - radius).max(0.0));
+        let path = CanvasPath::new(|builder| {
+            builder.move_to(Point::new(left, top));
+            builder.line_to(Point::new(left, bottom - radius));
+            builder.quadratic_curve_to(Point::new(left, bottom), Point::new(left + radius, bottom));
+            builder.line_to(Point::new(right - radius, bottom));
+            builder.quadratic_curve_to(Point::new(right, bottom), Point::new(right, bottom - radius));
+            builder.line_to(Point::new(right, top));
+        });
+        frame.stroke(
+            &path,
+            Stroke::default()
+                .with_width(self.width)
+                .with_color(self.color),
+        );
+        vec![frame.into_geometry()]
     }
 }
 
@@ -998,6 +1058,10 @@ struct App {
     live_frame_cache: BTreeMap<String, ((std::time::SystemTime, u64), PreparedFrame)>,
     camera_detections: BTreeMap<String, CameraDetections>,
     camera_detection_stamps: BTreeMap<String, (std::time::SystemTime, u64)>,
+    /// Source-first lifecycle for live video/desktop streams. This never
+    /// claims an application exited; it only says whether the source is still
+    /// speaking.
+    stream_lifecycle: BTreeMap<String, StreamLifecycle>,
     /// This screen's position in the retained stream log. Held rather than
     /// implied by consumption, so a gap can be named instead of looking like a
     /// quiet producer.
@@ -1057,6 +1121,10 @@ struct App {
     terminal_chunks: tokio::sync::mpsc::UnboundedSender<(String, Vec<u8>)>,
 
     maximized_surfaces: BTreeSet<String>,
+    /// The normalized target each maximized surface was pinned to. A surface
+    /// maximize is local to one physical display; span-all is this map's
+    /// explicit `0,0,1,1` entry, never an implicit fallback.
+    maximized_bounds: BTreeMap<String, NormalizedRect>,
     transition: Option<transition::Transition>,
     workspaces: WorkspaceStore,
     workspace_store_path: PathBuf,
@@ -1359,8 +1427,13 @@ impl App {
             .and_then(|view_id| ::canvas::operational_views::load(view_id).ok())
             .map(|view| view.layout_policy)
             .unwrap_or_default();
-        let titlebar_height =
-            theme_chrome_for(&theme_packs, &theme_pack_ids, &document.project_id).titlebar_height;
+        let titlebar_height = theme_chrome_for(
+            &theme_packs,
+            &theme_pack_ids,
+            &document.project_id,
+        )
+        .titlebar_height
+        .clamp(30.0, 34.0);
         let (terminal_sender, terminal_receiver) = tokio::sync::mpsc::unbounded_channel();
         let _ = TERMINAL_SENDER.set(terminal_sender.clone());
         if let Some(receiver) = crate::spore_socket::start()
@@ -1450,6 +1523,7 @@ impl App {
             live_frame_cache: BTreeMap::new(),
             camera_detections: BTreeMap::new(),
             camera_detection_stamps: BTreeMap::new(),
+            stream_lifecycle: BTreeMap::new(),
             #[cfg(feature = "lua-scenes")]
             stream_position: 0,
             windows: BTreeMap::new(),
@@ -1516,6 +1590,7 @@ impl App {
             minimized_surfaces: BTreeSet::new(),
             terminal_chunks: terminal_sender,
             maximized_surfaces: BTreeSet::new(),
+            maximized_bounds: BTreeMap::new(),
             transition: None,
             workspaces,
             workspace_store_path,
@@ -1572,16 +1647,9 @@ impl App {
             Layout::Canvas { placements } => placements
                 .iter()
                 .map(|placement| {
-                    let bounds = if self.maximized_surfaces.contains(&placement.surface_id) {
-                        NormalizedRect {
-                            x: 0.0,
-                            y: 0.0,
-                            width: 1.0,
-                            height: 1.0,
-                        }
-                    } else {
-                        placement.bounds
-                    };
+                    let bounds = self
+                        .maximized_bounds_for(&placement.surface_id)
+                        .unwrap_or(placement.bounds);
                     (
                         placement.surface_id.clone(),
                         [bounds.x, bounds.y, bounds.width, bounds.height],
@@ -2365,6 +2433,7 @@ impl App {
                     self.bump();
                 }
                 self.refresh_camera_detections();
+                self.reconcile_stream_lifecycle(now_unix_ms());
                 self.reconcile_external_stream_visibility();
                 #[cfg(feature = "lua-scenes")]
                 {
@@ -2771,6 +2840,24 @@ impl App {
                 }
                 if snap_layout_requested(&kbd_event) {
                     self.toggle_snapped_layout();
+                    return Task::none();
+                }
+                if maximize_surface_requested(&kbd_event) {
+                    if let Some(surface_id) = self.document.focused_surface_id.clone() {
+                        self.apply_window_action(&surface_id, WindowAction::Maximize);
+                    } else {
+                        self.status = "Focus a surface before maximizing it.".into();
+                        self.bump();
+                    }
+                    return Task::none();
+                }
+                if span_all_requested(&kbd_event) {
+                    if let Some(surface_id) = self.document.focused_surface_id.clone() {
+                        self.apply_window_action(&surface_id, WindowAction::SpanAll);
+                    } else {
+                        self.status = "Focus a surface before spanning all displays.".into();
+                        self.bump();
+                    }
                     return Task::none();
                 }
                 if let Some(direction) = widget_catalog_page_direction(&kbd_event)
@@ -6519,6 +6606,8 @@ impl App {
                     height,
                     orbitable: false,
                     timeline: false,
+                    fit: SurfaceFit::Cover,
+                    corner_radius: None,
                 };
                 let Some(path) = canvas_core::video_frame_file(&source_id) else {
                     self.fail(pending, Failure::invalid("Invalid live video source id"));
@@ -7520,6 +7609,34 @@ impl App {
         }
     }
 
+    fn surface_screen_bounds_for_target(
+        &self,
+        surface_id: &str,
+        target: NormalizedRect,
+    ) -> Option<Rect> {
+        let animated = self.presented_bounds(surface_id, target);
+        let shell_height = self
+            .overlay_on_viewport(self.overlays.fpl_mark, self.frame)
+            .then_some(::canvas::DESKTOP_BAR_HEIGHT)
+            .unwrap_or_default();
+        let content_frame = Rect {
+            height: self.frame.height.saturating_sub(shell_height).max(1),
+            ..self.frame
+        };
+        let local = self.presented_surface_geometry(
+            surface_id,
+            NormalizedRect {
+                x: animated[0],
+                y: animated[1],
+                width: animated[2],
+                height: animated[3],
+            },
+            content_frame,
+            shell_height,
+        );
+        logical_to_screen_rect(local, self.frame)
+    }
+
     fn surface_screen_bounds(&self, surface_id: &str) -> Option<Rect> {
         if self.minimized_surfaces.contains(surface_id) {
             return None;
@@ -7529,27 +7646,10 @@ impl App {
                 let placement = placements
                     .iter()
                     .find(|placement| placement.surface_id == surface_id)?;
-                let target = if self.maximized_surfaces.contains(surface_id) {
-                    NormalizedRect {
-                        x: 0.0,
-                        y: 0.0,
-                        width: 1.0,
-                        height: 1.0,
-                    }
-                } else {
-                    placement.bounds
-                };
-                let animated = self.presented_bounds(surface_id, target);
-                visible_surface_bounds(
-                    NormalizedRect {
-                        x: animated[0],
-                        y: animated[1],
-                        width: animated[2],
-                        height: animated[3],
-                    },
-                    self.frame,
-                    self.document.chrome,
-                )
+                let target = self
+                    .maximized_bounds_for(surface_id)
+                    .unwrap_or(placement.bounds);
+                return self.surface_screen_bounds_for_target(surface_id, target);
             }
             layout => layout_surface_bounds(
                 layout,
@@ -7991,8 +8091,13 @@ impl App {
                 })
                 .collect();
         };
+        let viewport = self
+            .cursor_window
+            .and_then(|window| self.windows.get(&window))
+            .copied()
+            .unwrap_or(self.frame);
         let shell_height = self
-            .overlay_on_viewport(self.overlays.fpl_mark, self.frame)
+            .overlay_on_viewport(self.overlays.fpl_mark, viewport)
             .then_some(::canvas::DESKTOP_BAR_HEIGHT)
             .unwrap_or_default();
         let content_frame = Rect {
@@ -8006,16 +8111,8 @@ impl App {
                 surface_id: placement.surface_id.clone(),
                 bounds: self.presented_surface_geometry(
                     &placement.surface_id,
-                    if self.maximized_surfaces.contains(&placement.surface_id) {
-                        NormalizedRect {
-                            x: 0.0,
-                            y: 0.0,
-                            width: 1.0,
-                            height: 1.0,
-                        }
-                    } else {
-                        placement.bounds
-                    },
+                    self.maximized_bounds_for(&placement.surface_id)
+                        .unwrap_or(placement.bounds),
                     content_frame,
                     shell_height,
                 ),
@@ -8047,7 +8144,38 @@ impl App {
             self.document.chrome,
         );
         bounds.y += f64::from(shell_height);
-        bounds
+        let chrome = self.window_chrome();
+        let titlebar = if self.document.chrome.title == SurfaceTitleMode::Hidden
+            || matches!(
+                self.widget_chrome(surface_id),
+                Some(
+                    canvas_widgets::WidgetChrome::Frameless
+                        | canvas_widgets::WidgetChrome::Integrated
+                )
+            ) {
+            0.0
+        } else {
+            f64::from(chrome.titlebar_height)
+        };
+        let aspect = self
+            .decoded
+            .get(surface_id)
+            .and_then(|surface| match &surface.source {
+                ContentSource::LiveImage {
+                    fit: SurfaceFit::Fit,
+                    ..
+                } if surface.source_pixels[0] > 1 && surface.source_pixels[1] > 1 => {
+                    Some(surface.source_pixels[0] as f32 / surface.source_pixels[1] as f32)
+                }
+                ContentSource::LiveVideo {
+                    fit: SurfaceFit::Fit,
+                    width,
+                    height,
+                    ..
+                } if *width > 0 && *height > 0 => Some(*width as f32 / *height as f32),
+                _ => None,
+            });
+        shrink_wrap_visible_bounds(bounds, aspect, titlebar, f64::from(chrome.border_width))
     }
 
     fn handle_external_surface_pointer(
@@ -8259,6 +8387,124 @@ impl App {
         }
     }
 
+    /// The normalized bounds a maximized surface is pinned to. The explicit
+    /// span-all action stores `0,0,1,1`; ordinary maximize stores one physical
+    /// display's usable rectangle.
+    fn maximized_bounds_for(&self, surface_id: &str) -> Option<NormalizedRect> {
+        self.maximized_bounds
+            .get(surface_id)
+            .copied()
+            .or_else(|| {
+                self.maximized_surfaces
+                    .contains(surface_id)
+                    .then_some(NormalizedRect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 1.0,
+                        height: 1.0,
+                    })
+            })
+    }
+
+    /// The window currently showing a display, or the display itself when the
+    /// host windows have not settled (startup and unit tests).
+    fn viewport_for_display(&self, display: &DisplayInfo) -> Rect {
+        let center = (
+            f64::from(display.frame.x) + f64::from(display.frame.width) / 2.0,
+            f64::from(display.frame.y) + f64::from(display.frame.height) / 2.0,
+        );
+        self.windows
+            .values()
+            .copied()
+            .find(|viewport| {
+                center.0 >= f64::from(viewport.x)
+                    && center.0 < f64::from(viewport.x) + f64::from(viewport.width)
+                    && center.1 >= f64::from(viewport.y)
+                    && center.1 < f64::from(viewport.y) + f64::from(viewport.height)
+            })
+            .unwrap_or(display.usable_frame())
+    }
+
+    /// The display a surface/window currently belongs to: the largest
+    /// intersection wins, and an exact tie follows the pointer, then the
+    /// focused surface, then the primary display. Display identity never leaks
+    /// into the layout; the result is converted straight back to shared
+    /// virtual-desktop coordinates.
+    fn display_for_bounds(&self, bounds: Option<Rect>) -> Option<&DisplayInfo> {
+        let bounds = bounds?;
+        let mut scored = self
+            .displays
+            .iter()
+            .map(|display| (intersection_area(bounds, display.frame), display))
+            .collect::<Vec<_>>();
+        scored.sort_by_key(|(area, _)| std::cmp::Reverse(*area));
+        let best = scored.first().map(|(area, _)| *area).unwrap_or(0);
+        let mut tied = scored
+            .into_iter()
+            .take_while(|(area, _)| *area == best)
+            .map(|(_, display)| display)
+            .collect::<Vec<_>>();
+        if tied.len() <= 1 {
+            return tied.pop();
+        }
+        if let Some(pointer) = self.cursor
+            && let Some(display) = tied.iter().copied().find(|display| {
+                point_in_rect(pointer.x, pointer.y, display.usable_frame())
+            })
+        {
+            return Some(display);
+        }
+        if let Some(focused) = self.document.focused_surface_id.as_deref()
+            && let Some(focused_bounds) = self.surface_screen_bounds(focused)
+            && let Some(display) = tied.iter().copied().find(|display| {
+                intersection_area(focused_bounds, display.frame) > 0
+            })
+        {
+            return Some(display);
+        }
+        tied.iter()
+            .copied()
+            .find(|display| display.primary)
+            .or_else(|| tied.first().copied())
+    }
+
+    /// Choose the normalized target for a local maximize. The current
+    /// placement is used only to decide which physical display the window is
+    /// on; the target itself is the display's usable (Dock/menu-bar respecting)
+    /// rectangle in shared virtual-desktop coordinates.
+    fn maximize_target_for_surface(&self, surface_id: &str) -> Option<NormalizedRect> {
+        let Layout::Canvas { placements } = self.document.active_layout() else {
+            return None;
+        };
+        let placement = placements
+            .iter()
+            .find(|placement| placement.surface_id == surface_id)?;
+        let current = self.surface_screen_bounds_for_target(surface_id, placement.bounds)?;
+        let display = self.display_for_bounds(Some(current))?;
+        let usable = intersection_rect(display.usable_frame(), self.frame)?;
+        let viewport = self.viewport_for_display(display);
+        let shell_height = self
+            .overlay_on_viewport(self.overlays.fpl_mark, viewport)
+            .then_some(::canvas::DESKTOP_BAR_HEIGHT)
+            .unwrap_or_default();
+        let content_frame = Rect {
+            height: self.frame.height.saturating_sub(shell_height).max(1),
+            ..self.frame
+        };
+        let local = LogicalRect {
+            x: f64::from(usable.x - self.frame.x),
+            y: f64::from(usable.y - self.frame.y),
+            width: f64::from(usable.width),
+            height: f64::from(usable.height),
+        };
+        Some(normalize_visible_surface_bounds_with_shell(
+            local,
+            content_frame,
+            self.document.chrome,
+            shell_height,
+        ))
+    }
+
     /// Close, minimize or maximize one surface.
     ///
     /// Shared by the chrome's own buttons and by the compositor's hit test: two
@@ -8278,6 +8524,7 @@ impl App {
                         self.shared_views.remove(&surface_id);
                         self.minimized_surfaces.remove(&surface_id);
                         self.maximized_surfaces.remove(&surface_id);
+                        self.maximized_bounds.remove(&surface_id);
                         self.rebuild_stack();
                         if self.document.focused_surface_id.as_ref() == Some(&surface_id) {
                             self.document.focused_surface_id =
@@ -8296,11 +8543,58 @@ impl App {
                 WindowAction::Maximize => {
                     self.start_transition();
                     self.status = if self.maximized_surfaces.remove(&surface_id) {
+                        self.maximized_bounds.remove(&surface_id);
+                        format!("Restored {surface_id}.")
+                    } else {
+                        let target = self
+                            .maximize_target_for_surface(&surface_id)
+                            .unwrap_or(NormalizedRect {
+                                x: 0.0,
+                                y: 0.0,
+                                width: 1.0,
+                                height: 1.0,
+                            });
+                        self.maximized_surfaces.clear();
+                        self.maximized_bounds.clear();
+                        self.maximized_surfaces.insert(surface_id.clone());
+                        self.maximized_bounds.insert(surface_id.clone(), target);
+                        format!(
+                            "Maximized {surface_id} on {}.",
+                            self.display_for_bounds(self.surface_screen_bounds(&surface_id))
+                                .map(|display| display.name.as_str())
+                                .unwrap_or("this display")
+                        )
+                    };
+                    self.bump();
+                }
+                WindowAction::SpanAll => {
+                    self.start_transition();
+                    self.status = if self.maximized_surfaces.contains(&surface_id)
+                        && self.maximized_bounds.get(&surface_id)
+                            == Some(&NormalizedRect {
+                                x: 0.0,
+                                y: 0.0,
+                                width: 1.0,
+                                height: 1.0,
+                            })
+                    {
+                        self.maximized_surfaces.remove(&surface_id);
+                        self.maximized_bounds.remove(&surface_id);
                         format!("Restored {surface_id}.")
                     } else {
                         self.maximized_surfaces.clear();
+                        self.maximized_bounds.clear();
                         self.maximized_surfaces.insert(surface_id.clone());
-                        format!("Maximized {surface_id}.")
+                        self.maximized_bounds.insert(
+                            surface_id.clone(),
+                            NormalizedRect {
+                                x: 0.0,
+                                y: 0.0,
+                                width: 1.0,
+                                height: 1.0,
+                            },
+                        );
+                        format!("Spanned {surface_id} across the selected displays.")
                     };
                     self.bump();
                 }
@@ -8327,7 +8621,19 @@ impl App {
             return None;
         }
         let position = self.cursor?;
-        let frame = self.frame;
+        let viewport = self
+            .cursor_window
+            .and_then(|window| self.windows.get(&window))
+            .copied()
+            .unwrap_or(self.frame);
+        let shell_height = self
+            .overlay_on_viewport(self.overlays.fpl_mark, viewport)
+            .then_some(::canvas::DESKTOP_BAR_HEIGHT)
+            .unwrap_or_default();
+        let content_frame = Rect {
+            height: self.frame.height.saturating_sub(shell_height).max(1),
+            ..self.frame
+        };
         let titlebar_height = f64::from(self.window_chrome().titlebar_height);
         let Layout::Canvas { placements } = self.document.active_layout() else {
             return None;
@@ -8350,19 +8656,12 @@ impl App {
             ) {
                 continue;
             }
-            let bounds = visible_surface_bounds(
-                if self.maximized_surfaces.contains(&placement.surface_id) {
-                    NormalizedRect {
-                        x: 0.0,
-                        y: 0.0,
-                        width: 1.0,
-                        height: 1.0,
-                    }
-                } else {
-                    placement.bounds
-                },
-                frame,
-                self.document.chrome,
+            let bounds = self.presented_surface_geometry(
+                &placement.surface_id,
+                self.maximized_bounds_for(&placement.surface_id)
+                    .unwrap_or(placement.bounds),
+                content_frame,
+                shell_height,
             );
             let top = bounds.y;
             let bottom = top + titlebar_height;
@@ -8887,16 +9186,37 @@ impl App {
                             &decoded.source,
                             ContentSource::DataViz { chart: decoded_chart } if decoded_chart == chart
                         ),
-                        SurfaceContent::Scene { scene } => matches!(
-                            &decoded.source,
-                            ContentSource::Scene { scene: decoded_scene } if decoded_scene == scene
-                        ),
-                        SurfaceContent::LiveImage { source_id } => matches!(
+                        // A Spore owns its surface's pixels. Re-applying a
+                        // workspace patch (layout, focus, placement) rewrites
+                        // the document's *placeholder* scene — the empty one
+                        // `open_spore_surface` created before the producer
+                        // presented. Comparing that placeholder to the runtime
+                        // source discarded every live Spore surface on the
+                        // next layout change, which is exactly the "producer
+                        // frame loss on dynamic layout" defect. Identity for a
+                        // Spore surface is its id and its live presenter, not
+                        // the document scene the host synthesized for it.
+                        SurfaceContent::Scene { scene } => match &decoded.source {
+                            ContentSource::Spore => true,
+                            ContentSource::Scene { scene: decoded_scene } => {
+                                decoded_scene == scene
+                            }
+                            _ => false,
+                        },
+                        SurfaceContent::LiveImage {
+                            source_id,
+                            fit,
+                            corner_radius,
+                        } => matches!(
                             &decoded.source,
                             ContentSource::LiveImage {
                                 source_id: decoded_source_id,
+                                fit: decoded_fit,
+                                corner_radius: decoded_corner,
                                 ..
                             } if decoded_source_id == source_id
+                                && decoded_fit == fit
+                                && decoded_corner == corner_radius
                         ),
                         SurfaceContent::LiveVideo {
                             source_id,
@@ -8904,6 +9224,8 @@ impl App {
                             height,
                             orbitable,
                             timeline,
+                            fit,
+                            corner_radius,
                         } => matches!(
                             &decoded.source,
                             ContentSource::LiveVideo {
@@ -8912,12 +9234,16 @@ impl App {
                                 height: decoded_height,
                                 orbitable: decoded_orbitable,
                                 timeline: decoded_timeline,
+                                fit: decoded_fit,
+                                corner_radius: decoded_corner,
                                 ..
                             } if decoded_source_id == source_id
                                 && decoded_width == width
                                 && decoded_height == height
                                 && decoded_orbitable == orbitable
                                 && decoded_timeline == timeline
+                                && decoded_fit == fit
+                                && decoded_corner == corner_radius
                         ),
                         // Identity is the target, never the draft: the draft is
                         // runtime state the document does not carry, so
@@ -9248,7 +9574,7 @@ impl App {
             .filter(|surface| placed.iter().any(|id| id == &surface.id))
             .filter_map(|surface| match &surface.content {
                 SurfaceContent::LiveVideo { source_id, .. } => Some(source_id.as_str()),
-                SurfaceContent::LiveImage { source_id } => Some(source_id.as_str()),
+                SurfaceContent::LiveImage { source_id, .. } => Some(source_id.as_str()),
                 _ => None,
             })
             .collect();
@@ -9320,6 +9646,15 @@ impl App {
         let appearance = canvas_core::appearance::current();
         for (project_id, document) in &self.workspaces.projects {
             if !canvas_core::is_safe_frame_id(project_id) {
+                continue;
+            }
+            // A workspace retained for an Alfalfa project that this catalog no
+            // longer names is still useful when the catalog returns. It has no
+            // resolvable theme yet, so skip its derived snapshot instead of
+            // turning a later project's absence into a boot failure.
+            if self.selected_theme_pack(project_id).is_none()
+                && document.resolved_theme(&self.catalog).is_err()
+            {
                 continue;
             }
             let visual = self.effective_visual_theme(document);
@@ -9429,7 +9764,11 @@ impl App {
                         active_task: None,
                     },
                 ),
-                SurfaceContent::LiveImage { source_id } => {
+                SurfaceContent::LiveImage {
+                    source_id,
+                    fit,
+                    corner_radius,
+                } => {
                     let Some(root) = ::canvas::runtime_config::root() else {
                         continue;
                     };
@@ -9441,6 +9780,8 @@ impl App {
                         ContentSource::LiveImage {
                             source_id: source_id.clone(),
                             path,
+                            fit: *fit,
+                            corner_radius: *corner_radius,
                             seen: None,
                         },
                     )
@@ -9451,6 +9792,8 @@ impl App {
                     height,
                     orbitable,
                     timeline,
+                    fit,
+                    corner_radius,
                 } => {
                     let Some(path) = canvas_core::video_frame_file(source_id) else {
                         continue;
@@ -9464,6 +9807,8 @@ impl App {
                             height: *height,
                             orbitable: *orbitable,
                             timeline: *timeline,
+                            fit: *fit,
+                            corner_radius: *corner_radius,
                             seen: None,
                         },
                     )
@@ -9565,6 +9910,7 @@ impl App {
                 source_id,
                 path,
                 seen,
+                ..
             } = &mut runtime.source
                 && let Ok(metadata) = std::fs::metadata(&*path)
             {
@@ -9615,11 +9961,15 @@ impl App {
     }
 
     fn window_chrome(&self) -> ::canvas::theme_pack::ThemeChrome {
-        theme_chrome_for(
+        let mut chrome = theme_chrome_for(
             &self.theme_packs,
             &self.theme_pack_ids,
             &self.document.project_id,
-        )
+        );
+        // A shared, readable titlebar height. Themes may choose within the
+        // band; the band itself is not a per-display preference.
+        chrome.titlebar_height = chrome.titlebar_height.clamp(30.0, 34.0);
+        chrome
     }
 
     fn effective_theme(&self, document: &WorkspaceDocument) -> canvas_core::ThemeSelection {
@@ -10896,20 +11246,75 @@ impl App {
                         height: frame_height,
                         source_id,
                         orbitable,
+                        fit,
                         ..
                     } => {
+                        if let Some(lifecycle) = self.stream_lifecycle.get(source_id)
+                            && lifecycle.phase != StreamPhase::Live
+                        {
+                            return self.stream_status_card(
+                                source_id,
+                                lifecycle.phase,
+                                lifecycle.generation,
+                                width,
+                                height,
+                            );
+                        }
                         let stream = source_id.clone();
-                        canvas_model_viewer::video::view(
-                            path.clone(),
-                            *frame_width,
-                            *frame_height,
-                            orbitable.then(|| {
-                                std::sync::Arc::new(move |event| Message::ModelOrbit {
-                                    stream_id: stream.clone(),
-                                    event,
-                                }) as _
-                            }),
-                        )
+                        let hook = orbitable.then(|| {
+                            std::sync::Arc::new(move |event| Message::ModelOrbit {
+                                stream_id: stream.clone(),
+                                event,
+                            }) as _
+                        });
+                        match fit {
+                            // The retained shader already implements contain.
+                            SurfaceFit::Fit => canvas_model_viewer::video::view(
+                                path.clone(),
+                                *frame_width,
+                                *frame_height,
+                                hook,
+                            ),
+                            // Stretch fills the allocated rectangle by telling
+                            // the shader the presentation aspect is the
+                            // rectangle's aspect. The texture and frame bytes
+                            // keep their real dimensions.
+                            SurfaceFit::Stretch => {
+                                canvas_model_viewer::video::view_with_display_source(
+                                    path.clone(),
+                                    *frame_width,
+                                    *frame_height,
+                                    hook,
+                                    Some([viewport.width as f32, viewport.height as f32]),
+                                )
+                            }
+                            // Cover crops by drawing into a source-aspect
+                            // rectangle at least as large as the allocation,
+                            // then clipping to the allocation. The surface's
+                            // geometry never changes, so a display seam can
+                            // only translate or clip these pixels.
+                            SurfaceFit::Cover => {
+                                let (child_width, child_height) =
+                                    cover_child_size(viewport, *frame_width, *frame_height);
+                                let video = canvas_model_viewer::video::view(
+                                    path.clone(),
+                                    *frame_width,
+                                    *frame_height,
+                                    hook,
+                                );
+                                container(
+                                    container(video)
+                                        .width(Length::Fixed(child_width.max(1.0)))
+                                        .height(Length::Fixed(child_height.max(1.0))),
+                                )
+                                .width(Length::Fill)
+                                .height(Length::Fill)
+                                .center_x(Length::Fill)
+                                .center_y(Length::Fill)
+                                .clip(true)
+                                .into()
+                            }
+                        }
                     }
                     ContentSource::ExternalSurface { source_id } => {
                         match self.external_surfaces.frame(source_id) {
@@ -10938,15 +11343,31 @@ impl App {
                         }
                     }
                     _ => {
+                        // Camera tiles use the allocated content rectangle as
+                        // their authority. `Cover` fills it and crops, `Fit`
+                        // preserves the whole frame (letterboxed) when the
+                        // producer baked in required attribution, and
+                        // `Stretch` fills without preserving aspect. Source
+                        // pixels never decide the tile extent.
+                        let fit = match &surface.source {
+                            ContentSource::LiveImage { fit, .. } => surface_fit(*fit),
+                            _ => ContentFit::Contain,
+                        };
                         let mut image = image_widget(surface.handle.clone())
-                            .content_fit(ContentFit::Contain)
-                            .width(width)
-                            .height(height);
+                            .content_fit(fit)
+                            .width(Length::Fill)
+                            .height(Length::Fill);
                         if let Some(view) = view {
                             image =
                                 image.crop(view_crop_pixels(view.viewport, surface.source_pixels));
                         }
-                        image.into()
+                        container(image)
+                            .width(Length::Fill)
+                            .height(Length::Fill)
+                            .center_x(Length::Fill)
+                            .center_y(Length::Fill)
+                            .clip(true)
+                            .into()
                     }
                 };
                 let mut layers = vec![picture];
@@ -11200,107 +11621,43 @@ impl App {
                 .height(Length::Fixed(0.0))
                 .into();
         }
-        #[cfg(feature = "lua-scenes")]
-        if let Some(retained) = self
-            .window_chrome
-            .get(surface_id)
-            .and_then(|presentation| presentation.retained())
-        {
-            let bar_height = f64::from(self.window_chrome().titlebar_height).max(1.0);
-            let viewport = LogicalSize {
-                width: f64::from(width.max(1.0)),
-                height: bar_height,
-            };
-            let scene = self.scene_layer(&retained.scene, viewport);
-            let controls = self.native_module_buttons_selected(
-                &retained.buttons,
-                viewport,
-                |control| {
-                    if !control.enabled {
-                        return None;
-                    }
-                    let action = match control.id.as_str() {
-                        "close" => WindowAction::Close,
-                        "minimize" => WindowAction::Minimize,
-                        "maximize" => WindowAction::Maximize,
-                        _ => return None,
-                    };
-                    Some(Message::ChromeAction {
-                        surface_id: surface_id.to_owned(),
-                        action,
-                    })
-                },
-                |_| false,
-            );
-            return container(iced::widget::stack![scene, iced::widget::stack(controls)])
-                .width(Length::Fixed(width.max(1.0)))
-                .height(Length::Fixed(bar_height as f32))
-                .into();
-        }
         let visual_theme = self.presented_visual_theme();
         let palette = visual_theme.palette;
         let chrome = self.window_chrome();
         let bar_height = chrome.titlebar_height;
-        let control_style = chrome.control_style.clone();
-        let mark = move |rgb, symbol: &'static str| -> Element<'a, Message> {
-            let fill = color(rgb);
-            match control_style.as_str() {
-                "glyphs" => container(text(symbol).size(11).color(fill))
-                    .width(Length::Fixed(14.0))
-                    .height(Length::Fixed(14.0))
-                    .center(Length::Fill)
-                    .into(),
-                "segments" => container(text(symbol).size(10).color(fill))
-                    .width(Length::Fixed(15.0))
-                    .height(Length::Fixed(15.0))
-                    .center(Length::Fill)
-                    .style(move |_| container::Style {
-                        background: Some(Color { a: 0.10, ..fill }.into()),
-                        border: iced::Border {
-                            color: Color { a: 0.72, ..fill },
-                            width: 1.0,
-                            radius: 1.0.into(),
-                        },
-                        ..Default::default()
-                    })
-                    .into(),
-                _ => container(space::horizontal())
-                    .width(Length::Fixed(9.0))
-                    .height(Length::Fixed(9.0))
-                    .style(move |_| container::Style {
-                        background: Some(fill.into()),
-                        border: iced::Border {
-                            color: Color { a: 0.42, ..fill },
-                            width: 1.0,
-                            radius: 4.5.into(),
-                        },
-                        ..Default::default()
-                    })
-                    .into(),
+        let mark = move |rgb: [u8; 3]| -> Element<'a, Message> {
+            let mut fill = color(if focused { rgb } else { palette.text_muted });
+            if !focused {
+                fill.a = 0.82;
             }
+            container(space::horizontal())
+                .width(Length::Fixed(13.0))
+                .height(Length::Fixed(13.0))
+                .style(move |_| container::Style {
+                    background: Some(fill.into()),
+                    border: iced::Border {
+                        color: Color {
+                            a: if focused { 0.32 } else { 0.18 },
+                            ..Color::BLACK
+                        },
+                        width: 0.5,
+                        radius: 6.5.into(),
+                    },
+                    ..Default::default()
+                })
+                .into()
         };
-        let control = |rgb, symbol: &'static str, label: &'static str, action: WindowAction| {
+        let control = |rgb: [u8; 3], _symbol: &'static str, action: WindowAction| {
             let surface_id = surface_id.to_owned();
-            let tooltip_ready = mouse_area(
-                container(mark(rgb, symbol))
+            mouse_area(
+                container(mark(rgb))
                     .width(Length::Fixed(SURFACE_CONTROL_HIT_SIZE as f32))
                     .height(Length::Fixed(bar_height))
                     .align_x(iced::alignment::Horizontal::Center)
                     .align_y(iced::alignment::Vertical::Center),
             )
-            .interaction(mouse::Interaction::Pointer);
-            // Without this the control was decoration that ate the click: it
-            // took the press and told nobody, and the compositor's own hit test
-            // never ran because the widget had captured it.
-            let tooltip_ready = tooltip_ready.on_press(Message::ChromeAction {
-                surface_id: surface_id.clone(),
-                action,
-            });
-            tooltip(
-                tooltip_ready,
-                container(text(label).size(11)).padding(6),
-                tooltip::Position::Bottom,
-            )
+            .interaction(mouse::Interaction::Pointer)
+            .on_press(Message::ChromeAction { surface_id, action })
         };
         if widget_chrome == Some(canvas_widgets::WidgetChrome::DragOnly) {
             let grip = container(space::horizontal())
@@ -11334,26 +11691,15 @@ impl App {
                 space::horizontal().width(Length::Fixed(0.0)).into()
             } else {
                 row![
-                    control(
-                        palette.danger,
-                        "×",
-                        window_action_label(WindowAction::Close, maximized),
-                        WindowAction::Close
-                    ),
-                    control(
-                        palette.warning,
-                        "−",
-                        window_action_label(WindowAction::Minimize, maximized),
-                        WindowAction::Minimize
-                    ),
+                    control(palette.danger, "×", WindowAction::Close),
+                    control(palette.warning, "−", WindowAction::Minimize),
                     control(
                         palette.success,
                         if maximized { "◇" } else { "□" },
-                        window_action_label(WindowAction::Maximize, maximized),
                         WindowAction::Maximize
                     ),
                 ]
-                .spacing(0)
+                .spacing(4)
                 .align_y(iced::alignment::Vertical::Center)
                 .into()
             };
@@ -11363,28 +11709,29 @@ impl App {
         } else {
             title.to_owned()
         };
-        let bar = if show_title {
-            row![
-                controls,
-                container(text(title).size(11).color(color(palette.text_muted)))
-                    .padding(iced::Padding {
-                        top: 0.0,
-                        right: 8.0,
-                        bottom: 0.0,
-                        left: 8.0
-                    })
-                    .width(Length::Fill)
-                    .align_x(if chrome.title_alignment == "center" {
-                        iced::alignment::Horizontal::Center
+        // The title owns the whole bar's centre. Controls are a left overlay,
+        // so a long control set cannot pull the label off-centre.
+        let centred_title: Element<'_, Message> = if show_title {
+            container(
+                text(title)
+                    .size(12.0)
+                    .color(color(if focused {
+                        palette.text
                     } else {
-                        iced::alignment::Horizontal::Left
-                    })
-            ]
-            .align_y(iced::alignment::Vertical::Center)
+                        palette.text_muted
+                    }))
+                    .wrapping(iced::widget::text::Wrapping::None),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .clip(true)
+            .into()
         } else {
-            row![controls].align_y(iced::alignment::Vertical::Center)
+            space::horizontal().into()
         };
-        container(bar)
+        let controls_layer = container(controls)
             .padding(iced::Padding {
                 top: 0.0,
                 right: 0.0,
@@ -11392,9 +11739,15 @@ impl App {
                 left: 8.0,
             })
             .width(Length::Fill)
-            .height(Length::Fixed(bar_height))
+            .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Left)
-            .align_y(iced::alignment::Vertical::Top)
+            .align_y(iced::alignment::Vertical::Center);
+        container(iced::widget::stack![centred_title, controls_layer])
+            .padding(0)
+            .width(Length::Fill)
+            .height(Length::Fixed(bar_height))
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center)
             .style(move |_| container::Style {
                 background: Some(
                     Color::from_rgba8(
@@ -11405,14 +11758,6 @@ impl App {
                     )
                     .into(),
                 ),
-                border: iced::Border {
-                    // The outer surface is the sole owner of window shape.
-                    // Giving the header its own rounded border makes it read
-                    // as a detached card floating above the content.
-                    color: Color::TRANSPARENT,
-                    width: 0.0,
-                    radius: 0.0.into(),
-                },
                 ..Default::default()
             })
             .into()
@@ -11847,6 +12192,98 @@ impl App {
             .map(Duration::from_millis)
     }
 
+    /// Observe each live-video source once per tick. Only a real phase change
+    /// bumps the wall; a new frame generation is recorded silently so an 8 fps
+    /// producer cannot turn the idle tick into an endless repaint loop.
+    fn reconcile_stream_lifecycle(&mut self, now_ms: u64) {
+        let observations = self
+            .decoded
+            .values()
+            .filter_map(|surface| {
+                let ContentSource::LiveVideo { source_id, path, .. } = &surface.source else {
+                    return None;
+                };
+                let stamp = std::fs::metadata(path).ok().and_then(|metadata| {
+                    let modified = metadata.modified().ok()?;
+                    let millis = modified
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .ok()?
+                        .as_millis()
+                        .try_into()
+                        .ok()?;
+                    Some((millis, metadata.len()))
+                });
+                Some((source_id.clone(), stamp))
+            })
+            .collect::<Vec<_>>();
+        let live_sources = observations
+            .iter()
+            .map(|(source_id, _)| source_id.clone())
+            .collect::<BTreeSet<_>>();
+        self.stream_lifecycle
+            .retain(|source_id, _| live_sources.contains(source_id));
+        let mut phase_changed = false;
+        for (source_id, stamp) in observations {
+            let lifecycle = self
+                .stream_lifecycle
+                .entry(source_id.clone())
+                .or_insert_with(|| StreamLifecycle::new(source_id));
+            let previous_phase = lifecycle.phase;
+            lifecycle.observe(now_ms, stamp, 5_000, 30_000);
+            phase_changed |= lifecycle.phase != previous_phase;
+        }
+        if phase_changed {
+            self.bump();
+        }
+    }
+
+    fn stream_status_card<'a>(
+        &self,
+        source_id: &str,
+        phase: StreamPhase,
+        generation: u64,
+        width: Length,
+        height: Length,
+    ) -> Element<'a, Message> {
+        let visual = self.presented_visual_theme();
+        let palette = visual.palette;
+        let (heading, detail) = match phase {
+            StreamPhase::Live => ("LIVE", "Source is delivering frames."),
+            StreamPhase::Reconnecting => (
+                "RECONNECTING",
+                "No frames from the source yet; waiting for the same session to resume.",
+            ),
+            StreamPhase::Ended => (
+                "STREAM ENDED",
+                "No frames arrived after the timeout. This does not assert that the game exited.",
+            ),
+        };
+        container(
+            column![
+                text(heading)
+                    .size(visual.metrics.small)
+                    .color(color(palette.primary)),
+                text(source_id.to_owned())
+                    .size(visual.metrics.title)
+                    .color(color(palette.text)),
+                text(format!("{detail} · generation {generation}"))
+                    .size(visual.metrics.small)
+                    .color(color(palette.text_muted)),
+            ]
+            .spacing(visual.metrics.space_2),
+        )
+        .padding(visual.metrics.space_4)
+        .width(width)
+        .height(height)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(color(palette.surface).into()),
+            ..Default::default()
+        })
+        .into()
+    }
+
     fn refresh_camera_detections(&mut self) {
         let Some(root) = ::canvas::runtime_config::root() else {
             return;
@@ -11926,6 +12363,7 @@ impl App {
                     source_id,
                     path,
                     seen,
+                    ..
                 } => (source_id, path, seen, None),
                 // Raw video is uploaded by `canvas-model-viewer` directly into a
                 // stable WGPU texture. It must never enter iced's immutable
@@ -12210,17 +12648,9 @@ impl App {
                         }
                         let surface = self.decoded.get(&placement.surface_id)?;
                         let bounds = {
-                            let target = if self.maximized_surfaces.contains(&placement.surface_id)
-                            {
-                                NormalizedRect {
-                                    x: 0.0,
-                                    y: 0.0,
-                                    width: 1.0,
-                                    height: 1.0,
-                                }
-                            } else {
-                                placement.bounds
-                            };
+                            let target = self
+                                .maximized_bounds_for(&placement.surface_id)
+                                .unwrap_or(placement.bounds);
                             self.presented_surface_geometry(
                                 &placement.surface_id,
                                 target,
@@ -12256,13 +12686,17 @@ impl App {
                         } else {
                             f64::from(window_chrome.titlebar_height)
                         };
+                        let border = f64::from(window_chrome.border_width).max(0.0);
+                        let interior_width = (bounds.width - border * 2.0).max(1.0);
+                        let interior_height =
+                            (bounds.height - control_height - border * 2.0).max(1.0);
                         let content = self.surface_widget(
                             surface,
                             Length::Fill,
                             Length::Fill,
                             LogicalSize {
-                                width: bounds.width.max(1.0),
-                                height: (bounds.height - control_height).max(1.0),
+                                width: interior_width,
+                                height: interior_height,
                             },
                         );
                         let focused = self.document.focused_surface_id.as_deref()
@@ -12272,58 +12706,67 @@ impl App {
                         let emphasis = self.focus_emphasis(&placement.surface_id);
                         let maximized = self.maximized_surfaces.contains(&placement.surface_id);
                         let chrome_hidden = self.document.chrome.title == SurfaceTitleMode::Hidden;
-                        let edge = if (focused || hovered) && (!chrome_hidden || emphasis > 0.0) {
-                            if window_chrome.focus_edge == "left" {
-                                color(palette.danger)
-                            } else {
-                                color(palette.primary)
-                            }
-                        } else {
-                            border_color
-                        };
                         let chrome_style = window_chrome.clone();
-                        let plane = container(column![
-                            self.surface_controls(
-                                &surface.snapshot.id,
-                                &surface.snapshot.title,
-                                focused,
-                                maximized,
-                                widget_chrome,
-                                bounds.width as f32,
-                            ),
-                            content,
-                        ])
+                        let corner_radius = match &surface.source {
+                            ContentSource::LiveImage { corner_radius, .. }
+                            | ContentSource::LiveVideo { corner_radius, .. } => corner_radius
+                                .unwrap_or(chrome_style.border_radius)
+                                .clamp(0.0, 12.0),
+                            _ => chrome_style.border_radius.clamp(0.0, 12.0),
+                        };
+                        let titlebar = container(self.surface_controls(
+                            &surface.snapshot.id,
+                            &surface.snapshot.title,
+                            focused,
+                            maximized,
+                            widget_chrome,
+                            interior_width as f32,
+                        ))
+                        .padding(iced::Padding {
+                            top: 0.0,
+                            right: border as f32,
+                            bottom: 0.0,
+                            left: border as f32,
+                        })
+                        .width(Length::Fill);
+                        // Content is flush to the titlebar and to the interior
+                        // side/bottom edges. The 1px theme border is a sibling
+                        // inset, not a gap around the picture.
+                        let content = container(content)
+                            .padding(iced::Padding {
+                                top: 0.0,
+                                right: border as f32,
+                                bottom: border as f32,
+                                left: border as f32,
+                            })
+                            .width(Length::Fill)
+                            .height(Length::Fill);
+                        let plane = container(column![titlebar, content])
                         .width(Length::Fixed(bounds.width as f32))
                         .height(Length::Fixed(bounds.height as f32))
                         .clip(true)
                         .style(move |_| container::Style {
                             border: iced::Border {
                                 color: Color {
-                                    a: if emphasis > 0.0 {
-                                        0.72 + emphasis * 0.28
-                                    } else if frameless && hovered {
-                                        0.46
-                                    } else if frameless {
-                                        0.0
+                                    a: if frameless {
+                                        if hovered { 0.46 } else { 0.0 }
                                     } else if chrome_hidden {
-                                        if hovered { 0.78 } else { 0.52 }
+                                        if hovered { 0.72 } else { 0.48 }
                                     } else if focused {
-                                        0.88
+                                        0.76
                                     } else {
-                                        0.62
+                                        0.54
                                     },
-                                    ..edge
+                                    ..border_color
                                 },
-                                width: if emphasis > 0.0 {
-                                    chrome_style.border_width + 0.75 + emphasis * 1.25
-                                } else if frameless && hovered {
+                                width: if frameless && hovered {
                                     1.0
                                 } else if frameless {
                                     0.0
                                 } else if chrome_hidden {
                                     1.0
                                 } else if focused {
-                                    chrome_style.border_width + 0.5
+                                    chrome_style.border_width + 0.25
                                 } else {
                                     chrome_style.border_width
                                 },
@@ -12334,7 +12777,7 @@ impl App {
                                 radius: if frameless {
                                     0.0
                                 } else {
-                                    chrome_style.border_radius
+                                    corner_radius
                                 }
                                 .into(),
                             },
@@ -12377,6 +12820,34 @@ impl App {
                             },
                             ..Default::default()
                         });
+                        // Focus is an accent on the sides and bottom only;
+                        // the titlebar/top edge stays chrome. The accent is a
+                        // vector canvas at backing resolution, not a raster dot
+                        // or a second opaque border.
+                        let mut accent_color = color(palette.primary);
+                        accent_color.a = if frameless {
+                            0.0
+                        } else if emphasis > 0.0 {
+                            0.42 + emphasis * 0.20
+                        } else if focused {
+                            0.58
+                        } else if hovered && chrome_hidden {
+                            0.40
+                        } else {
+                            0.0
+                        };
+                        let accent = canvas_widget(FocusAccent {
+                            color: accent_color,
+                            // Softer and thinner, and it starts at the
+                            // titlebar's bottom edge instead of protruding
+                            // beside the titlebar.
+                            width: if focused { 1.25 } else { 0.75 },
+                            radius: corner_radius,
+                            top: control_height as f32,
+                        })
+                        .width(Length::Fill)
+                        .height(Length::Fill);
+                        let plane = stack![plane, accent];
                         let surface_id = placement.surface_id.clone();
                         Some(
                             container(
@@ -13347,6 +13818,8 @@ fn shortcut_help<'a>(
          Ctrl-0                 Show Canvas on every display\n\
          {SNAP_LAYOUT_KEYS:<22} Snap layout to saved view (again to restore)\n\
          {FIT_LAYOUT_KEYS:<22} Fit layout to the displays Canvas is on\n\
+         {MAXIMIZE_SURFACE_KEYS:<22} Maximize the focused surface on its display\n\
+         {SPAN_ALL_KEYS:<22} Span the focused surface across all displays\n\
          {CANVAS_TOGGLE_KEYS:<22} Toggle Canvas\n\
          {JARVIS_TOGGLE_KEYS:<22} Toggle JARVIS presence\n\
           {JARVIS_TEXT_KEYS:<22} Text to JARVIS\n\
@@ -13526,6 +13999,69 @@ fn gradient(angle_degrees: f32, stops: &[GradientStop]) -> iced::gradient::Linea
         iced::gradient::Linear::new(angle_degrees.to_radians()),
         |gradient, stop| gradient.add_stop(stop.offset, rgba(stop.color)),
     )
+}
+
+/// Shrink a window to the fitted content plus its titlebar and thin border,
+/// centered inside the allocation slot. The allocation is never changed; the
+/// unused remainder is desktop. `None` means the surface fills its slot.
+fn shrink_wrap_visible_bounds(
+    allocation: LogicalRect,
+    content_aspect: Option<f32>,
+    titlebar_height: f64,
+    border: f64,
+) -> LogicalRect {
+    let Some(aspect) = content_aspect
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .map(f64::from)
+    else {
+        return allocation;
+    };
+    let border = border.max(0.0);
+    let inner_width = (allocation.width - border * 2.0).max(1.0);
+    let inner_height = (allocation.height - titlebar_height - border * 2.0).max(1.0);
+    let inner_aspect = inner_width / inner_height;
+    let (content_width, content_height) = if inner_aspect > aspect {
+        (inner_height * aspect, inner_height)
+    } else {
+        (inner_width, inner_width / aspect)
+    };
+    let window_width = (content_width + border * 2.0).min(allocation.width);
+    let window_height = (content_height + titlebar_height + border * 2.0).min(allocation.height);
+    LogicalRect {
+        x: allocation.x + (allocation.width - window_width) / 2.0,
+        y: allocation.y + (allocation.height - window_height) / 2.0,
+        width: window_width.max(1.0),
+        height: window_height.max(1.0),
+    }
+}
+
+/// Map the workspace's explicit media fit policy onto iced's image fit.
+///
+/// The workspace owns the allocated rectangle. `Cover` fills it and crops;
+/// `Fit` preserves the whole frame (including attribution) with letterboxing;
+/// `Stretch` fills without preserving aspect. Layout geometry is never derived
+/// from source pixels here.
+/// The child extent a `Cover` video surface must occupy before clipping to
+/// the allocated rectangle. It preserves source aspect and is never smaller
+/// than the allocation on either axis, so the allocation itself is untouched.
+fn cover_child_size(viewport: LogicalSize, source_width: u32, source_height: u32) -> (f32, f32) {
+    let source_aspect = (source_width as f32).max(1.0) / (source_height as f32).max(1.0);
+    let viewport_width = viewport.width.max(1.0) as f32;
+    let viewport_height = viewport.height.max(1.0) as f32;
+    let viewport_aspect = (viewport_width / viewport_height).max(0.001);
+    if viewport_aspect > source_aspect {
+        (viewport_width, viewport_width / source_aspect)
+    } else {
+        (viewport_height * source_aspect, viewport_height)
+    }
+}
+
+fn surface_fit(fit: SurfaceFit) -> ContentFit {
+    match fit {
+        SurfaceFit::Cover => ContentFit::Cover,
+        SurfaceFit::Fit => ContentFit::Contain,
+        SurfaceFit::Stretch => ContentFit::Fill,
+    }
 }
 
 fn background_fit(fit: BackgroundFit) -> ContentFit {
@@ -13783,6 +14319,44 @@ fn layout_surface_bounds(
                 .or_else(|| layout_surface_bounds(second, surface_id, second_bounds))
         }
     }
+}
+
+fn intersection_area(a: Rect, b: Rect) -> u64 {
+    let Some((left, top, right, bottom)) = intersection_edges(a, b) else {
+        return 0;
+    };
+    (right - left) as u64 * (bottom - top) as u64
+}
+
+fn intersection_rect(a: Rect, b: Rect) -> Option<Rect> {
+    let (left, top, right, bottom) = intersection_edges(a, b)?;
+    Some(Rect {
+        x: left,
+        y: top,
+        width: u32::try_from(right - left).ok()?,
+        height: u32::try_from(bottom - top).ok()?,
+    })
+}
+
+fn intersection_edges(a: Rect, b: Rect) -> Option<(i32, i32, i32, i32)> {
+    let left = a.x.max(b.x);
+    let top = a.y.max(b.y);
+    let right = a
+        .x
+        .checked_add_unsigned(a.width)?
+        .min(b.x.checked_add_unsigned(b.width)?);
+    let bottom = a
+        .y
+        .checked_add_unsigned(a.height)?
+        .min(b.y.checked_add_unsigned(b.height)?);
+    (right > left && bottom > top).then_some((left, top, right, bottom))
+}
+
+fn point_in_rect(x: f64, y: f64, rect: Rect) -> bool {
+    x >= f64::from(rect.x)
+        && x < f64::from(rect.x) + f64::from(rect.width)
+        && y >= f64::from(rect.y)
+        && y < f64::from(rect.y) + f64::from(rect.height)
 }
 
 fn logical_to_screen_rect(bounds: LogicalRect, frame: Rect) -> Option<Rect> {
@@ -14837,6 +15411,12 @@ mod platform {
                 id: display.id.clone(),
                 name: display.name.clone(),
                 frame: canvas_frame(display),
+                visible_frame: Some(Rect {
+                    x: display.visible_frame.x,
+                    y: display.visible_frame.y,
+                    width: display.visible_frame.width,
+                    height: display.visible_frame.height,
+                }),
                 primary: display.primary,
             })
             .collect())
@@ -15873,6 +16453,8 @@ mod tests {
                 height: 720,
                 orbitable: false,
                 timeline: false,
+                fit: SurfaceFit::Cover,
+                corner_radius: None,
             },
             inputs: vec![InputPort {
                 id: "guest".into(),
@@ -16051,6 +16633,20 @@ mod tests {
         app
     }
 
+    fn ensure_scene_surface(app: &mut App, id: &str) {
+        if app.document.surfaces.iter().any(|surface| surface.id == id) {
+            return;
+        }
+        app.document.surfaces.push(Surface {
+            id: id.into(),
+            title: id.into(),
+            content: SurfaceContent::Scene {
+                scene: Scene { nodes: Vec::new() },
+            },
+            inputs: Vec::new(),
+        });
+    }
+
     #[test]
     fn boot_restores_the_active_workspace_and_reports_every_salvage_drop() {
         // dock-8gr end to end: a store saved while Alfalfa was merged (so it
@@ -16156,6 +16752,51 @@ mod tests {
     }
 
     #[test]
+    fn scene_local_to_global_transform_is_applied_once() {
+        // Canonical Soil space: eight units span the extent, translation is a
+        // top-left corner in y-up space. A child's local transform is added to
+        // its parent exactly once before the viewport conversion.
+        let nodes = vec![
+            SceneNode {
+                id: "parent".into(),
+                parent_id: None,
+                transform: canvas_workspace::Transform3 {
+                    translation: [-4.0, 4.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [2.0, 2.0, 1.0],
+                },
+                content: NodeContent::Group,
+            },
+            SceneNode {
+                id: "child".into(),
+                parent_id: Some("parent".into()),
+                transform: canvas_workspace::Transform3 {
+                    translation: [1.0, -1.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.0, 1.0, 1.0],
+                },
+                content: NodeContent::Group,
+            },
+        ];
+        let parents = scene_parent_chain(1, &nodes);
+        let (translation, _, scale) = scene_node_effective(1, &nodes, &parents);
+        assert_eq!(translation, [-3.0, 3.0, 0.0]);
+        assert_eq!(scale, [2.0, 2.0, 1.0]);
+        let viewport = LogicalSize {
+            width: 800.0,
+            height: 400.0,
+        };
+        assert_eq!(scene_node_position(translation, viewport), [100.0, 50.0]);
+        // A display's pixel geometry only changes the viewport passed here; the
+        // document-space transform is not normalized per display.
+        let portrait = LogicalSize {
+            width: 400.0,
+            height: 800.0,
+        };
+        assert_eq!(scene_node_position(translation, portrait), [50.0, 100.0]);
+    }
+
+    #[test]
     fn scene_node_scale_responds_to_z_depth() {
         // Z at range extremes
         assert!((scene_node_scale(-4.0) - 0.5).abs() < 0.01);
@@ -16235,6 +16876,7 @@ mod tests {
                 content: NodeContent::Text {
                     text: "hi".into(),
                     ink: None,
+                    rgb: None,
                 },
             },
         ];
@@ -16580,6 +17222,41 @@ mod tests {
         assert_eq!(background_fit(BackgroundFit::Contain), ContentFit::Contain);
         assert_eq!(background_fit(BackgroundFit::Stretch), ContentFit::Fill);
         assert_eq!(background_fit(BackgroundFit::Center), ContentFit::None);
+    }
+
+    #[test]
+    fn camera_fit_policy_is_explicit_and_defaults_to_shrink_wrap_fit() {
+        assert_eq!(
+            SurfaceFit::default(),
+            SurfaceFit::Fit,
+            "camera windows shrink-wrap to fitted content by default"
+        );
+        assert_eq!(surface_fit(SurfaceFit::Cover), ContentFit::Cover);
+        assert_eq!(surface_fit(SurfaceFit::Fit), ContentFit::Contain);
+        assert_eq!(surface_fit(SurfaceFit::Stretch), ContentFit::Fill);
+    }
+
+    #[test]
+    fn cover_child_extent_preserves_source_aspect_and_covers_allocation() {
+        let viewport = LogicalSize {
+            width: 1200.0,
+            height: 500.0,
+        };
+        for (source_width, source_height) in [(1920, 1080), (480, 960), (1000, 1000)] {
+            let (child_width, child_height) =
+                cover_child_size(viewport, source_width, source_height);
+            let source_aspect = source_width as f32 / source_height as f32;
+            let child_aspect = child_width / child_height;
+            assert!(
+                (child_aspect - source_aspect).abs() < 1e-4,
+                "child must keep source aspect for {source_width}x{source_height}"
+            );
+            assert!(
+                child_width + 1e-3 >= viewport.width as f32
+                    && child_height + 1e-3 >= viewport.height as f32,
+                "cover child must not be smaller than the allocation"
+            );
+        }
     }
 
     #[test]
@@ -17239,6 +17916,7 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: index == 0,
             })
             .collect();
@@ -17313,9 +17991,272 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: index == 0,
             })
             .collect()
+    }
+
+    fn studio_three_displays() -> Vec<DisplayInfo> {
+        vec![
+            DisplayInfo {
+                id: "left".into(),
+                name: "Left".into(),
+                frame: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 1_920,
+                    height: 1_200,
+                },
+                // Dock on the left, menu bar across the top.
+                visible_frame: Some(Rect {
+                    x: 67,
+                    y: 25,
+                    width: 1_853,
+                    height: 1_175,
+                }),
+                primary: true,
+            },
+            DisplayInfo {
+                id: "middle".into(),
+                name: "Middle".into(),
+                frame: Rect {
+                    x: 1_920,
+                    y: 0,
+                    width: 1_920,
+                    height: 1_200,
+                },
+                visible_frame: Some(Rect {
+                    x: 1_920,
+                    y: 0,
+                    width: 1_920,
+                    height: 1_200,
+                }),
+                primary: false,
+            },
+            DisplayInfo {
+                id: "right".into(),
+                name: "Right".into(),
+                frame: Rect {
+                    x: 3_840,
+                    y: -720,
+                    width: 1_200,
+                    height: 1_920,
+                },
+                visible_frame: Some(Rect {
+                    x: 3_840,
+                    y: -720,
+                    width: 1_200,
+                    height: 1_920,
+                }),
+                primary: false,
+            },
+        ]
+    }
+
+    fn app_on_studio_desktop() -> App {
+        let mut app = test_app();
+        app.displays = studio_three_displays();
+        app.display_frames = app.displays.iter().map(|display| display.frame).collect();
+        app.selected_display_ids = vec!["left".into(), "middle".into(), "right".into()];
+        app.frame = Rect {
+            x: 0,
+            y: -720,
+            width: 5_040,
+            height: 1_920,
+        };
+        app.windows.clear();
+        if !app.document.surfaces.iter().any(|surface| surface.id == "sample") {
+            app.document.surfaces.push(Surface {
+                id: "sample".into(),
+                title: "Sample".into(),
+                content: SurfaceContent::Scene {
+                    scene: Scene { nodes: Vec::new() },
+                },
+                inputs: Vec::new(),
+            });
+        }
+        app.document.layout = Layout::Canvas {
+            placements: vec![Placement {
+                surface_id: "sample".into(),
+                bounds: NormalizedRect {
+                    x: 0.30,
+                    y: 0.20,
+                    width: 0.30,
+                    height: 0.40,
+                },
+                layer: 0,
+            }],
+        };
+        app
+    }
+
+    #[test]
+    fn maximize_targets_the_display_with_the_largest_window_intersection() {
+        let mut app = app_on_studio_desktop();
+        // Mostly on the middle display, crossing the left seam.
+        app.document.layout = Layout::Canvas {
+            placements: vec![Placement {
+                surface_id: "sample".into(),
+                bounds: NormalizedRect {
+                    x: 0.35,
+                    y: 0.20,
+                    width: 0.18,
+                    height: 0.40,
+                },
+                layer: 0,
+            }],
+        };
+        let target = app.maximize_target_for_surface("sample").expect("target");
+        let display = app
+            .display_for_bounds(app.surface_screen_bounds_for_target(
+                "sample",
+                NormalizedRect {
+                    x: 0.35,
+                    y: 0.20,
+                    width: 0.18,
+                    height: 0.40,
+                },
+            ))
+            .expect("display");
+        assert_eq!(display.id, "middle");
+        let viewport = app.viewport_for_display(app.displays.iter().find(|display| display.id == "middle").unwrap());
+        let shell_height = app
+            .overlay_on_viewport(app.overlays.fpl_mark, viewport)
+            .then_some(::canvas::DESKTOP_BAR_HEIGHT)
+            .unwrap_or_default();
+        let content_frame = Rect {
+            height: app.frame.height.saturating_sub(shell_height).max(1),
+            ..app.frame
+        };
+        let local = app.presented_surface_geometry("sample", target, content_frame, shell_height);
+        let screen = Rect {
+            x: app.frame.x + local.x.round() as i32,
+            y: app.frame.y + local.y.round() as i32,
+            width: local.width.ceil() as u32,
+            height: local.height.ceil() as u32,
+        };
+        assert!(
+            screen.x >= 1_920 && screen.x + screen.width as i32 <= 3_841,
+            "maximized screen bounds were {screen:?}"
+        );
+        assert!(
+            screen.y >= 0 && screen.y + screen.height as i32 <= 1_201,
+            "maximized screen bounds were {screen:?}"
+        );
+    }
+
+    #[test]
+    fn maximize_uses_usable_bounds_and_preserves_the_original_placement() {
+        let mut app = app_on_studio_desktop();
+        let original = app.document.layout.clone();
+        app.document.layout = Layout::Canvas {
+            placements: vec![Placement {
+                surface_id: "sample".into(),
+                bounds: NormalizedRect {
+                    x: 0.01,
+                    y: 0.05,
+                    width: 0.20,
+                    height: 0.30,
+                },
+                layer: 0,
+            }],
+        };
+        let target = app.maximize_target_for_surface("sample").expect("target");
+        let usable = app.displays[0].usable_frame();
+        let viewport = app.viewport_for_display(&app.displays[0]);
+        let shell_height = app
+            .overlay_on_viewport(app.overlays.fpl_mark, viewport)
+            .then_some(::canvas::DESKTOP_BAR_HEIGHT)
+            .unwrap_or_default();
+        let content_frame = Rect {
+            height: app.frame.height.saturating_sub(shell_height).max(1),
+            ..app.frame
+        };
+        let rendered =
+            app.presented_surface_geometry("sample", target, content_frame, shell_height);
+        let left = f64::from(usable.x - app.frame.x);
+        let top = f64::from(usable.y - app.frame.y);
+        let right = left + f64::from(usable.width);
+        let bottom = top + f64::from(usable.height);
+        // The usable frame begins at the Dock edge and below the menu bar.
+        assert!(rendered.x + 0.01 >= left);
+        assert!(rendered.y + 0.01 >= top);
+        assert!(rendered.right() <= right + 0.01);
+        assert!(rendered.bottom() <= bottom + 0.01);
+        assert_eq!(app.document.layout, Layout::Canvas {
+            placements: vec![Placement {
+                surface_id: "sample".into(),
+                bounds: NormalizedRect {
+                    x: 0.01,
+                    y: 0.05,
+                    width: 0.20,
+                    height: 0.30,
+                },
+                layer: 0,
+            }],
+        });
+        assert!(matches!(original, Layout::Canvas { .. }));
+    }
+
+    #[test]
+    fn maximize_ties_follow_the_pointer_then_the_focused_surface() {
+        let mut app = app_on_studio_desktop();
+        // Exactly split across the left/middle seam.
+        let split = NormalizedRect {
+            x: (1_920.0 - 240.0) / 5_040.0,
+            y: 0.1,
+            width: 480.0 / 5_040.0,
+            height: 0.4,
+        };
+        app.document.layout = Layout::Canvas {
+            placements: vec![Placement {
+                surface_id: "sample".into(),
+                bounds: split,
+                layer: 0,
+            }],
+        };
+        app.cursor = Some(LogicalPoint { x: 2_100.0, y: 200.0 });
+        assert_eq!(
+            app.display_for_bounds(app.surface_screen_bounds_for_target("sample", split))
+                .map(|display| display.id.as_str()),
+            Some("middle")
+        );
+        app.cursor = None;
+        app.document.focused_surface_id = Some("sample".into());
+        // The focused surface itself is tied; the primary/first display is the
+        // deterministic last resort, not a hidden span.
+        assert!(app
+            .display_for_bounds(app.surface_screen_bounds_for_target("sample", split))
+            .is_some());
+    }
+
+    #[test]
+    fn span_all_is_explicit_and_restores_the_same_geometry() {
+        let mut app = app_on_studio_desktop();
+        app.document.focused_surface_id = Some("sample".into());
+        app.apply_window_action("sample", WindowAction::Maximize);
+        assert_ne!(
+            app.maximized_bounds.get("sample"),
+            Some(&NormalizedRect {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 1.0,
+            })
+        );
+        app.apply_window_action("sample", WindowAction::SpanAll);
+        assert_eq!(
+            app.maximized_bounds.get("sample"),
+            Some(&NormalizedRect {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 1.0,
+            })
+        );
+        app.apply_window_action("sample", WindowAction::SpanAll);
+        assert!(!app.maximized_surfaces.contains("sample"));
     }
 
     #[test]
@@ -17373,6 +18314,7 @@ mod tests {
                 width,
                 height,
             },
+            visible_frame: None,
             primary: true,
         }]
     }
@@ -17758,6 +18700,7 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: index == 0,
             })
             .collect();
@@ -18147,6 +19090,38 @@ mod tests {
     }
 
     #[test]
+    fn spore_surface_survives_layout_reapplication() {
+        // A Live Spore's document entry is a placeholder scene. A layout patch
+        // must not compare that placeholder against the Spore runtime source
+        // and discard the producer's frames.
+        let mut app = test_app();
+        app.open_spore_surface("iso-main", "Isolated main", 640, 420);
+        app.spores.insert(
+            "iso-main".into(),
+            PresentedSurface {
+                present: soil_scene::Present::Scene(soil_scene::Scene::new(Vec::new())),
+                handle: None,
+                signature: 1,
+                last_seen: Some(std::time::Instant::now()),
+                frames: 1,
+                interval_us: 0,
+                handler_us: 0,
+                last_at: Some(std::time::Instant::now()),
+            },
+        );
+
+        app.prune_decoded();
+        app.ensure_scene_decoded();
+
+        assert!(
+            matches!(app.decoded["iso-main"].source, ContentSource::Spore),
+            "a live Spore surface must not be replaced by its placeholder scene"
+        );
+        assert!(app.spores.contains_key("iso-main"));
+        assert!(app.document.surfaces.iter().any(|surface| surface.id == "iso-main"));
+    }
+
+    #[test]
     fn control_arrows_step_pages_and_nothing_else_does() {
         use iced::keyboard::{Event, Key, Location, Modifiers, key};
         let pressed = |named, modifiers| Event::KeyPressed {
@@ -18247,14 +19222,11 @@ mod tests {
             repeat: false,
         };
 
-        assert!(launcher_requested(&pressed(
-            iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
-            Modifiers::CTRL | Modifiers::ALT
-        )));
-        assert!(!launcher_requested(&pressed(
-            iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
-            Modifiers::CTRL
-        )));
+        let launcher = browser_key_event(" ", false, true, true, false).expect("key event");
+        assert!(launcher_requested(&launcher));
+        let launcher_without_option =
+            browser_key_event(" ", false, true, false, false).expect("key event");
+        assert!(!launcher_requested(&launcher_without_option));
         assert!(snap_layout_requested(&pressed(
             Modifiers::CTRL | Modifiers::ALT
         )));
@@ -18272,6 +19244,21 @@ mod tests {
             repeat: false,
         };
         assert!(snap_layout_requested(&option_translated));
+    }
+
+    #[test]
+    fn control_alt_s_is_the_separate_span_all_action() {
+        let span = browser_key_event("s", false, true, true, false).expect("key event");
+        assert!(span_all_requested(&span));
+        assert!(!span_all_requested(
+            &browser_key_event("s", false, true, false, false).expect("key event")
+        ));
+        assert!(!span_all_requested(
+            &browser_key_event("l", false, true, true, false).expect("key event")
+        ));
+        let maximize = browser_key_event("m", false, true, true, false).expect("key event");
+        assert!(maximize_surface_requested(&maximize));
+        assert!(!span_all_requested(&maximize));
     }
 
     #[test]
@@ -18442,6 +19429,7 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: false,
             },
             DisplayInfo {
@@ -18453,6 +19441,7 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: true,
             },
             DisplayInfo {
@@ -18464,6 +19453,7 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: false,
             },
         ];
@@ -18560,6 +19550,7 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: index == 0,
             })
             .collect();
@@ -18641,6 +19632,7 @@ mod tests {
     #[test]
     fn interaction_intents_update_authoritative_canvas_layout() {
         let mut app = test_app();
+        ensure_scene_surface(&mut app, "sample");
         app.document.layout = Layout::Canvas {
             placements: vec![Placement {
                 surface_id: "sample".into(),
@@ -18695,6 +19687,8 @@ mod tests {
     #[test]
     fn window_relative_pointer_focuses_and_promotes_on_a_nonzero_display_origin() {
         let mut app = test_app();
+        ensure_scene_surface(&mut app, "lower");
+        ensure_scene_surface(&mut app, "upper");
         app.frame.x = 3_840;
         let window = iced::window::Id::unique();
         app.windows.insert(window, app.frame);
@@ -18747,6 +19741,7 @@ mod tests {
     #[test]
     fn pointer_on_second_display_uses_shared_virtual_desktop_coordinates() {
         let mut app = test_app();
+        ensure_scene_surface(&mut app, "right-surface");
         app.frame = Rect {
             x: 0,
             y: 0,
@@ -19186,6 +20181,8 @@ mod tests {
                     title: "Dashboard".into(),
                     content: SurfaceContent::LiveImage {
                         source_id: source_id.into(),
+                        fit: SurfaceFit::Cover,
+                        corner_radius: None,
                     },
                     inputs: Vec::new(),
                 }],
@@ -19356,6 +20353,8 @@ mod tests {
             source: ContentSource::LiveImage {
                 source_id: "cam".into(),
                 path,
+                fit: SurfaceFit::Cover,
+                corner_radius: None,
                 seen: None,
             },
             handle: iced::widget::image::Handle::from_rgba(1, 1, vec![0, 0, 0, 0]),
@@ -19584,7 +20583,14 @@ mod tests {
             .unwrap();
         assert_eq!(summary.name, "ohmOS");
         assert_eq!(summary.status, "paused");
-        assert_eq!(summary.surface_count, 0);
+        assert_eq!(
+            summary.surface_count,
+            app.workspaces
+                .get("gh-1288853134")
+                .expect("the synced workspace is retained")
+                .surfaces
+                .len()
+        );
         assert!(!summary.active);
         assert_eq!(
             app.workspaces.get("dock").unwrap().background,

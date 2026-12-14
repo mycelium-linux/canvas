@@ -232,6 +232,46 @@ pub(crate) fn snap_layout_requested(event: &iced::keyboard::Event) -> bool {
     )
 }
 
+/// Ctrl+Option+M maximizes the focused surface on its own physical display,
+/// the same action as its green traffic light. Kept separate from the
+/// whole-wall chord so the two cannot be confused.
+pub(crate) fn maximize_surface_requested(event: &iced::keyboard::Event) -> bool {
+    use iced::keyboard::Event;
+    matches!(
+        event,
+        Event::KeyPressed {
+            key,
+            modified_key,
+            modifiers,
+            repeat: false,
+            ..
+        } if (matches_character(key, "m") || matches_character(modified_key, "m"))
+            && modifiers.control()
+            && modifiers.alt()
+            && !modifiers.logo()
+    )
+}
+
+/// Ctrl+Option+S is the explicit whole-wall action. Ordinary Ctrl+Option+L
+/// snaps the layout; maximize is the green traffic light on one surface and is
+/// deliberately local to that surface's physical display.
+pub(crate) fn span_all_requested(event: &iced::keyboard::Event) -> bool {
+    use iced::keyboard::Event;
+    matches!(
+        event,
+        Event::KeyPressed {
+            key,
+            modified_key,
+            modifiers,
+            repeat: false,
+            ..
+        } if (matches_character(key, "s") || matches_character(modified_key, "s"))
+            && modifiers.control()
+            && modifiers.alt()
+            && !modifiers.logo()
+    )
+}
+
 pub(crate) fn matches_character(key: &iced::keyboard::Key, expected: &str) -> bool {
     matches!(key, iced::keyboard::Key::Character(value) if value.eq_ignore_ascii_case(expected))
 }

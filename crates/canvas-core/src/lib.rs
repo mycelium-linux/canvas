@@ -29,6 +29,7 @@ pub mod notification;
 pub mod part_inspector;
 pub mod project_browser;
 pub mod stream_lease;
+pub mod stream_lifecycle;
 pub mod task;
 pub mod theme_file;
 pub mod unibus;

@@ -60,6 +60,10 @@ struct Program<Message> {
     source: FrameSource,
     /// `None` for a surface that is only being watched, such as a camera.
     on_orbit: Option<OrbitHook<Message>>,
+    /// Optional presentation aspect override. The texture keeps its real
+    /// dimensions; this only changes how the shader samples it into the
+    /// allocated rectangle. Used for explicit stretch.
+    display_source: Option<[f32; 2]>,
 }
 
 impl<Message> std::fmt::Debug for Program<Message> {
@@ -68,6 +72,7 @@ impl<Message> std::fmt::Debug for Program<Message> {
             .debug_struct("Program")
             .field("source", &self.source)
             .field("orbitable", &self.on_orbit.is_some())
+            .field("display_source", &self.display_source)
             .finish()
     }
 }
@@ -77,6 +82,7 @@ impl<Message> Clone for Program<Message> {
         Self {
             source: self.source.clone(),
             on_orbit: self.on_orbit.clone(),
+            display_source: self.display_source,
         }
     }
 }
@@ -102,6 +108,7 @@ impl Default for State {
 struct Primitive {
     ticket: u64,
     source: FrameSource,
+    display_source: Option<[f32; 2]>,
 }
 
 #[derive(Debug, Clone)]
@@ -323,6 +330,7 @@ impl<Message> shader::Program<Message> for Program<Message> {
         Primitive {
             ticket: state.ticket,
             source: self.source.clone(),
+            display_source: self.display_source,
         }
     }
 }
@@ -559,7 +567,9 @@ impl shader::Primitive for Primitive {
         }
         let uniforms = fpl_gfx::retained_video::Uniforms {
             viewport: [bounds.width, bounds.height],
-            source: [source_width as f32, source_height as f32],
+            source: self
+                .display_source
+                .unwrap_or([source_width as f32, source_height as f32]),
             staleness,
             has_alpha: if has_alpha { 1.0 } else { 0.0 },
             premultiplied: if matches!(&self.source, FrameSource::External(frame) if frame.descriptor.alpha_mode == canvas_core::external_surface::AlphaMode::Premultiplied)
@@ -691,6 +701,20 @@ pub fn view<'a, Message: 'a>(
     height: u32,
     on_orbit: Option<OrbitHook<Message>>,
 ) -> Element<'a, Message> {
+    view_with_display_source(path, width, height, on_orbit, None)
+}
+
+/// As [`view`], with an explicit presentation aspect. The texture still reads
+/// `width`x`height`; only the shader's source aspect changes. This is the
+/// stretch primitive: the caller passes the allocated rectangle's aspect so
+/// the whole source fills it without letterboxing.
+pub fn view_with_display_source<'a, Message: 'a>(
+    path: PathBuf,
+    width: u32,
+    height: u32,
+    on_orbit: Option<OrbitHook<Message>>,
+    display_source: Option<[f32; 2]>,
+) -> Element<'a, Message> {
     Shader::new(Program {
         source: FrameSource::File {
             path,
@@ -698,6 +722,7 @@ pub fn view<'a, Message: 'a>(
             height,
         },
         on_orbit,
+        display_source,
     })
     .width(Length::Fill)
     .height(Length::Fill)
@@ -713,6 +738,7 @@ pub fn external_view<'a, Message: 'a>(
     Shader::new(Program {
         source: FrameSource::External(frame),
         on_orbit: None,
+        display_source: None,
     })
     .width(Length::Fill)
     .height(Length::Fill)

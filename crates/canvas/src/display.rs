@@ -16,7 +16,19 @@ pub struct DisplayInfo {
     pub id: String,
     pub name: String,
     pub frame: Rect,
+    /// The part of `frame` a normal window may use: the Dock and menu bar are
+    /// already removed. This is host geometry, not part of the wire snapshot;
+    /// older control clients can keep decoding the same message.
+    #[serde(skip)]
+    pub visible_frame: Option<Rect>,
     pub primary: bool,
+}
+
+impl DisplayInfo {
+    /// The display area maximize is allowed to fill.
+    pub fn usable_frame(&self) -> Rect {
+        self.visible_frame.unwrap_or(self.frame)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -273,6 +285,7 @@ mod tests {
                 width: 1920,
                 height: 1200,
             },
+            visible_frame: None,
             primary: id == "left",
         }
     }

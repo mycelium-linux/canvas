@@ -767,6 +767,34 @@ const BUILT_IN_BINDERS: &[(&str, &str)] = &[
         "x-trends-v1",
         include_str!("../../../config/binders/x-trends-v1.lua"),
     ),
+    (
+        "agent-dashboard-v1",
+        include_str!("../../../config/binders/agent-dashboard-v1.lua"),
+    ),
+    (
+        "agent-dashboard-v2",
+        include_str!("../../../config/binders/agent-dashboard-v2.lua"),
+    ),
+    (
+        "model-showcase-v1",
+        include_str!("../../../config/binders/model-showcase-v1.lua"),
+    ),
+    (
+        "panopticon-wall-v1",
+        include_str!("../../../config/binders/panopticon-wall-v1.lua"),
+    ),
+    (
+        "spice-modeled-v1",
+        include_str!("../../../config/binders/spice-modeled-v1.lua"),
+    ),
+    (
+        "spice-reference-v1",
+        include_str!("../../../config/binders/spice-reference-v1.lua"),
+    ),
+    (
+        "verk-model-v1",
+        include_str!("../../../config/binders/verk-model-v1.lua"),
+    ),
 ];
 
 fn built_in_adapter_source(adapter: &str) -> Option<&'static str> {
