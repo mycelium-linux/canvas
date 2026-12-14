@@ -118,6 +118,7 @@ const CANVAS_TOGGLE_KEYS: &str = "Ctrl-Option-C";
 const SNAP_LAYOUT_KEYS: &str = "Ctrl-Option-L";
 const FIT_LAYOUT_KEYS: &str = "Ctrl-Option-F";
 const SPAN_ALL_KEYS: &str = "Ctrl-Option-S";
+const MAXIMIZE_SURFACE_KEYS: &str = "Ctrl-Option-M";
 const JARVIS_TOGGLE_KEYS: &str = "Ctrl-Option-J";
 const JARVIS_TEXT_KEYS: &str = "Ctrl-Option-T";
 const JUMP_BACK_KEYS: &str = "Ctrl-O";
@@ -2823,6 +2824,15 @@ impl App {
                 }
                 if snap_layout_requested(&kbd_event) {
                     self.toggle_snapped_layout();
+                    return Task::none();
+                }
+                if maximize_surface_requested(&kbd_event) {
+                    if let Some(surface_id) = self.document.focused_surface_id.clone() {
+                        self.apply_window_action(&surface_id, WindowAction::Maximize);
+                    } else {
+                        self.status = "Focus a surface before maximizing it.".into();
+                        self.bump();
+                    }
                     return Task::none();
                 }
                 if span_all_requested(&kbd_event) {
@@ -13787,6 +13797,7 @@ fn shortcut_help<'a>(
          Ctrl-0                 Show Canvas on every display\n\
          {SNAP_LAYOUT_KEYS:<22} Snap layout to saved view (again to restore)\n\
          {FIT_LAYOUT_KEYS:<22} Fit layout to the displays Canvas is on\n\
+         {MAXIMIZE_SURFACE_KEYS:<22} Maximize the focused surface on its display\n\
          {SPAN_ALL_KEYS:<22} Span the focused surface across all displays\n\
          {CANVAS_TOGGLE_KEYS:<22} Toggle Canvas\n\
          {JARVIS_TOGGLE_KEYS:<22} Toggle JARVIS presence\n\
@@ -19197,7 +19208,6 @@ mod tests {
 
     #[test]
     fn control_alt_s_is_the_separate_span_all_action() {
-        use iced::keyboard::Modifiers;
         let span = browser_key_event("s", false, true, true, false).expect("key event");
         assert!(span_all_requested(&span));
         assert!(!span_all_requested(
@@ -19206,7 +19216,9 @@ mod tests {
         assert!(!span_all_requested(
             &browser_key_event("l", false, true, true, false).expect("key event")
         ));
-        let _ = Modifiers::CTRL;
+        let maximize = browser_key_event("m", false, true, true, false).expect("key event");
+        assert!(maximize_surface_requested(&maximize));
+        assert!(!span_all_requested(&maximize));
     }
 
     #[test]
