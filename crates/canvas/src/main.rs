@@ -8123,6 +8123,12 @@ impl App {
             self.document.chrome,
         );
         bounds.y += f64::from(shell_height);
+        // Maximize is the operator asking for the whole usable display. Keep
+        // letterboxing inside that window for a Fit source, but never shrink
+        // the window itself back to the source aspect.
+        if self.maximized_surfaces.contains(surface_id) {
+            return bounds;
+        }
         let chrome = self.window_chrome();
         let titlebar = if self.document.chrome.title == SurfaceTitleMode::Hidden
             || matches!(
