@@ -4211,7 +4211,10 @@ impl App {
         self.publish_wanted_video();
         self.bump();
         self.emit_event(format!("page_switched {index}"));
-        Task::none()
+        // The idle tick is seconds long, so a newly revealed live image must
+        // claim its decode now rather than showing a blank tile until the next
+        // tick. Parked sources are still skipped by reload_live_images.
+        self.reload_live_images()
     }
 
     /// Open a task receipt wherever its owning prompt surface currently lives.
@@ -6478,13 +6481,14 @@ impl App {
                     self.bump();
                     self.switch_timings.record("switch_total", switch_started.elapsed());
                     self.status = format!("Switched to workspace '{name}'.");
+                    let media_task = self.reload_live_images();
                     self.answer(
                         pending,
                         Outcome::Ok {
                             receipt: Receipt::WorkspaceSwitched { name },
                         },
                     );
-                    Task::none()
+                    media_task
                 } else {
                     // Provision a new workspace with a repo-status table so the
                     // user sees live data immediately instead of an empty screen.
@@ -6587,13 +6591,14 @@ impl App {
                         format!("Provisioned workspace '{name}' with a repo-status table.");
                     self.emit_event(format!("workspace_provisioned {name}"));
                     Self::merge_alfalfa_projects(&mut self.catalog);
+                    let media_task = self.reload_live_images();
                     self.answer(
                         pending,
                         Outcome::Ok {
                             receipt: Receipt::WorkspaceSwitched { name },
                         },
                     );
-                    Task::none()
+                    media_task
                 }
             }
             Command::WorkspaceRead { name } => {
@@ -15873,6 +15878,33 @@ mod platform {
             | NSApplicationPresentationOptions::NSApplicationPresentationAutoHideMenuBar
     }
 
+    /// A deterministic topology for the isolated qualification harness. The
+    /// value is the same `DisplayInfo` JSON the control surface publishes, so a
+    /// test can reproduce the Studio wall without borrowing its real screens.
+    fn virtual_displays() -> Option<Result<Vec<DisplayInfo>, String>> {
+        let raw = std::env::var("CANVAS_VIRTUAL_DISPLAYS").ok()?;
+        Some(parse_virtual_displays(&raw))
+    }
+
+    pub(super) fn parse_virtual_displays(raw: &str) -> Result<Vec<DisplayInfo>, String> {
+        let displays = serde_json::from_str::<Vec<DisplayInfo>>(raw)
+            .map_err(|error| format!("CANVAS_VIRTUAL_DISPLAYS: {error}"))?;
+        if displays.is_empty() {
+            return Err("CANVAS_VIRTUAL_DISPLAYS must name at least one display".into());
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for display in &displays {
+            if display.id.is_empty()
+                || display.frame.width == 0
+                || display.frame.height == 0
+                || !ids.insert(display.id.as_str())
+            {
+                return Err("CANVAS_VIRTUAL_DISPLAYS has an empty, duplicate or zero-size display".into());
+            }
+        }
+        Ok(displays)
+    }
+
     /// Canvas reads its own screens. Routing this through Dock Control made a
     /// second process a hard dependency of Canvas knowing where it can draw:
     /// with nothing listening on the control socket the inventory came back
@@ -15880,6 +15912,9 @@ mod platform {
     /// and Canvas could not be targeted at one.
     #[cfg(target_os = "macos")]
     pub fn displays() -> Result<Vec<DisplayInfo>, String> {
+        if let Some(displays) = virtual_displays() {
+            return displays;
+        }
         Ok(canvas_control::displays::enumerate()?
             .iter()
             .map(|display| DisplayInfo {
@@ -15949,7 +15984,7 @@ mod platform {
 
     #[cfg(not(target_os = "macos"))]
     pub fn displays() -> Result<Vec<DisplayInfo>, String> {
-        Ok(Vec::new())
+        virtual_displays().unwrap_or_else(|| Ok(Vec::new()))
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -20632,6 +20667,21 @@ mod tests {
         merge_repos_body(&mut catalog, r#"[{"id":"JARVIS"},{"id":"LibreChat"}]"#);
         assert_eq!(catalog.projects.len(), 3, "existing JARVIS not duplicated");
         assert!(catalog.projects.iter().any(|p| p.id == "LibreChat"));
+    }
+
+    #[test]
+    fn virtual_studio_topology_parses_as_three_exact_displays() {
+        let raw = r#"[
+            {"id":"left","name":"DELL U2415 (3)","frame":{"x":0,"y":0,"width":1920,"height":1200},"primary":true},
+            {"id":"middle","name":"DELL U2415 (2)","frame":{"x":1920,"y":0,"width":1920,"height":1200},"primary":false},
+            {"id":"portrait","name":"DELL U2415","frame":{"x":3840,"y":0,"width":1200,"height":1920},"primary":false}
+        ]"#;
+        let displays = platform::parse_virtual_displays(raw).expect("studio topology");
+        assert_eq!(displays.len(), 3);
+        assert_eq!(displays[0].frame.width, 1920);
+        assert_eq!(displays[2].frame.x, 3840);
+        assert_eq!(displays[2].frame.height, 1920);
+        assert!(platform::parse_virtual_displays("[]").is_err());
     }
 
     #[test]
