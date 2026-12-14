@@ -12,6 +12,7 @@ pub mod appearance;
 pub mod boot_budget;
 pub mod chunk;
 pub mod desktop;
+pub mod desktop_projection;
 pub mod desktop_theme;
 pub mod display_watch;
 pub mod external_surface;

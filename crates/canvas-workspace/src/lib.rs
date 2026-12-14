@@ -14,6 +14,7 @@ pub mod audio;
 pub mod background_shaders;
 pub mod chart;
 pub mod endpoint;
+pub mod focus;
 pub mod observer;
 pub mod session;
 pub mod view;
@@ -1815,8 +1816,8 @@ mod forward_compatibility_tests {
             json!({"kind": "project_resource", "resource_id": "code"}),
             json!({"kind": "terminal", "resource_id": "shell"}),
             json!({"kind": "stream", "url": "https://example.test/s"}),
-            json!({"kind": "live_image", "source_id": "door"}),
-            json!({"kind": "live_video", "source_id": "hyperspace", "width": 640, "height": 480}),
+            json!({"kind": "live_image", "source_id": "door", "fit": "fit"}),
+            json!({"kind": "live_video", "source_id": "hyperspace", "width": 640, "height": 480, "fit": "fit"}),
         ] {
             let content: SurfaceContent =
                 serde_json::from_value(value.clone()).expect("known kind parses");
