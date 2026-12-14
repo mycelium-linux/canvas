@@ -27,7 +27,7 @@ use ::canvas::workspace_store::{self, WorkspaceStore};
 use ::canvas::{
     AssetRef, Axis, Background, BackgroundFit, DataBinding, DataSource, GradientStop, InputPort,
     InputTarget, Layout, NodeContent, NormalizedRect, PatchOperation, Placement, SCHEMA_VERSION,
-    Scene, SceneNode, SemanticInk, Surface, SurfaceChrome, SurfaceContent, SurfaceTitleMode,
+    Scene, SceneNode, SemanticInk, Surface, SurfaceChrome, SurfaceContent, SurfaceFit, SurfaceTitleMode,
     ThemeRef, WorkspaceDocument, WorkspacePatch,
 };
 use base64::Engine as _;
@@ -320,6 +320,7 @@ enum ContentSource {
     LiveImage {
         source_id: String,
         path: PathBuf,
+        fit: SurfaceFit,
         seen: Option<(std::time::SystemTime, u64)>,
     },
     /// A fixed-size RGBA frame produced by the transport-specific media edge.
@@ -331,6 +332,7 @@ enum ContentSource {
         height: u32,
         orbitable: bool,
         timeline: bool,
+        fit: SurfaceFit,
         seen: Option<(std::time::SystemTime, u64)>,
     },
     ExternalSurface {
@@ -6498,6 +6500,7 @@ impl App {
                     height,
                     orbitable: false,
                     timeline: false,
+                    fit: SurfaceFit::Cover,
                 };
                 let Some(path) = canvas_core::video_frame_file(&source_id) else {
                     self.fail(pending, Failure::invalid("Invalid live video source id"));
@@ -8883,12 +8886,13 @@ impl App {
                             }
                             _ => false,
                         },
-                        SurfaceContent::LiveImage { source_id } => matches!(
+                        SurfaceContent::LiveImage { source_id, fit } => matches!(
                             &decoded.source,
                             ContentSource::LiveImage {
                                 source_id: decoded_source_id,
+                                fit: decoded_fit,
                                 ..
-                            } if decoded_source_id == source_id
+                            } if decoded_source_id == source_id && decoded_fit == fit
                         ),
                         SurfaceContent::LiveVideo {
                             source_id,
@@ -8896,6 +8900,7 @@ impl App {
                             height,
                             orbitable,
                             timeline,
+                            fit,
                         } => matches!(
                             &decoded.source,
                             ContentSource::LiveVideo {
@@ -8904,12 +8909,14 @@ impl App {
                                 height: decoded_height,
                                 orbitable: decoded_orbitable,
                                 timeline: decoded_timeline,
+                                fit: decoded_fit,
                                 ..
                             } if decoded_source_id == source_id
                                 && decoded_width == width
                                 && decoded_height == height
                                 && decoded_orbitable == orbitable
                                 && decoded_timeline == timeline
+                                && decoded_fit == fit
                         ),
                         // Identity is the target, never the draft: the draft is
                         // runtime state the document does not carry, so
@@ -9240,7 +9247,7 @@ impl App {
             .filter(|surface| placed.iter().any(|id| id == &surface.id))
             .filter_map(|surface| match &surface.content {
                 SurfaceContent::LiveVideo { source_id, .. } => Some(source_id.as_str()),
-                SurfaceContent::LiveImage { source_id } => Some(source_id.as_str()),
+                SurfaceContent::LiveImage { source_id, .. } => Some(source_id.as_str()),
                 _ => None,
             })
             .collect();
@@ -9421,7 +9428,7 @@ impl App {
                         active_task: None,
                     },
                 ),
-                SurfaceContent::LiveImage { source_id } => {
+                SurfaceContent::LiveImage { source_id, fit } => {
                     let Some(root) = ::canvas::runtime_config::root() else {
                         continue;
                     };
@@ -9433,6 +9440,7 @@ impl App {
                         ContentSource::LiveImage {
                             source_id: source_id.clone(),
                             path,
+                            fit: *fit,
                             seen: None,
                         },
                     )
@@ -9443,6 +9451,7 @@ impl App {
                     height,
                     orbitable,
                     timeline,
+                    fit,
                 } => {
                     let Some(path) = canvas_core::video_frame_file(source_id) else {
                         continue;
@@ -9456,6 +9465,7 @@ impl App {
                             height: *height,
                             orbitable: *orbitable,
                             timeline: *timeline,
+                            fit: *fit,
                             seen: None,
                         },
                     )
@@ -9557,6 +9567,7 @@ impl App {
                 source_id,
                 path,
                 seen,
+                ..
             } = &mut runtime.source
                 && let Ok(metadata) = std::fs::metadata(&*path)
             {
@@ -10888,20 +10899,64 @@ impl App {
                         height: frame_height,
                         source_id,
                         orbitable,
+                        fit,
                         ..
                     } => {
                         let stream = source_id.clone();
-                        canvas_model_viewer::video::view(
-                            path.clone(),
-                            *frame_width,
-                            *frame_height,
-                            orbitable.then(|| {
-                                std::sync::Arc::new(move |event| Message::ModelOrbit {
-                                    stream_id: stream.clone(),
-                                    event,
-                                }) as _
-                            }),
-                        )
+                        let hook = orbitable.then(|| {
+                            std::sync::Arc::new(move |event| Message::ModelOrbit {
+                                stream_id: stream.clone(),
+                                event,
+                            }) as _
+                        });
+                        match fit {
+                            // The retained shader already implements contain.
+                            SurfaceFit::Fit => canvas_model_viewer::video::view(
+                                path.clone(),
+                                *frame_width,
+                                *frame_height,
+                                hook,
+                            ),
+                            // Stretch fills the allocated rectangle by telling
+                            // the shader the presentation aspect is the
+                            // rectangle's aspect. The texture and frame bytes
+                            // keep their real dimensions.
+                            SurfaceFit::Stretch => {
+                                canvas_model_viewer::video::view_with_display_source(
+                                    path.clone(),
+                                    *frame_width,
+                                    *frame_height,
+                                    hook,
+                                    Some([viewport.width as f32, viewport.height as f32]),
+                                )
+                            }
+                            // Cover crops by drawing into a source-aspect
+                            // rectangle at least as large as the allocation,
+                            // then clipping to the allocation. The surface's
+                            // geometry never changes, so a display seam can
+                            // only translate or clip these pixels.
+                            SurfaceFit::Cover => {
+                                let (child_width, child_height) =
+                                    cover_child_size(viewport, *frame_width, *frame_height);
+                                let video = canvas_model_viewer::video::view(
+                                    path.clone(),
+                                    *frame_width,
+                                    *frame_height,
+                                    hook,
+                                );
+                                container(
+                                    container(video)
+                                        .width(Length::Fixed(child_width.max(1.0)))
+                                        .height(Length::Fixed(child_height.max(1.0))),
+                                )
+                                .width(Length::Fill)
+                                .height(Length::Fill)
+                                .center_x(Length::Fill)
+                                .center_y(Length::Fill)
+                                .clip(true)
+                                .into()
+                            }
+                        }
                     }
                     ContentSource::ExternalSurface { source_id } => {
                         match self.external_surfaces.frame(source_id) {
@@ -10930,8 +10985,18 @@ impl App {
                         }
                     }
                     _ => {
+                        // Camera tiles use the allocated content rectangle as
+                        // their authority. `Cover` fills it and crops, `Fit`
+                        // preserves the whole frame (letterboxed) when the
+                        // producer baked in required attribution, and
+                        // `Stretch` fills without preserving aspect. Source
+                        // pixels never decide the tile extent.
+                        let fit = match &surface.source {
+                            ContentSource::LiveImage { fit, .. } => surface_fit(*fit),
+                            _ => ContentFit::Contain,
+                        };
                         let mut image = image_widget(surface.handle.clone())
-                            .content_fit(ContentFit::Contain)
+                            .content_fit(fit)
                             .width(width)
                             .height(height);
                         if let Some(view) = view {
@@ -11918,6 +11983,7 @@ impl App {
                     source_id,
                     path,
                     seen,
+                    ..
                 } => (source_id, path, seen, None),
                 // Raw video is uploaded by `canvas-model-viewer` directly into a
                 // stable WGPU texture. It must never enter iced's immutable
@@ -13518,6 +13584,35 @@ fn gradient(angle_degrees: f32, stops: &[GradientStop]) -> iced::gradient::Linea
         iced::gradient::Linear::new(angle_degrees.to_radians()),
         |gradient, stop| gradient.add_stop(stop.offset, rgba(stop.color)),
     )
+}
+
+/// Map the workspace's explicit media fit policy onto iced's image fit.
+///
+/// The workspace owns the allocated rectangle. `Cover` fills it and crops;
+/// `Fit` preserves the whole frame (including attribution) with letterboxing;
+/// `Stretch` fills without preserving aspect. Layout geometry is never derived
+/// from source pixels here.
+/// The child extent a `Cover` video surface must occupy before clipping to
+/// the allocated rectangle. It preserves source aspect and is never smaller
+/// than the allocation on either axis, so the allocation itself is untouched.
+fn cover_child_size(viewport: LogicalSize, source_width: u32, source_height: u32) -> (f32, f32) {
+    let source_aspect = (source_width as f32).max(1.0) / (source_height as f32).max(1.0);
+    let viewport_width = viewport.width.max(1.0) as f32;
+    let viewport_height = viewport.height.max(1.0) as f32;
+    let viewport_aspect = (viewport_width / viewport_height).max(0.001);
+    if viewport_aspect > source_aspect {
+        (viewport_width, viewport_width / source_aspect)
+    } else {
+        (viewport_height * source_aspect, viewport_height)
+    }
+}
+
+fn surface_fit(fit: SurfaceFit) -> ContentFit {
+    match fit {
+        SurfaceFit::Cover => ContentFit::Cover,
+        SurfaceFit::Fit => ContentFit::Contain,
+        SurfaceFit::Stretch => ContentFit::Fill,
+    }
 }
 
 fn background_fit(fit: BackgroundFit) -> ContentFit {
@@ -16556,6 +16651,41 @@ mod tests {
     }
 
     #[test]
+    fn camera_fit_policy_is_explicit_and_defaults_to_cover() {
+        assert_eq!(
+            SurfaceFit::default(),
+            SurfaceFit::Cover,
+            "camera tiles must fill their allocated extent by default"
+        );
+        assert_eq!(surface_fit(SurfaceFit::Cover), ContentFit::Cover);
+        assert_eq!(surface_fit(SurfaceFit::Fit), ContentFit::Contain);
+        assert_eq!(surface_fit(SurfaceFit::Stretch), ContentFit::Fill);
+    }
+
+    #[test]
+    fn cover_child_extent_preserves_source_aspect_and_covers_allocation() {
+        let viewport = LogicalSize {
+            width: 1200.0,
+            height: 500.0,
+        };
+        for (source_width, source_height) in [(1920, 1080), (480, 960), (1000, 1000)] {
+            let (child_width, child_height) =
+                cover_child_size(viewport, source_width, source_height);
+            let source_aspect = source_width as f32 / source_height as f32;
+            let child_aspect = child_width / child_height;
+            assert!(
+                (child_aspect - source_aspect).abs() < 1e-4,
+                "child must keep source aspect for {source_width}x{source_height}"
+            );
+            assert!(
+                child_width + 1e-3 >= viewport.width as f32
+                    && child_height + 1e-3 >= viewport.height as f32,
+                "cover child must not be smaller than the allocation"
+            );
+        }
+    }
+
+    #[test]
     fn stream_matte_padding_scales_with_source_and_stays_bounded() {
         assert_eq!(stream_matte_padding([640, 480]), 6.0);
         assert_eq!(stream_matte_padding([1920, 1080]), 8.64);
@@ -19191,6 +19321,7 @@ mod tests {
                     title: "Dashboard".into(),
                     content: SurfaceContent::LiveImage {
                         source_id: source_id.into(),
+                        fit: SurfaceFit::Cover,
                     },
                     inputs: Vec::new(),
                 }],
@@ -19361,6 +19492,7 @@ mod tests {
             source: ContentSource::LiveImage {
                 source_id: "cam".into(),
                 path,
+                fit: SurfaceFit::Cover,
                 seen: None,
             },
             handle: iced::widget::image::Handle::from_rgba(1, 1, vec![0, 0, 0, 0]),

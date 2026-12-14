@@ -456,6 +456,24 @@ pub struct Surface {
 /// back untouched rather than destroying a widget it could not draw.
 ///
 /// Malformed *known* kinds still fail loudly; that is a mistake, not a version.
+/// How a native media surface fills the content rectangle the workspace
+/// allocated to it. Layout always owns the rectangle; this only chooses which
+/// part of the source pixels are sampled into that rectangle.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum SurfaceFit {
+    /// Fill the allocated rectangle and crop overflow. The default for camera
+    /// tiles, so source resolution and aspect never shrink the tile.
+    #[default]
+    Cover,
+    /// Preserve the whole source frame, letterboxing inside the allocated
+    /// rectangle. Use when the frame carries required attribution or data.
+    Fit,
+    /// Fill the allocated rectangle without preserving source aspect.
+    Stretch,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -490,6 +508,8 @@ pub enum SurfaceContent {
     /// cannot steer the host at arbitrary files.
     LiveImage {
         source_id: String,
+        #[serde(default)]
+        fit: SurfaceFit,
     },
     /// Hardware-decoded, transport-neutral video. The media edge publishes a
     /// fixed-size RGBA frame in the volatile runtime directory; Canvas owns
@@ -507,6 +527,8 @@ pub enum SurfaceContent {
         /// cursor in their camera state.
         #[serde(default, skip_serializing_if = "is_false")]
         timeline: bool,
+        #[serde(default)]
+        fit: SurfaceFit,
     },
     /// A Spore or host producer presenting frames through the Soil WebGPU
     /// bridge (`soil:canvas-gpu`). `source_id` names a host-held lease, never a
@@ -688,6 +710,8 @@ enum Known {
     },
     LiveImage {
         source_id: String,
+        #[serde(default)]
+        fit: SurfaceFit,
     },
     LiveVideo {
         source_id: String,
@@ -697,6 +721,8 @@ enum Known {
         orbitable: bool,
         #[serde(default)]
         timeline: bool,
+        #[serde(default)]
+        fit: SurfaceFit,
     },
     /// A Spore or host producer presenting frames through the Soil WebGPU
     /// bridge (`soil:canvas-gpu`). `source_id` names a host-held lease, never a
@@ -738,19 +764,21 @@ impl Known {
             Self::Scene { scene } => SurfaceContent::Scene { scene },
             Self::Terminal { resource_id } => SurfaceContent::Terminal { resource_id },
             Self::Stream { url, matte } => SurfaceContent::Stream { url, matte },
-            Self::LiveImage { source_id } => SurfaceContent::LiveImage { source_id },
+            Self::LiveImage { source_id, fit } => SurfaceContent::LiveImage { source_id, fit },
             Self::LiveVideo {
                 source_id,
                 width,
                 height,
                 orbitable,
                 timeline,
+                fit,
             } => SurfaceContent::LiveVideo {
                 source_id,
                 width,
                 height,
                 orbitable,
                 timeline,
+                fit,
             },
             Self::Gpu {
                 source_id,
@@ -1342,7 +1370,7 @@ impl WorkspaceDocument {
                         matte.validate().map_err(|e| Error(e.into()))?;
                     }
                 }
-                SurfaceContent::LiveImage { source_id } => {
+                SurfaceContent::LiveImage { source_id, .. } => {
                     check(
                         identifier(source_id),
                         format!("Invalid live image source id: {source_id}"),
@@ -1834,7 +1862,7 @@ mod tests {
             .surfaces
             .iter()
             .filter_map(|s| match &s.content {
-                SurfaceContent::LiveImage { source_id } => Some(source_id.as_str()),
+                SurfaceContent::LiveImage { source_id, .. } => Some(source_id.as_str()),
                 _ => None,
             })
             .collect();

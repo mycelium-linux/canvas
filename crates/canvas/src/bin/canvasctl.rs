@@ -275,7 +275,7 @@ fn surface_source(content: &SurfaceContent) -> String {
     match content {
         SurfaceContent::ProjectResource { resource_id }
         | SurfaceContent::Terminal { resource_id } => resource_id.clone(),
-        SurfaceContent::LiveImage { source_id }
+        SurfaceContent::LiveImage { source_id, .. }
         | SurfaceContent::LiveVideo { source_id, .. }
         | SurfaceContent::ExternalSurface { source_id } => source_id.clone(),
         SurfaceContent::Stream { url, .. } => url.clone(),
