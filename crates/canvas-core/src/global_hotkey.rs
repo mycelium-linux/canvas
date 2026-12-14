@@ -21,7 +21,10 @@ mod platform {
         marker::PhantomData,
         ptr,
         rc::Rc,
-        sync::atomic::{AtomicBool, Ordering},
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
     };
 
     type NativeRef = *mut c_void;
@@ -44,7 +47,7 @@ mod platform {
     }
 
     struct CallbackState {
-        pressed: AtomicBool,
+        pressed: Arc<AtomicBool>,
         expected: HotkeyId,
     }
 
@@ -145,7 +148,7 @@ mod platform {
                 hotkey: ptr::null_mut(),
                 handler: ptr::null_mut(),
                 state: Some(Box::new(CallbackState {
-                    pressed: AtomicBool::new(false),
+                    pressed: Arc::new(AtomicBool::new(false)),
                     expected,
                 })),
                 label: spec.label,
@@ -199,6 +202,15 @@ mod platform {
                 .as_ref()
                 .is_some_and(|state| state.pressed.swap(false, Ordering::AcqRel))
         }
+
+        /// A Send handle a background poller can watch without touching the
+        /// native registration, which is !Send and main-thread only.
+        pub fn pressed_flag(&self) -> Arc<AtomicBool> {
+            self.state
+                .as_ref()
+                .map(|state| Arc::clone(&state.pressed))
+                .unwrap_or_else(|| Arc::new(AtomicBool::new(false)))
+        }
     }
 
     impl Drop for GlobalHotkey {
@@ -225,7 +237,7 @@ mod platform {
         #[test]
         fn only_the_registered_identity_records_a_press() {
             let state = CallbackState {
-                pressed: AtomicBool::new(false),
+                pressed: Arc::new(AtomicBool::new(false)),
                 expected: HotkeyId {
                     signature: 7,
                     id: 2,
@@ -264,6 +276,10 @@ mod platform {
 
         pub fn poll_pressed(&self) -> bool {
             false
+        }
+
+        pub fn pressed_flag(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))
         }
     }
 }

@@ -55,3 +55,47 @@ mod tests {
         assert_eq!(snapshot["max"], 3);
     }
 }
+
+/// Named phase samples for a bounded operation such as a project switch.
+///
+/// The point is to separate the part a person waits on from the part that
+/// merely looks expensive. A switch that spends 180 ms in a synchronous store
+/// write and 4 ms re-decoding is not a renderer problem, and a single total
+/// cannot tell those apart.
+#[derive(Debug, Default)]
+pub struct PhaseTimings {
+    phases: std::collections::BTreeMap<&'static str, VecDeque<u64>>,
+}
+
+impl PhaseTimings {
+    pub fn record(&mut self, phase: &'static str, elapsed: Duration) {
+        let samples = self.phases.entry(phase).or_default();
+        if samples.len() == 512 {
+            samples.pop_front();
+        }
+        samples.push_back(elapsed.as_micros().min(u64::MAX as u128) as u64);
+    }
+
+    pub fn snapshot(&self) -> serde_json::Value {
+        let mut out = serde_json::Map::new();
+        for (phase, samples) in &self.phases {
+            let mut sorted = samples.iter().copied().collect::<Vec<_>>();
+            sorted.sort_unstable();
+            let p = |percent: usize| {
+                (!sorted.is_empty()).then(|| sorted[(sorted.len() - 1) * percent / 100])
+            };
+            out.insert(
+                (*phase).into(),
+                serde_json::json!({
+                    "unit": "microseconds",
+                    "samples": sorted.len(),
+                    "p50": p(50),
+                    "p95": p(95),
+                    "p99": p(99),
+                    "max": sorted.last(),
+                }),
+            );
+        }
+        serde_json::Value::Object(out)
+    }
+}

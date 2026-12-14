@@ -24,6 +24,7 @@ use ::canvas::view::{
     VisualSourceKind, VisualSourceRef,
 };
 use ::canvas::workspace_store::{self, WorkspaceStore};
+use ::canvas_workspace::focus::{ProjectFocus, ProjectRef};
 use ::canvas::{
     AssetRef, Axis, Background, BackgroundFit, DataBinding, DataSource, GradientStop, InputPort,
     InputTarget, Layout, NodeContent, NormalizedRect, PatchOperation, Placement, SCHEMA_VERSION,
@@ -623,6 +624,12 @@ enum Message {
         result: Result<Receipt, String>,
     },
     Tick,
+    /// The control socket accepted a request. This is event-driven so an idle
+    /// shell polls neither its socket nor its renderer to answer a command.
+    ControlWake,
+    /// A registered global hotkey was pressed. The native callback is already
+    /// event-driven; this only wakes the event loop without a render timer.
+    HotkeyWake,
     #[cfg(all(unix, feature = "lua-scenes"))]
     NativeSwitcherTick,
     #[cfg(feature = "lua-scenes")]
@@ -1000,6 +1007,13 @@ struct App {
     theme_picker: Option<::canvas::theme_picker::ThemePicker>,
     project_picker: Option<::canvas::project_picker::ProjectPicker>,
     project_switcher: Option<::canvas::shell_launcher::Launcher>,
+    /// Authorized Desktop/Project tree supplied by the Hysteresis/Soil owner,
+    /// or the catalog compatibility projection when none was published.
+    switcher_projection: canvas_core::desktop_projection::ProjectionTree,
+    layout_cache: canvas_core::desktop_projection::LayoutCache,
+    project_focus: ProjectFocus,
+    focus_hydration: Option<(u64, String, BTreeSet<String>)>,
+    desktop_id: String,
     window_cycle: ::canvas::window_cycle::WindowCycle,
     window_cycle_workspace: Option<String>,
     dock_pins: ::canvas::shell_dock::Pins,
@@ -1040,6 +1054,7 @@ struct App {
     keyboard_modifiers: iced::keyboard::Modifiers,
     hid_output: hid_output::HidOutput,
     update_timings: ::canvas::performance::UpdateTimings,
+    switch_timings: ::canvas::performance::PhaseTimings,
     #[cfg(feature = "lua-scenes")]
     stream_inbox: ::canvas::stream_binding::StreamInbox,
     #[cfg(feature = "lua-scenes")]
@@ -1194,6 +1209,8 @@ impl App {
         // not just the 2 bundled ones. New projects get a default Coherence theme;
         // bundled projects keep their configured theme.
         Self::merge_alfalfa_projects(&mut catalog);
+        let desktop_id = desktop_identity();
+        let switcher_projection = load_switcher_projection(&catalog, &desktop_id);
         let mut project_id = std::env::var("CANVAS_BOOT_PROJECT")
             .ok()
             .filter(|id| !id.is_empty())
@@ -1399,6 +1416,45 @@ impl App {
                 None
             }
         };
+        // Carbon records a press in an atomic but Canvas otherwise had to poll
+        // it from the render tick. Now one background watcher wakes the event
+        // loop on the rising edge, so the idle render cadence can be seconds.
+        let hotkey_flags = [
+            &visibility_hotkey,
+            &snap_hotkey,
+            &fit_hotkey,
+            &shortcuts_hotkey,
+            &jarvis_hotkey,
+            &jarvis_text_hotkey,
+            &jump_back_hotkey,
+            &jump_forward_hotkey,
+        ]
+        .into_iter()
+        .filter_map(|hotkey| hotkey.as_ref().map(GlobalHotkey::pressed_flag))
+        .collect::<Vec<_>>();
+        let (hotkey_sender, hotkey_receiver) = tokio::sync::mpsc::unbounded_channel();
+        if !hotkey_flags.is_empty() {
+            if let Ok(mut slot) = HOTKEY_WAKE.lock() {
+                *slot = Some(hotkey_receiver);
+            }
+            std::thread::Builder::new()
+                .name("canvas-hotkey-wake".into())
+                .spawn(move || {
+                    let mut was_pressed = false;
+                    loop {
+                        let pressed = hotkey_flags
+                            .iter()
+                            .any(|flag| flag.load(std::sync::atomic::Ordering::Acquire));
+                        if pressed && !was_pressed && hotkey_sender.send(()).is_err() {
+                            break;
+                        }
+                        was_pressed = pressed;
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                })
+                .map_err(|error| format!("hotkey wake thread: {error}"))?;
+        }
+
         let (theme_packs, theme_notes) = ::canvas::theme_pack::load();
         for note in theme_notes {
             store_notes.push(format!("theme pack unusable: {note}"));
@@ -1478,6 +1534,11 @@ impl App {
             theme_picker: None,
             project_picker: None,
             project_switcher: None,
+            switcher_projection,
+            layout_cache: canvas_core::desktop_projection::LayoutCache::default(),
+            project_focus: ProjectFocus::new(),
+            focus_hydration: None,
+            desktop_id,
             window_cycle: Default::default(),
             window_cycle_workspace: None,
             dock_pins: ::canvas::shell_dock::Pins::load().map_err(|e| format!("Dock pins: {e}"))?,
@@ -1505,6 +1566,7 @@ impl App {
             keyboard_modifiers: iced::keyboard::Modifiers::default(),
             hid_output: hid_output::HidOutput::default(),
             update_timings: ::canvas::performance::UpdateTimings::default(),
+            switch_timings: ::canvas::performance::PhaseTimings::default(),
             #[cfg(feature = "lua-scenes")]
             stream_inbox,
             #[cfg(feature = "lua-scenes")]
@@ -2289,6 +2351,8 @@ impl App {
             Message::PdfNavigate { surface_id, target } => {
                 self.navigate_pdf(surface_id, target, None)
             }
+            Message::ControlWake => self.drain_commands(),
+            Message::HotkeyWake => return self.update_inner(Message::Tick),
             Message::Tick => {
                 if self.expire_voice_indicator(Instant::now()) {
                     self.bump();
@@ -2849,7 +2913,7 @@ impl App {
                     return self.toggle_theme_picker();
                 }
                 if project_picker_requested(&kbd_event) {
-                    return self.toggle_project_switcher();
+                    return self.toggle_project_picker();
                 }
                 if switcher_requested(&kbd_event) {
                     return self.toggle_project_switcher();
@@ -4224,7 +4288,102 @@ impl App {
         self.switch_project(projects[next].clone())
     }
 
+    /// A Records-authorized Project may not be in the Alfalfa catalog yet.
+    /// Add its presentation identity before the store validates, so a
+    /// projection switch is not refused as an unknown catalog project.
+    fn ensure_switcher_project(&mut self, name: &str) -> Result<(), String> {
+        if self.catalog.project(name).is_ok() {
+            return Ok(());
+        }
+        let found = self
+            .switcher_projection
+            .projection()
+            .desktops
+            .iter()
+            .flat_map(|desktop| {
+                desktop
+                    .projects
+                    .iter()
+                    .map(move |project| (desktop, project))
+            })
+            .find(|(_, project)| project.id == name)
+            .map(|(desktop, project)| (desktop.clone(), project.clone()));
+        let Some((desktop, project)) = found else {
+            return Err(format!("Unknown project: {name}"));
+        };
+        self.catalog.projects.push(canvas_core::Project {
+            id: project.id,
+            name: project.name,
+            theme: canvas_core::ThemeSelection::Coherence {
+                mode: canvas_core::ThemeMode::Dark,
+                accent: canvas_core::Accent::Info,
+            },
+            resources: Vec::new(),
+        });
+        self.catalog
+            .validate()
+            .map_err(|error| format!("projection desktop {} rejected: {error}", desktop.id))
+    }
+
+    /// Plan a focus switch before the incoming document is installed. The plan
+    /// carries the visible-first hydration set and a monotonic token, so a
+    /// late decode from the project just left cannot paint into this one.
+    fn plan_project_focus(&mut self, target: &WorkspaceDocument) {
+        let reference = self
+            .catalog
+            .projects
+            .iter()
+            .find(|project| project.id == target.project_id)
+            .map(|project| ProjectRef {
+                id: project.id.clone(),
+                name: project.name.clone(),
+                desktop_id: Some(self.desktop_id.clone()),
+            })
+            .unwrap_or_else(|| ProjectRef {
+                id: target.project_id.clone(),
+                name: target.project_id.clone(),
+                desktop_id: Some(self.desktop_id.clone()),
+            });
+        let plan = self
+            .project_focus
+            .plan_for(reference, Some(&self.document), target);
+        // Retain the outgoing layout under the exact principal/Desktop/Project
+        // scope. The bounded cache is not a source of truth; it only avoids a
+        // cold re-read for the next switch under the same ACL epoch.
+        if let Some(previous) = plan.previous_project_id.as_deref()
+            && let Ok(payload) = serde_json::to_vec(&plan.layout)
+        {
+            let _ = self.layout_cache.insert(
+                canvas_core::desktop_projection::LayoutKey {
+                    principal: projection_principal(),
+                    desktop_id: self.desktop_id.clone(),
+                    project_id: previous.to_owned(),
+                },
+                self.switcher_projection.acl_epoch(),
+                payload,
+            );
+        }
+        self.focus_hydration = Some((
+            plan.token,
+            plan.project.id.clone(),
+            plan.hydrate.iter().cloned().collect(),
+        ));
+        self.emit_event(format!(
+            "focus_switch token={} identity={} project={} hydrate={} park={}",
+            plan.token,
+            plan.project.reference(),
+            plan.project.id,
+            plan.hydrate.join(","),
+            plan.park.join(",")
+        ));
+    }
+
     fn switch_project(&mut self, project: String) -> Task<Message> {
+        if let Err(error) = self.ensure_switcher_project(&project) {
+            self.status = error;
+            self.bump();
+            return Task::none();
+        }
         // If a saved workspace exists for this project, switch to it.
         // If not (e.g. a newly discovered Alfalfa project), create a new
         // workspace document with that project's theme and apply it.
@@ -4434,6 +4593,44 @@ impl App {
 
     fn toggle_project_switcher(&mut self) -> Task<Message> {
         self.toggle_shell_launcher(::canvas::shell_launcher::Scope::Workspaces)
+    }
+
+    /// Ctrl-P is the project picker, not the application launcher. It is the
+    /// only surface that reads the authorized Desktop/Project tree, so opening
+    /// it is what makes lazy expansion and local search reachable.
+    fn toggle_project_picker(&mut self) -> Task<Message> {
+        self.window_cycle.cancel();
+        self.project_switcher = None;
+        self.background_picker = None;
+        self.theme_picker = None;
+        let open = self.project_picker.is_none();
+        if open {
+            let mut picker = ::canvas::project_picker::ProjectPicker::with_projection(
+                self.switcher_projection.clone(),
+            );
+            // The current project is the first recent answer even before the
+            // picker has ever switched anything.
+            picker.record_recent(&self.document.project_id);
+            self.project_picker = Some(picker);
+        } else {
+            self.project_picker = None;
+        }
+        self.desktop_focused = open;
+        self.status = if open {
+            "Projects · type to filter, ↑↓ choose, →← expand, Enter switch.".into()
+        } else {
+            "Kept the current project.".into()
+        };
+        self.bump();
+        self.emit_event(format!(
+            "project_picker {}",
+            if open { "shown" } else { "hidden" }
+        ));
+        if open && !self.canvas_visible {
+            self.set_canvas_visible(true)
+        } else {
+            Task::none()
+        }
     }
 
     fn toggle_shell_launcher(&mut self, scope: ::canvas::shell_launcher::Scope) -> Task<Message> {
@@ -5417,6 +5614,17 @@ impl App {
                 );
                 Task::none()
             }
+            Command::OpenProjectPicker => {
+                let was_open = self.project_picker.is_some();
+                let task = self.toggle_project_picker();
+                self.answer(
+                    pending,
+                    Outcome::Ok {
+                        receipt: Receipt::ProjectPickerShown { open: !was_open },
+                    },
+                );
+                task
+            }
             Command::OpenLauncher { scope } => {
                 let scope = match scope {
                     Some(::canvas::control::LauncherScope::Workspaces) => {
@@ -5459,6 +5667,7 @@ impl App {
             Command::Performance => {
                 let mut metrics = self.update_timings.snapshot();
                 metrics["pending_raster_decodes"] = serde_json::json!(self.live_pending.len());
+                metrics["switch_phases"] = self.switch_timings.snapshot();
                 // A producer asking "is it lagging" deserves numbers, not an
                 // opinion: frames handled, the interval they arrived at, and what
                 // the host spent on each.
@@ -6203,6 +6412,18 @@ impl App {
                 Task::none()
             }
             Command::WorkspaceSwitch { name } => {
+                let switch_started = Instant::now();
+                let mut switch_phase = switch_started;
+                if let Err(error) = self.ensure_switcher_project(&name) {
+                    self.fail(
+                        pending,
+                        Failure {
+                            code: ErrorCode::NotFound,
+                            message: error,
+                        },
+                    );
+                    return Task::none();
+                }
                 if self.workspaces.get(&name).is_some() {
                     let mut next = self.workspaces.clone();
                     if self.active_project_workspace.as_deref()
@@ -6226,11 +6447,16 @@ impl App {
                         .get(&name)
                         .cloned()
                         .expect("validated project workspace disappeared");
+                    self.switch_timings.record("switch_store", switch_phase.elapsed());
+                    switch_phase = Instant::now();
                     if let Err(failure) = self.ensure_background_available(&document) {
                         self.fail(pending, failure);
                         return Task::none();
                     }
                     self.workspaces = next;
+                    self.plan_project_focus(&document);
+                    self.switch_timings.record("switch_plan", switch_phase.elapsed());
+                    switch_phase = Instant::now();
                     self.start_transition();
                     self.document = document;
                     self.snapped_view = inferred_snapped_view(&self.document);
@@ -6246,8 +6472,11 @@ impl App {
                     self.publish_web_themes();
                     self.reset_workspace_runtime();
                     self.ensure_scene_decoded();
+                    self.switch_timings.record("switch_runtime", switch_phase.elapsed());
+                    switch_phase = Instant::now();
                     self.reset_background_animation();
                     self.bump();
+                    self.switch_timings.record("switch_total", switch_started.elapsed());
                     self.status = format!("Switched to workspace '{name}'.");
                     self.answer(
                         pending,
@@ -6342,6 +6571,7 @@ impl App {
                         self.fail(pending, Failure::platform(error.to_string()));
                         return Task::none();
                     }
+                    self.plan_project_focus(&document);
                     self.start_transition();
                     self.document = document;
                     self.snapped_view = inferred_snapped_view(&self.document);
@@ -6352,6 +6582,7 @@ impl App {
                     self.reset_workspace_runtime();
                     self.ensure_scene_decoded();
                     self.bump();
+                    self.switch_timings.record("switch_total", switch_started.elapsed());
                     self.status =
                         format!("Provisioned workspace '{name}' with a repo-status table.");
                     self.emit_event(format!("workspace_provisioned {name}"));
@@ -9588,12 +9819,21 @@ impl App {
         let Some(root) = canvas_core::runtime_root() else {
             return;
         };
-        let placed = visible_surface_ids(self.document.active_layout());
+        // A hidden Canvas has no visible decoder. Publishing an empty set
+        // suspends producers instead of letting a covered wall keep decoding.
+        let placed = if self.canvas_visible {
+            visible_surface_ids(self.document.active_layout())
+        } else {
+            Vec::new()
+        };
         let mut wanted: Vec<&str> = self
             .document
             .surfaces
             .iter()
-            .filter(|surface| placed.iter().any(|id| id == &surface.id))
+            .filter(|surface| {
+                placed.iter().any(|id| id == &surface.id)
+                    && !self.minimized_surfaces.contains(&surface.id)
+            })
             .filter_map(|surface| match &surface.content {
                 SurfaceContent::LiveVideo { source_id, .. } => Some(source_id.as_str()),
                 SurfaceContent::LiveImage { source_id, .. } => Some(source_id.as_str()),
@@ -9744,7 +9984,24 @@ impl App {
     }
 
     fn ensure_scene_decoded(&mut self) {
+        // A project switch hydrates only what the incoming active layout can
+        // show. Parked surfaces stay in the document with their layout and
+        // bindings; they decode when a page or focus makes them visible, so a
+        // cold switch does not pay for a wall the person is not looking at.
+        let focus_hydration = match self.focus_hydration.take() {
+            Some((token, project_id, wanted)) if self.project_focus.accepts(token, &project_id) => {
+                Some(wanted)
+            }
+            Some(_) => return,
+            None => None,
+        };
         for surface in &self.document.surfaces {
+            if focus_hydration
+                .as_ref()
+                .is_some_and(|wanted| !wanted.contains(&surface.id))
+            {
+                continue;
+            }
             if self.decoded.contains_key(&surface.id) {
                 continue;
             }
@@ -12198,13 +12455,24 @@ impl App {
         })
     }
 
-    fn has_live_frames(&self) -> bool {
-        self.decoded.values().any(|surface| {
-            matches!(
-                surface.source.backend(),
-                SurfaceBackend::Native(NativeSurface::Media(_))
-                    | SurfaceBackend::Native(NativeSurface::External)
-            )
+    /// A visible video source that the lifecycle says is still speaking. A
+    /// stale or parked frame keeps its pixels but must not hold the renderer at
+    /// camera cadence; the one-second idle tick is enough to notice it return.
+    fn has_live_video(&self) -> bool {
+        if !self.canvas_visible {
+            return false;
+        }
+        let visible = visible_surface_ids(self.document.active_layout());
+        self.decoded.iter().any(|(id, surface)| {
+            if !visible.iter().any(|visible| visible == id) {
+                return false;
+            }
+            let ContentSource::LiveVideo { source_id, .. } = &surface.source else {
+                return false;
+            };
+            self.stream_lifecycle
+                .get(source_id)
+                .is_some_and(|lifecycle| lifecycle.phase == StreamPhase::Live)
         })
     }
 
@@ -12386,11 +12654,27 @@ impl App {
     fn reload_live_images(&mut self) -> Task<Message> {
         let viewport = self.media_viewport();
         let scale_factor = self.scale_factor;
+        // Visible-first decode. A parked page keeps its retained frame and its
+        // document bindings, but it does not claim a decoder until a page,
+        // project focus or a window makes it visible again. The file stamp is
+        // compared on the next visible tick, so the first revealed frame is
+        // still current rather than replayed from the moment it was parked.
+        let visible = if self.canvas_visible {
+            visible_surface_ids(self.document.active_layout())
+                .into_iter()
+                .filter(|id| !self.minimized_surfaces.contains(id))
+                .collect::<BTreeSet<_>>()
+        } else {
+            BTreeSet::new()
+        };
         let mut notes: Vec<String> = Vec::new();
         let mut tasks: Vec<Task<Message>> = Vec::new();
         let mut immediate: Vec<(String, (std::time::SystemTime, u64), LiveFrameResult)> =
             Vec::new();
         for (surface_id, surface) in self.decoded.iter_mut() {
+            if !visible.contains(surface_id) {
+                continue;
+            }
             let (source_id, path, seen, raw_size) = match &mut surface.source {
                 ContentSource::LiveImage {
                     source_id,
@@ -14190,6 +14474,73 @@ fn background_fit(fit: BackgroundFit) -> ContentFit {
     }
 }
 
+/// The owner projection is optional because its publisher (Hysteresis/Soil) may
+/// not be running. Absent means the catalog compatibility path, never a
+/// fabricated multi-Desktop roster.
+fn load_switcher_projection(
+    catalog: &Catalog,
+    desktop_id: &str,
+) -> canvas_core::desktop_projection::ProjectionTree {
+    let principal = projection_principal();
+    match ::canvas::runtime_config::read(
+        std::path::Path::new("switcher/projection.json"),
+        1024 * 1024,
+    ) {
+        Ok(Some(bytes)) => match serde_json::from_slice::<
+            canvas_core::desktop_projection::DesktopProjection,
+        >(&bytes)
+        {
+            Ok(projection) if projection.principal == principal => {
+                match canvas_core::desktop_projection::ProjectionTree::new(projection) {
+                    Ok(tree) => return tree,
+                    Err(error) => eprintln!("Canvas switcher projection rejected: {error}"),
+                }
+            }
+            Ok(projection) => eprintln!(
+                "Canvas switcher projection is for principal {}; keeping catalog projection for {principal}",
+                projection.principal
+            ),
+            Err(error) => eprintln!("Canvas switcher projection unreadable: {error}"),
+        },
+        Ok(None) => {}
+        Err(error) => eprintln!("Canvas switcher projection ignored: {error}"),
+    }
+    canvas_core::desktop_projection::ProjectionTree::from_catalog(
+        &principal,
+        desktop_id,
+        &format!("{} Desktop", hostname()),
+        catalog
+            .projects
+            .iter()
+            .map(|project| (project.id.clone(), project.name.clone())),
+        1,
+    )
+    .expect("a valid catalog produces a valid compatibility projection")
+}
+
+fn projection_principal() -> String {
+    std::env::var("CANVAS_PRINCIPAL")
+        .or_else(|_| std::env::var("USER"))
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty() && value.len() <= 160)
+        .unwrap_or_else(|| "local".into())
+}
+
+fn desktop_identity() -> String {
+    std::env::var("CANVAS_DESKTOP_ID")
+        .ok()
+        .map(|id| id.trim().to_owned())
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= 64
+                && !id.contains('/')
+                && !id.contains(' ')
+                && !id.contains(':')
+        })
+        .unwrap_or_else(hostname)
+}
+
 fn hostname() -> String {
     let mut buffer = [0u8; 256];
     if unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } == 0 {
@@ -15690,7 +16041,14 @@ impl Drop for SocketGuard {
     }
 }
 
-fn start_server() -> Result<(PendingReceiver, SocketGuard), String> {
+fn start_server() -> Result<
+    (
+        PendingReceiver,
+        SocketGuard,
+        tokio::sync::mpsc::UnboundedReceiver<()>,
+    ),
+    String,
+> {
     unsafe {
         libc::umask(0o077);
     }
@@ -15729,14 +16087,24 @@ fn start_server() -> Result<(PendingReceiver, SocketGuard), String> {
     fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))
         .map_err(|error| error.to_string())?;
     let (sender, receiver) = mpsc::sync_channel::<Pending>(64);
+    let (wake_sender, wake_receiver) = tokio::sync::mpsc::unbounded_channel();
     std::thread::Builder::new()
         .name("canvas-control".into())
-        .spawn(move || serve(listener, sender, lock))
+        .spawn(move || serve(listener, sender, wake_sender, lock))
         .map_err(|error| error.to_string())?;
-    Ok((Arc::new(Mutex::new(receiver)), SocketGuard { path: socket }))
+    Ok((
+        Arc::new(Mutex::new(receiver)),
+        SocketGuard { path: socket },
+        wake_receiver,
+    ))
 }
 
-fn serve(listener: UnixListener, sender: SyncSender<Pending>, _lock: File) {
+fn serve(
+    listener: UnixListener,
+    sender: SyncSender<Pending>,
+    wake: tokio::sync::mpsc::UnboundedSender<()>,
+    _lock: File,
+) {
     for accepted in listener.incoming() {
         let mut stream = match accepted {
             Ok(stream) => stream,
@@ -15782,6 +16150,9 @@ fn serve(listener: UnixListener, sender: SyncSender<Pending>, _lock: File) {
         {
             break;
         }
+        // Wake the renderer/event loop now. Waiting for the next idle tick is
+        // how a 1 Hz shell turned a 10 ms switch into a 1 s reply.
+        let _ = wake.send(());
         match reply_receiver.recv_timeout(Duration::from_secs(30)) {
             Ok(reply) => {
                 if is_text {
@@ -15923,6 +16294,10 @@ static SPORE_EVENTS: Mutex<
 static TERMINAL_CHUNKS: std::sync::Mutex<
     Option<tokio::sync::mpsc::UnboundedReceiver<(String, Vec<u8>)>>,
 > = std::sync::Mutex::new(None);
+static CONTROL_WAKE: std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<()>>> =
+    std::sync::Mutex::new(None);
+static HOTKEY_WAKE: std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<()>>> =
+    std::sync::Mutex::new(None);
 
 fn spore_events_stream() -> impl iced::futures::Stream<Item = Message> {
     let receiver = SPORE_EVENTS.lock().ok().and_then(|mut slot| slot.take());
@@ -15932,6 +16307,28 @@ fn spore_events_stream() -> impl iced::futures::Stream<Item = Message> {
             .recv()
             .await
             .map(|event| (Message::SporeEvent(event), Some(receiver)))
+    })
+}
+
+fn control_wake_stream() -> impl iced::futures::Stream<Item = Message> {
+    let receiver = CONTROL_WAKE.lock().ok().and_then(|mut slot| slot.take());
+    iced::futures::stream::unfold(receiver, |state| async move {
+        let mut receiver = state?;
+        receiver
+            .recv()
+            .await
+            .map(|_| (Message::ControlWake, Some(receiver)))
+    })
+}
+
+fn hotkey_wake_stream() -> impl iced::futures::Stream<Item = Message> {
+    let receiver = HOTKEY_WAKE.lock().ok().and_then(|mut slot| slot.take());
+    iced::futures::stream::unfold(receiver, |state| async move {
+        let mut receiver = state?;
+        receiver
+            .recv()
+            .await
+            .map(|_| (Message::HotkeyWake, Some(receiver)))
     })
 }
 
@@ -16225,7 +16622,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Loud, and not fatal: a bad config should not stop the wall coming up.
         Err(error) => eprintln!("Canvas appearance config ignored: {error}"),
     }
-    let (receiver, socket) = start_server()?;
+    let (receiver, socket, control_wake) = start_server()?;
+    if let Ok(mut slot) = CONTROL_WAKE.lock() {
+        *slot = Some(control_wake);
+    }
     let kiosk = canvas_kiosk_requested();
     let initial_frame = std::env::var("CANVAS_CAPTURE_FRAME")
         .ok()
@@ -16322,7 +16722,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Typing latency is dominated by this number: a keystroke's echo
             // waits for the next poll, so 33ms average became 16ms worst case.
             cadence.min(Duration::from_millis(16))
-        } else if app.has_live_frames() {
+        } else if app.has_live_video() {
             cadence.min(Duration::from_millis(40))
         } else {
             cadence
@@ -16337,6 +16737,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // when a program writes, so no keystroke's echo waits for a tick.
             terminal,
             spores,
+            iced::Subscription::run(control_wake_stream),
+            iced::Subscription::run(hotkey_wake_stream),
             #[cfg(all(unix, feature = "lua-scenes"))]
             if app.native_switcher.is_some() {
                 iced::time::every(Duration::from_millis(40)).map(|_| Message::NativeSwitcherTick)
@@ -20233,6 +20635,33 @@ mod tests {
     }
 
     #[test]
+    fn a_records_projected_project_is_admitted_before_the_store_validates() {
+        let mut app = test_app();
+        app.switcher_projection = canvas_core::desktop_projection::ProjectionTree::from_catalog(
+            "avery",
+            "fpl",
+            "FPL",
+            vec![("projected".into(), "Projected".into())],
+            1,
+        )
+        .unwrap();
+        let reply = execute(
+            &mut app,
+            "switch-projected",
+            Command::WorkspaceSwitch {
+                name: "projected".into(),
+            },
+        );
+        assert!(
+            matches!(reply.outcome, Outcome::Ok { .. }),
+            "a projection-authorized project must not be refused as an unknown catalog id: {:?}",
+            reply.outcome
+        );
+        assert!(app.catalog.project("projected").is_ok());
+        assert_eq!(app.document.project_id, "projected");
+    }
+
+    #[test]
     fn project_workspace_switch_saves_outgoing_state_and_restores_it() {
         let mut app = test_app();
         let wrong = execute(
@@ -20513,6 +20942,27 @@ mod tests {
         }
     }
 
+    /// Put the test camera on screen. Visible-first decode is a property of the
+    /// active layout, so a decoded surface that was never placed is correctly
+    /// parked and must not claim a decoder.
+    fn show_live(app: &mut App, path: PathBuf) {
+        app.document.surfaces.push(Surface {
+            id: "cam".into(),
+            title: "Cam".into(),
+            content: SurfaceContent::LiveImage {
+                source_id: "cam".into(),
+                fit: SurfaceFit::Cover,
+                corner_radius: None,
+            },
+            presentation: SurfacePresentation::Standard,
+            inputs: Vec::new(),
+        });
+        *app.document.active_layout_mut() = Layout::Surface {
+            surface_id: "cam".into(),
+        };
+        app.decoded.insert("cam".into(), live_surface(path));
+    }
+
     fn live_ready(handle: iced::widget::image::Handle, sha: Option<String>) -> PreparedFrame {
         let plan = live_plan();
         let upload = [plan.target_px.width, plan.target_px.height];
@@ -20535,7 +20985,7 @@ mod tests {
             let img: image::RgbImage = image::RgbImage::from_pixel(4, 4, image::Rgb([9, 9, 9]));
             img.save(&path).unwrap();
             let meta = std::fs::metadata(&path).unwrap();
-            app.decoded.insert("cam".into(), live_surface(path.clone()));
+            show_live(&mut app, path.clone());
             drop(app.reload_live_images());
             let stamp = app.live_pending.get("cam").copied().unwrap();
             assert_eq!(stamp.1, meta.len());
@@ -20601,7 +21051,7 @@ mod tests {
         let path = dir.join("cam.jpg");
         std::fs::write(&path, b"definitely not a jpeg").unwrap();
         let mut app = test_app();
-        app.decoded.insert("cam".into(), live_surface(path.clone()));
+        show_live(&mut app, path.clone());
         drop(app.reload_live_images());
         let stamp = app.live_pending.get("cam").copied().unwrap();
         app.apply_live_frame("cam", stamp, Err("decode failed".into()));
@@ -20611,6 +21061,57 @@ mod tests {
         drop(app.reload_live_images());
         assert!(app.live_pending.is_empty());
         assert_eq!(app.events.len(), events_after);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn hidden_live_sources_suspend_and_reconnect_without_replaying_stale_frames() {
+        let dir = std::env::temp_dir().join(format!(
+            "canvas-live-hidden-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cam.jpg");
+        image::RgbImage::from_pixel(4, 4, image::Rgb([9, 9, 9]))
+            .save(&path)
+            .unwrap();
+        let mut app = test_app();
+        show_live(&mut app, path.clone());
+        drop(app.reload_live_images());
+        assert!(
+            app.live_pending.contains_key("cam"),
+            "a visible source claims one decoder"
+        );
+        app.apply_live_frame(
+            "cam",
+            app.live_pending["cam"],
+            Ok(live_ready(
+                iced::widget::image::Handle::from_rgba(4, 4, vec![9; 64]),
+                Some("one".into()),
+            )),
+        );
+        *app.document.active_layout_mut() = Layout::Empty;
+        image::RgbImage::from_pixel(4, 4, image::Rgb([200, 10, 10]))
+            .save_with_format(&path, image::ImageFormat::Jpeg)
+            .unwrap();
+        drop(app.reload_live_images());
+        assert!(
+            app.live_pending.is_empty(),
+            "a parked source must not claim a decoder for bytes nobody can see"
+        );
+        assert_eq!(
+            app.decoded["cam"].snapshot.asset_sha256.as_deref(),
+            Some("one"),
+            "the retained frame is kept while parked"
+        );
+        *app.document.active_layout_mut() = Layout::Surface {
+            surface_id: "cam".into(),
+        };
+        drop(app.reload_live_images());
+        assert!(
+            app.live_pending.contains_key("cam"),
+            "revealing the source reconnects exactly one decoder"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 

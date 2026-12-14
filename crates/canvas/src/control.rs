@@ -95,6 +95,10 @@ pub enum Command {
         #[serde(default)]
         scope: Option<LauncherScope>,
     },
+    /// Open or close the keyboard project picker. It is the only surface that
+    /// reads the authorized Desktop/Project tree, so an agent or remote shell
+    /// needs one explicit way to reach it without synthesizing a key press.
+    OpenProjectPicker,
     ShellCatalog,
     ShellDockPins,
     ShellDockPin {
@@ -717,6 +721,9 @@ pub enum Receipt {
     LauncherOpened {
         scope: LauncherScope,
     },
+    ProjectPickerShown {
+        open: bool,
+    },
     ShellCatalog {
         catalog: crate::shell_launcher::Catalog,
     },
@@ -1089,7 +1096,7 @@ impl ControlRequest {
             return Err("request_id must be 1–64 lowercase identifier characters".into());
         }
         match &self.command {
-            Command::OpenLauncher { .. } => {}
+            Command::OpenLauncher { .. } | Command::OpenProjectPicker => {}
             Command::ShellActivate {
                 catalog_revision,
                 entry_id,
@@ -1930,6 +1937,7 @@ pub mod text {
             Outcome::Ok { receipt } => {
                 let detail = match receipt {
                     Receipt::LauncherOpened { scope } => format!("launcher={scope:?}"),
+                    Receipt::ProjectPickerShown { open } => format!("project_picker={open}"),
                     Receipt::Performance { metrics } => metrics.to_string(),
                     Receipt::DocumentSnapshot { snapshot, .. } => format!(
                         "project={} frame={},{},{},{} focus={} surfaces={} indicators={}",
