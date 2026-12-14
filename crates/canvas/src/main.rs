@@ -8144,6 +8144,12 @@ impl App {
             self.document.chrome,
         );
         bounds.y += f64::from(shell_height);
+        // Maximize is the operator asking for the whole usable display. Keep
+        // letterboxing inside that window for a Fit source, but never shrink
+        // the window itself back to the source aspect.
+        if self.maximized_surfaces.contains(surface_id) {
+            return bounds;
+        }
         let chrome = self.window_chrome();
         let titlebar = if self.document.chrome.title == SurfaceTitleMode::Hidden
             || matches!(
@@ -8482,24 +8488,23 @@ impl App {
         let current = self.surface_screen_bounds_for_target(surface_id, placement.bounds)?;
         let display = self.display_for_bounds(Some(current))?;
         let usable = intersection_rect(display.usable_frame(), self.frame)?;
-        let viewport = self.viewport_for_display(display);
+        // Use the same canonical content frame the global bounds/hit-test path
+        // uses. Inverting with one shell height and measuring with another is
+        // what let a maximized surface report a frame below its usable edge.
         let shell_height = self
-            .overlay_on_viewport(self.overlays.fpl_mark, viewport)
+            .overlay_on_viewport(self.overlays.fpl_mark, self.frame)
             .then_some(::canvas::DESKTOP_BAR_HEIGHT)
             .unwrap_or_default();
-        let content_frame = Rect {
-            height: self.frame.height.saturating_sub(shell_height).max(1),
-            ..self.frame
-        };
         let local = LogicalRect {
             x: f64::from(usable.x - self.frame.x),
             y: f64::from(usable.y - self.frame.y),
             width: f64::from(usable.width),
             height: f64::from(usable.height),
         };
+        // The inverse owns the shell subtraction; pass the full frame here.
         Some(normalize_visible_surface_bounds_with_shell(
             local,
-            content_frame,
+            self.frame,
             self.document.chrome,
             shell_height,
         ))
@@ -18120,22 +18125,9 @@ mod tests {
             ))
             .expect("display");
         assert_eq!(display.id, "middle");
-        let viewport = app.viewport_for_display(app.displays.iter().find(|display| display.id == "middle").unwrap());
-        let shell_height = app
-            .overlay_on_viewport(app.overlays.fpl_mark, viewport)
-            .then_some(::canvas::DESKTOP_BAR_HEIGHT)
-            .unwrap_or_default();
-        let content_frame = Rect {
-            height: app.frame.height.saturating_sub(shell_height).max(1),
-            ..app.frame
-        };
-        let local = app.presented_surface_geometry("sample", target, content_frame, shell_height);
-        let screen = Rect {
-            x: app.frame.x + local.x.round() as i32,
-            y: app.frame.y + local.y.round() as i32,
-            width: local.width.ceil() as u32,
-            height: local.height.ceil() as u32,
-        };
+        let screen = app
+            .surface_screen_bounds_for_target("sample", target)
+            .expect("maximized screen bounds");
         assert!(
             screen.x >= 1_920 && screen.x + screen.width as i32 <= 3_841,
             "maximized screen bounds were {screen:?}"
@@ -18164,26 +18156,20 @@ mod tests {
         };
         let target = app.maximize_target_for_surface("sample").expect("target");
         let usable = app.displays[0].usable_frame();
-        let viewport = app.viewport_for_display(&app.displays[0]);
-        let shell_height = app
-            .overlay_on_viewport(app.overlays.fpl_mark, viewport)
-            .then_some(::canvas::DESKTOP_BAR_HEIGHT)
-            .unwrap_or_default();
-        let content_frame = Rect {
-            height: app.frame.height.saturating_sub(shell_height).max(1),
-            ..app.frame
-        };
-        let rendered =
-            app.presented_surface_geometry("sample", target, content_frame, shell_height);
-        let left = f64::from(usable.x - app.frame.x);
-        let top = f64::from(usable.y - app.frame.y);
-        let right = left + f64::from(usable.width);
-        let bottom = top + f64::from(usable.height);
+        let rendered = app
+            .surface_screen_bounds_for_target("sample", target)
+            .expect("maximized screen bounds");
         // The usable frame begins at the Dock edge and below the menu bar.
-        assert!(rendered.x + 0.01 >= left);
-        assert!(rendered.y + 0.01 >= top);
-        assert!(rendered.right() <= right + 0.01);
-        assert!(rendered.bottom() <= bottom + 0.01);
+        assert!(rendered.x >= usable.x, "{rendered:?} vs {usable:?}");
+        assert!(rendered.y >= usable.y, "{rendered:?} vs {usable:?}");
+        assert!(
+            rendered.x + rendered.width as i32 <= usable.x + usable.width as i32 + 1,
+            "{rendered:?} vs {usable:?}"
+        );
+        assert!(
+            rendered.y + rendered.height as i32 <= usable.y + usable.height as i32 + 1,
+            "{rendered:?} vs {usable:?}"
+        );
         assert_eq!(app.document.layout, Layout::Canvas {
             placements: vec![Placement {
                 surface_id: "sample".into(),
