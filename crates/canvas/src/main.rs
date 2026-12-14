@@ -8866,10 +8866,23 @@ impl App {
                             &decoded.source,
                             ContentSource::DataViz { chart: decoded_chart } if decoded_chart == chart
                         ),
-                        SurfaceContent::Scene { scene } => matches!(
-                            &decoded.source,
-                            ContentSource::Scene { scene: decoded_scene } if decoded_scene == scene
-                        ),
+                        // A Spore owns its surface's pixels. Re-applying a
+                        // workspace patch (layout, focus, placement) rewrites
+                        // the document's *placeholder* scene — the empty one
+                        // `open_spore_surface` created before the producer
+                        // presented. Comparing that placeholder to the runtime
+                        // source discarded every live Spore surface on the
+                        // next layout change, which is exactly the "producer
+                        // frame loss on dynamic layout" defect. Identity for a
+                        // Spore surface is its id and its live presenter, not
+                        // the document scene the host synthesized for it.
+                        SurfaceContent::Scene { scene } => match &decoded.source {
+                            ContentSource::Spore => true,
+                            ContentSource::Scene { scene: decoded_scene } => {
+                                decoded_scene == scene
+                            }
+                            _ => false,
+                        },
                         SurfaceContent::LiveImage { source_id } => matches!(
                             &decoded.source,
                             ContentSource::LiveImage {
@@ -18104,6 +18117,38 @@ mod tests {
             unreachable!()
         };
         assert_eq!(title, "Live");
+    }
+
+    #[test]
+    fn spore_surface_survives_layout_reapplication() {
+        // A Live Spore's document entry is a placeholder scene. A layout patch
+        // must not compare that placeholder against the Spore runtime source
+        // and discard the producer's frames.
+        let mut app = test_app();
+        app.open_spore_surface("iso-main", "Isolated main", 640, 420);
+        app.spores.insert(
+            "iso-main".into(),
+            PresentedSurface {
+                present: soil_scene::Present::Scene(soil_scene::Scene::new(Vec::new())),
+                handle: None,
+                signature: 1,
+                last_seen: Some(std::time::Instant::now()),
+                frames: 1,
+                interval_us: 0,
+                handler_us: 0,
+                last_at: Some(std::time::Instant::now()),
+            },
+        );
+
+        app.prune_decoded();
+        app.ensure_scene_decoded();
+
+        assert!(
+            matches!(app.decoded["iso-main"].source, ContentSource::Spore),
+            "a live Spore surface must not be replaced by its placeholder scene"
+        );
+        assert!(app.spores.contains_key("iso-main"));
+        assert!(app.document.surfaces.iter().any(|surface| surface.id == "iso-main"));
     }
 
     #[test]
