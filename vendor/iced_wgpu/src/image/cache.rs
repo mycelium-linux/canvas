@@ -232,7 +232,13 @@ impl Cache {
 
         let image = memory.host()?;
 
-        const MAX_SYNC_SIZE: usize = 2 * 1024 * 1024;
+        // Canvas backgrounds are desk-sized RGBA images: 1600x1000 is 6.4 MB.
+        // The old 2 MB cutoff pushed them through the async worker, which
+        // returns None for the current frame and leaves the window transparent
+        // until a later redraw — the yellow-wallpaper flash on every switch
+        // back to Theme. Keep the worker for genuinely huge images, but upload
+        // ordinary wallpapers and camera frames synchronously for this frame.
+        const MAX_SYNC_SIZE: usize = 16 * 1024 * 1024;
 
         // TODO: Concurrent Wasm support
         if image.len() < MAX_SYNC_SIZE || cfg!(target_arch = "wasm32") {

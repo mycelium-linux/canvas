@@ -8,6 +8,7 @@
 //! value that changes mid-transition retargets instead of snapping.
 
 use canvas_core::ThemePalette;
+use crate::Background;
 use iced::animation::Easing;
 use std::time::{Duration, Instant};
 
@@ -101,6 +102,9 @@ pub struct Transition {
     /// Previous normalized surface bounds, keyed by surface id.
     pub from_placements: std::collections::BTreeMap<String, [f32; 4]>,
     pub from_palette: ThemePalette,
+    /// Previous background, so a workspace switch can cross-fade the ground
+    /// instead of snapping between two unrelated images/gradients.
+    pub from_background: Background,
 }
 
 impl Transition {
@@ -110,6 +114,7 @@ impl Transition {
         curve: Curve,
         from_placements: std::collections::BTreeMap<String, [f32; 4]>,
         from_palette: ThemePalette,
+        from_background: Background,
     ) -> Self {
         Self {
             started,
@@ -117,6 +122,7 @@ impl Transition {
             curve,
             from_placements,
             from_palette,
+            from_background,
         }
     }
 
@@ -213,7 +219,7 @@ mod tests {
         let mut from = std::collections::BTreeMap::new();
         from.insert("a".to_string(), [0.0, 0.0, 0.5, 0.5]);
         let duration = Duration::from_millis(280);
-        let transition = Transition::new(started, duration, Curve::Fluid, from.clone(), palette(0));
+        let transition = Transition::new(started, duration, Curve::Fluid, from.clone(), palette(0), Background::Theme);
         assert!(!transition.done());
         let mid = transition.placement("a", [0.4, 0.4, 0.6, 0.6]);
         assert!(mid[0] > 0.0 && mid[0] < 0.4);
@@ -224,6 +230,7 @@ mod tests {
             Curve::Fluid,
             from,
             palette(0),
+            Background::Theme,
         );
         assert!(finished.done());
         assert_eq!(
@@ -242,6 +249,7 @@ mod tests {
             Curve::Fluid,
             std::collections::BTreeMap::new(),
             palette(0),
+            Background::Theme,
         );
         let start = fresh.placement("brand-new", target);
         // Smaller than the target (an arrival, not a snap) and centered on it.
@@ -258,6 +266,7 @@ mod tests {
             Curve::Fluid,
             std::collections::BTreeMap::new(),
             palette(0),
+            Background::Theme,
         );
         assert_eq!(settled.placement("brand-new", target), target);
     }
@@ -270,6 +279,7 @@ mod tests {
             Curve::Fluid,
             std::collections::BTreeMap::new(),
             palette(0),
+            Background::Theme,
         );
         assert!(transition.done());
         assert_eq!(transition.factor(), 1.0);

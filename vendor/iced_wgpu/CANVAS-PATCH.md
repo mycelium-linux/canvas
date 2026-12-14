@@ -1,9 +1,12 @@
 # Canvas frame admission patch
 
-Upstream: `iced_wgpu` 0.14.0 from crates.io, Iced MIT license. All renderer,
-shader and surface configuration code is unchanged except the integration
-in `src/window/compositor.rs` and crate-private shell visibility in `engine.rs`.
-The new `src/window/frame_gate.rs` owns the admission/completion policy.
+Upstream: `iced_wgpu` 0.14.0 from crates.io, Iced MIT license. Renderer,
+shader and surface configuration code is unchanged except the integration in
+`src/window/compositor.rs`, crate-private shell visibility in `engine.rs`, the
+new `src/window/frame_gate.rs` admission/completion policy, and the raster
+upload threshold in `src/image/cache.rs` (an ordinary desk wallpaper up to
+16 MB uploads synchronously instead of returning a blank frame while a worker
+thread finishes; larger images still use the worker).
 
 Iced exposes custom primitives but no whole-window submission interception.
 This pinned source patch is temporary until an upstream admission hook exists;

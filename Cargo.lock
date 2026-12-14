@@ -467,6 +467,7 @@ dependencies = [
  "csv",
  "fpl-gfx",
  "iced",
+ "iced_runtime",
  "image",
  "libc",
  "mlua",

@@ -1,0 +1,110 @@
+{
+  "steps": [
+    {
+      "label": "cold",
+      "capture_ms": 1400,
+      "interval_ms": 120,
+      "hold_ms": 1500,
+      "stitch": true
+    },
+    {
+      "label": "to-dock",
+      "cmd": "ws-switch dock",
+      "capture_ms": 420,
+      "interval_ms": 35,
+      "hold_ms": 520
+    },
+    {
+      "label": "back-eval",
+      "cmd": "ws-switch eval",
+      "capture_ms": 420,
+      "interval_ms": 35,
+      "hold_ms": 520
+    },
+    {
+      "label": "to-studio",
+      "cmd": "ws-switch studio",
+      "capture_ms": 420,
+      "interval_ms": 35,
+      "hold_ms": 520
+    },
+    {
+      "label": "studio-image",
+      "cmd": "ws-switch security",
+      "capture_ms": 500,
+      "interval_ms": 35,
+      "hold_ms": 650
+    },
+    {
+      "label": "image-to-dock",
+      "cmd": "ws-switch dock",
+      "capture_ms": 420,
+      "interval_ms": 35,
+      "hold_ms": 520
+    },
+    {
+      "label": "back-image",
+      "cmd": "ws-switch studio",
+      "capture_ms": 420,
+      "interval_ms": 35,
+      "hold_ms": 520
+    },
+    {
+      "label": "clear-image",
+      "cmd": "bg-clear",
+      "capture_ms": 420,
+      "interval_ms": 35,
+      "hold_ms": 520
+    },
+    {
+      "label": "repeat-1",
+      "cmd": "ws-switch eval",
+      "capture_ms": 300,
+      "interval_ms": 35,
+      "hold_ms": 380
+    },
+    {
+      "label": "repeat-2",
+      "cmd": "ws-switch studio",
+      "capture_ms": 300,
+      "interval_ms": 35,
+      "hold_ms": 380
+    },
+    {
+      "label": "repeat-3",
+      "cmd": "ws-switch eval",
+      "capture_ms": 300,
+      "interval_ms": 35,
+      "hold_ms": 380
+    },
+    {
+      "label": "repeat-4",
+      "cmd": "ws-switch studio",
+      "capture_ms": 300,
+      "interval_ms": 35,
+      "hold_ms": 380
+    },
+    {
+      "label": "repeat-5",
+      "cmd": "ws-switch eval",
+      "capture_ms": 300,
+      "interval_ms": 35,
+      "hold_ms": 380
+    },
+    {
+      "label": "repeat-6",
+      "cmd": "ws-switch studio",
+      "capture_ms": 300,
+      "interval_ms": 35,
+      "hold_ms": 380
+    },
+    {
+      "label": "final-steady",
+      "cmd": "ws-switch eval",
+      "capture_ms": 500,
+      "interval_ms": 80,
+      "hold_ms": 650,
+      "stitch": true
+    }
+  ]
+}

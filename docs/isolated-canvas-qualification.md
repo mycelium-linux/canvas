@@ -43,18 +43,39 @@ mkdir -p "$CANVAS_CONFIG_DIR"
 chmod 700 "$CANVAS_CONFIG_DIR"
 ```
 
-The Linux/Weston path remains `crates/canvas/src/bin/canvas-workspace-capture.rs`
-(one window today). The canonical harness must extend it to:
+The canonical host-GPU arm is now `canvas --headless-qualify`, driven by
+`scripts/canvas-qualify-headless.sh` and the deterministic fixtures in
+`crates/canvas/tests/fixtures/studio-headless-*`. It uses the real `App`, real
+`view`, retained Lua bar/dock scenes and the real private control socket with a
+`wgpu` Metal headless renderer (`iced_wgpu::Renderer` with `Shell::headless`),
+never opening an AppKit window or touching the live socket/state/cache. The
+Linux/Weston path remains `crates/canvas/src/bin/canvas-workspace-capture.rs`.
 
-1. start Weston headless with a private `XDG_RUNTIME_DIR`;
-2. start Canvas with the virtual topology and private state/cache;
-3. drive deterministic input through the private canvasctl/Loam IPC;
-4. capture each of the three windows (or one stitched frame sequence);
-5. record GPU/CPU/RSS/physical-footprint and frame traces;
-6. publish PNG/JSON to VFS with exact CIDs and accessible URLs.
+The harness:
 
-Headless Playwright is the mobile/web arm. An isolated macOS VM is used only for
-native AppKit/window behavior that Linux cannot prove; no live session.
+1. refuses to run unless `CANVAS_CONFIG_DIR`, `CANVAS_WORKSPACE_STORE_PATH`,
+   `CANVAS_VIRTUAL_DISPLAYS` and `CANVAS_HEADLESS=1` are private;
+2. verifies the exact three-display Studio topology and refuses a CPU/fallback
+   GPU adapter;
+3. drives real `canvasctl` subprocesses over the private Unix socket;
+4. renders all three windows and a desk-wide stitched frame at deterministic
+   transition progress 0/15/30/45/60/100% (eased factors recorded);
+5. records offscreen render/capture time, process CPU, RSS, adapter identity,
+   PNG/SHA-256 and sentinel-transparency detection (the clear colour simulates
+   the macOS wallpaper behind a transparent Canvas window);
+6. writes `trace.json` + `manifest.json` for VFS publication.
+
+```sh
+cargo build --release -p canvas --bin canvas --bin canvasctl --features lua-scenes
+./scripts/canvas-qualify-headless.sh \
+  crates/canvas/tests/fixtures/studio-headless-scenario.json /tmp/canvas-qual
+```
+
+`CANVAS_QUALIFY_SCALE=1.6` reproduces the live Studio appearance scale. The
+script refuses to proceed if the live workspace store changes or if the live
+Canvas PID inventory changes. Headless Playwright remains the mobile/web arm.
+An isolated macOS VM is used only for native AppKit/window behavior that the
+headless renderer cannot prove; no live session.
 
 ## Required regression sequence
 
