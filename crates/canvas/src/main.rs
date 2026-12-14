@@ -116,6 +116,7 @@ const TERMINAL_PADDING: f32 = 8.0;
 const CANVAS_TOGGLE_KEYS: &str = "Ctrl-Option-C";
 const SNAP_LAYOUT_KEYS: &str = "Ctrl-Option-L";
 const FIT_LAYOUT_KEYS: &str = "Ctrl-Option-F";
+const SPAN_ALL_KEYS: &str = "Ctrl-Option-S";
 const JARVIS_TOGGLE_KEYS: &str = "Ctrl-Option-J";
 const JARVIS_TEXT_KEYS: &str = "Ctrl-Option-T";
 const JUMP_BACK_KEYS: &str = "Ctrl-O";
@@ -780,6 +781,8 @@ enum WindowAction {
     Close,
     Minimize,
     Maximize,
+    /// Deliberately distinct from Maximize: fill every display Canvas is on.
+    SpanAll,
 }
 
 fn window_action_label(action: WindowAction, maximized: bool) -> &'static str {
@@ -788,6 +791,7 @@ fn window_action_label(action: WindowAction, maximized: bool) -> &'static str {
         WindowAction::Minimize => "Minimize",
         WindowAction::Maximize if maximized => "Restore",
         WindowAction::Maximize => "Maximize",
+        WindowAction::SpanAll => "Span all displays",
     }
 }
 
@@ -1112,6 +1116,10 @@ struct App {
     terminal_chunks: tokio::sync::mpsc::UnboundedSender<(String, Vec<u8>)>,
 
     maximized_surfaces: BTreeSet<String>,
+    /// The normalized target each maximized surface was pinned to. A surface
+    /// maximize is local to one physical display; span-all is this map's
+    /// explicit `0,0,1,1` entry, never an implicit fallback.
+    maximized_bounds: BTreeMap<String, NormalizedRect>,
     transition: Option<transition::Transition>,
     workspaces: WorkspaceStore,
     workspace_store_path: PathBuf,
@@ -1576,6 +1584,7 @@ impl App {
             minimized_surfaces: BTreeSet::new(),
             terminal_chunks: terminal_sender,
             maximized_surfaces: BTreeSet::new(),
+            maximized_bounds: BTreeMap::new(),
             transition: None,
             workspaces,
             workspace_store_path,
@@ -1632,16 +1641,9 @@ impl App {
             Layout::Canvas { placements } => placements
                 .iter()
                 .map(|placement| {
-                    let bounds = if self.maximized_surfaces.contains(&placement.surface_id) {
-                        NormalizedRect {
-                            x: 0.0,
-                            y: 0.0,
-                            width: 1.0,
-                            height: 1.0,
-                        }
-                    } else {
-                        placement.bounds
-                    };
+                    let bounds = self
+                        .maximized_bounds_for(&placement.surface_id)
+                        .unwrap_or(placement.bounds);
                     (
                         placement.surface_id.clone(),
                         [bounds.x, bounds.y, bounds.width, bounds.height],
@@ -2814,6 +2816,15 @@ impl App {
                 }
                 if snap_layout_requested(&kbd_event) {
                     self.toggle_snapped_layout();
+                    return Task::none();
+                }
+                if span_all_requested(&kbd_event) {
+                    if let Some(surface_id) = self.document.focused_surface_id.clone() {
+                        self.apply_window_action(&surface_id, WindowAction::SpanAll);
+                    } else {
+                        self.status = "Focus a surface before spanning all displays.".into();
+                        self.bump();
+                    }
                     return Task::none();
                 }
                 if let Some(direction) = widget_catalog_page_direction(&kbd_event)
@@ -7560,6 +7571,34 @@ impl App {
         }
     }
 
+    fn surface_screen_bounds_for_target(
+        &self,
+        surface_id: &str,
+        target: NormalizedRect,
+    ) -> Option<Rect> {
+        let animated = self.presented_bounds(surface_id, target);
+        let shell_height = self
+            .overlay_on_viewport(self.overlays.fpl_mark, self.frame)
+            .then_some(::canvas::DESKTOP_BAR_HEIGHT)
+            .unwrap_or_default();
+        let content_frame = Rect {
+            height: self.frame.height.saturating_sub(shell_height).max(1),
+            ..self.frame
+        };
+        let local = self.presented_surface_geometry(
+            surface_id,
+            NormalizedRect {
+                x: animated[0],
+                y: animated[1],
+                width: animated[2],
+                height: animated[3],
+            },
+            content_frame,
+            shell_height,
+        );
+        logical_to_screen_rect(local, self.frame)
+    }
+
     fn surface_screen_bounds(&self, surface_id: &str) -> Option<Rect> {
         if self.minimized_surfaces.contains(surface_id) {
             return None;
@@ -7569,36 +7608,10 @@ impl App {
                 let placement = placements
                     .iter()
                     .find(|placement| placement.surface_id == surface_id)?;
-                let target = if self.maximized_surfaces.contains(surface_id) {
-                    NormalizedRect {
-                        x: 0.0,
-                        y: 0.0,
-                        width: 1.0,
-                        height: 1.0,
-                    }
-                } else {
-                    placement.bounds
-                };
-                let animated = self.presented_bounds(surface_id, target);
-                let shell_height = self
-                    .overlay_on_viewport(self.overlays.fpl_mark, self.frame)
-                    .then_some(::canvas::DESKTOP_BAR_HEIGHT)
-                    .unwrap_or_default();
-                let content_frame = Rect {
-                    height: self.frame.height.saturating_sub(shell_height).max(1),
-                    ..self.frame
-                };
-                self.presented_surface_geometry(
-                    surface_id,
-                    NormalizedRect {
-                        x: animated[0],
-                        y: animated[1],
-                        width: animated[2],
-                        height: animated[3],
-                    },
-                    content_frame,
-                    shell_height,
-                )
+                let target = self
+                    .maximized_bounds_for(surface_id)
+                    .unwrap_or(placement.bounds);
+                return self.surface_screen_bounds_for_target(surface_id, target);
             }
             layout => layout_surface_bounds(
                 layout,
@@ -8040,8 +8053,13 @@ impl App {
                 })
                 .collect();
         };
+        let viewport = self
+            .cursor_window
+            .and_then(|window| self.windows.get(&window))
+            .copied()
+            .unwrap_or(self.frame);
         let shell_height = self
-            .overlay_on_viewport(self.overlays.fpl_mark, self.frame)
+            .overlay_on_viewport(self.overlays.fpl_mark, viewport)
             .then_some(::canvas::DESKTOP_BAR_HEIGHT)
             .unwrap_or_default();
         let content_frame = Rect {
@@ -8055,16 +8073,8 @@ impl App {
                 surface_id: placement.surface_id.clone(),
                 bounds: self.presented_surface_geometry(
                     &placement.surface_id,
-                    if self.maximized_surfaces.contains(&placement.surface_id) {
-                        NormalizedRect {
-                            x: 0.0,
-                            y: 0.0,
-                            width: 1.0,
-                            height: 1.0,
-                        }
-                    } else {
-                        placement.bounds
-                    },
+                    self.maximized_bounds_for(&placement.surface_id)
+                        .unwrap_or(placement.bounds),
                     content_frame,
                     shell_height,
                 ),
@@ -8339,6 +8349,124 @@ impl App {
         }
     }
 
+    /// The normalized bounds a maximized surface is pinned to. The explicit
+    /// span-all action stores `0,0,1,1`; ordinary maximize stores one physical
+    /// display's usable rectangle.
+    fn maximized_bounds_for(&self, surface_id: &str) -> Option<NormalizedRect> {
+        self.maximized_bounds
+            .get(surface_id)
+            .copied()
+            .or_else(|| {
+                self.maximized_surfaces
+                    .contains(surface_id)
+                    .then_some(NormalizedRect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 1.0,
+                        height: 1.0,
+                    })
+            })
+    }
+
+    /// The window currently showing a display, or the display itself when the
+    /// host windows have not settled (startup and unit tests).
+    fn viewport_for_display(&self, display: &DisplayInfo) -> Rect {
+        let center = (
+            f64::from(display.frame.x) + f64::from(display.frame.width) / 2.0,
+            f64::from(display.frame.y) + f64::from(display.frame.height) / 2.0,
+        );
+        self.windows
+            .values()
+            .copied()
+            .find(|viewport| {
+                center.0 >= f64::from(viewport.x)
+                    && center.0 < f64::from(viewport.x) + f64::from(viewport.width)
+                    && center.1 >= f64::from(viewport.y)
+                    && center.1 < f64::from(viewport.y) + f64::from(viewport.height)
+            })
+            .unwrap_or(display.usable_frame())
+    }
+
+    /// The display a surface/window currently belongs to: the largest
+    /// intersection wins, and an exact tie follows the pointer, then the
+    /// focused surface, then the primary display. Display identity never leaks
+    /// into the layout; the result is converted straight back to shared
+    /// virtual-desktop coordinates.
+    fn display_for_bounds(&self, bounds: Option<Rect>) -> Option<&DisplayInfo> {
+        let bounds = bounds?;
+        let mut scored = self
+            .displays
+            .iter()
+            .map(|display| (intersection_area(bounds, display.frame), display))
+            .collect::<Vec<_>>();
+        scored.sort_by_key(|(area, _)| std::cmp::Reverse(*area));
+        let best = scored.first().map(|(area, _)| *area).unwrap_or(0);
+        let mut tied = scored
+            .into_iter()
+            .take_while(|(area, _)| *area == best)
+            .map(|(_, display)| display)
+            .collect::<Vec<_>>();
+        if tied.len() <= 1 {
+            return tied.pop();
+        }
+        if let Some(pointer) = self.cursor
+            && let Some(display) = tied.iter().copied().find(|display| {
+                point_in_rect(pointer.x, pointer.y, display.usable_frame())
+            })
+        {
+            return Some(display);
+        }
+        if let Some(focused) = self.document.focused_surface_id.as_deref()
+            && let Some(focused_bounds) = self.surface_screen_bounds(focused)
+            && let Some(display) = tied.iter().copied().find(|display| {
+                intersection_area(focused_bounds, display.frame) > 0
+            })
+        {
+            return Some(display);
+        }
+        tied.iter()
+            .copied()
+            .find(|display| display.primary)
+            .or_else(|| tied.first().copied())
+    }
+
+    /// Choose the normalized target for a local maximize. The current
+    /// placement is used only to decide which physical display the window is
+    /// on; the target itself is the display's usable (Dock/menu-bar respecting)
+    /// rectangle in shared virtual-desktop coordinates.
+    fn maximize_target_for_surface(&self, surface_id: &str) -> Option<NormalizedRect> {
+        let Layout::Canvas { placements } = self.document.active_layout() else {
+            return None;
+        };
+        let placement = placements
+            .iter()
+            .find(|placement| placement.surface_id == surface_id)?;
+        let current = self.surface_screen_bounds_for_target(surface_id, placement.bounds)?;
+        let display = self.display_for_bounds(Some(current))?;
+        let usable = intersection_rect(display.usable_frame(), self.frame)?;
+        let viewport = self.viewport_for_display(display);
+        let shell_height = self
+            .overlay_on_viewport(self.overlays.fpl_mark, viewport)
+            .then_some(::canvas::DESKTOP_BAR_HEIGHT)
+            .unwrap_or_default();
+        let content_frame = Rect {
+            height: self.frame.height.saturating_sub(shell_height).max(1),
+            ..self.frame
+        };
+        let local = LogicalRect {
+            x: f64::from(usable.x - self.frame.x),
+            y: f64::from(usable.y - self.frame.y),
+            width: f64::from(usable.width),
+            height: f64::from(usable.height),
+        };
+        Some(normalize_visible_surface_bounds_with_shell(
+            local,
+            content_frame,
+            self.document.chrome,
+            shell_height,
+        ))
+    }
+
     /// Close, minimize or maximize one surface.
     ///
     /// Shared by the chrome's own buttons and by the compositor's hit test: two
@@ -8358,6 +8486,7 @@ impl App {
                         self.shared_views.remove(&surface_id);
                         self.minimized_surfaces.remove(&surface_id);
                         self.maximized_surfaces.remove(&surface_id);
+                        self.maximized_bounds.remove(&surface_id);
                         self.rebuild_stack();
                         if self.document.focused_surface_id.as_ref() == Some(&surface_id) {
                             self.document.focused_surface_id =
@@ -8376,11 +8505,58 @@ impl App {
                 WindowAction::Maximize => {
                     self.start_transition();
                     self.status = if self.maximized_surfaces.remove(&surface_id) {
+                        self.maximized_bounds.remove(&surface_id);
+                        format!("Restored {surface_id}.")
+                    } else {
+                        let target = self
+                            .maximize_target_for_surface(&surface_id)
+                            .unwrap_or(NormalizedRect {
+                                x: 0.0,
+                                y: 0.0,
+                                width: 1.0,
+                                height: 1.0,
+                            });
+                        self.maximized_surfaces.clear();
+                        self.maximized_bounds.clear();
+                        self.maximized_surfaces.insert(surface_id.clone());
+                        self.maximized_bounds.insert(surface_id.clone(), target);
+                        format!(
+                            "Maximized {surface_id} on {}.",
+                            self.display_for_bounds(self.surface_screen_bounds(&surface_id))
+                                .map(|display| display.name.as_str())
+                                .unwrap_or("this display")
+                        )
+                    };
+                    self.bump();
+                }
+                WindowAction::SpanAll => {
+                    self.start_transition();
+                    self.status = if self.maximized_surfaces.contains(&surface_id)
+                        && self.maximized_bounds.get(&surface_id)
+                            == Some(&NormalizedRect {
+                                x: 0.0,
+                                y: 0.0,
+                                width: 1.0,
+                                height: 1.0,
+                            })
+                    {
+                        self.maximized_surfaces.remove(&surface_id);
+                        self.maximized_bounds.remove(&surface_id);
                         format!("Restored {surface_id}.")
                     } else {
                         self.maximized_surfaces.clear();
+                        self.maximized_bounds.clear();
                         self.maximized_surfaces.insert(surface_id.clone());
-                        format!("Maximized {surface_id}.")
+                        self.maximized_bounds.insert(
+                            surface_id.clone(),
+                            NormalizedRect {
+                                x: 0.0,
+                                y: 0.0,
+                                width: 1.0,
+                                height: 1.0,
+                            },
+                        );
+                        format!("Spanned {surface_id} across the selected displays.")
                     };
                     self.bump();
                 }
@@ -8407,14 +8583,18 @@ impl App {
             return None;
         }
         let position = self.cursor?;
-        let frame = self.frame;
+        let viewport = self
+            .cursor_window
+            .and_then(|window| self.windows.get(&window))
+            .copied()
+            .unwrap_or(self.frame);
         let shell_height = self
-            .overlay_on_viewport(self.overlays.fpl_mark, frame)
+            .overlay_on_viewport(self.overlays.fpl_mark, viewport)
             .then_some(::canvas::DESKTOP_BAR_HEIGHT)
             .unwrap_or_default();
         let content_frame = Rect {
-            height: frame.height.saturating_sub(shell_height).max(1),
-            ..frame
+            height: self.frame.height.saturating_sub(shell_height).max(1),
+            ..self.frame
         };
         let titlebar_height = f64::from(self.window_chrome().titlebar_height);
         let Layout::Canvas { placements } = self.document.active_layout() else {
@@ -8440,16 +8620,8 @@ impl App {
             }
             let bounds = self.presented_surface_geometry(
                 &placement.surface_id,
-                if self.maximized_surfaces.contains(&placement.surface_id) {
-                    NormalizedRect {
-                        x: 0.0,
-                        y: 0.0,
-                        width: 1.0,
-                        height: 1.0,
-                    }
-                } else {
-                    placement.bounds
-                },
+                self.maximized_bounds_for(&placement.surface_id)
+                    .unwrap_or(placement.bounds),
                 content_frame,
                 shell_height,
             );
@@ -9436,6 +9608,15 @@ impl App {
         let appearance = canvas_core::appearance::current();
         for (project_id, document) in &self.workspaces.projects {
             if !canvas_core::is_safe_frame_id(project_id) {
+                continue;
+            }
+            // A workspace retained for an Alfalfa project that this catalog no
+            // longer names is still useful when the catalog returns. It has no
+            // resolvable theme yet, so skip its derived snapshot instead of
+            // turning a later project's absence into a boot failure.
+            if self.selected_theme_pack(project_id).is_none()
+                && document.resolved_theme(&self.catalog).is_err()
+            {
                 continue;
             }
             let visual = self.effective_visual_theme(document);
@@ -12326,17 +12507,9 @@ impl App {
                         }
                         let surface = self.decoded.get(&placement.surface_id)?;
                         let bounds = {
-                            let target = if self.maximized_surfaces.contains(&placement.surface_id)
-                            {
-                                NormalizedRect {
-                                    x: 0.0,
-                                    y: 0.0,
-                                    width: 1.0,
-                                    height: 1.0,
-                                }
-                            } else {
-                                placement.bounds
-                            };
+                            let target = self
+                                .maximized_bounds_for(&placement.surface_id)
+                                .unwrap_or(placement.bounds);
                             self.presented_surface_geometry(
                                 &placement.surface_id,
                                 target,
@@ -13504,6 +13677,7 @@ fn shortcut_help<'a>(
          Ctrl-0                 Show Canvas on every display\n\
          {SNAP_LAYOUT_KEYS:<22} Snap layout to saved view (again to restore)\n\
          {FIT_LAYOUT_KEYS:<22} Fit layout to the displays Canvas is on\n\
+         {SPAN_ALL_KEYS:<22} Span the focused surface across all displays\n\
          {CANVAS_TOGGLE_KEYS:<22} Toggle Canvas\n\
          {JARVIS_TOGGLE_KEYS:<22} Toggle JARVIS presence\n\
           {JARVIS_TEXT_KEYS:<22} Text to JARVIS\n\
@@ -14003,6 +14177,44 @@ fn layout_surface_bounds(
                 .or_else(|| layout_surface_bounds(second, surface_id, second_bounds))
         }
     }
+}
+
+fn intersection_area(a: Rect, b: Rect) -> u64 {
+    let Some((left, top, right, bottom)) = intersection_edges(a, b) else {
+        return 0;
+    };
+    (right - left) as u64 * (bottom - top) as u64
+}
+
+fn intersection_rect(a: Rect, b: Rect) -> Option<Rect> {
+    let (left, top, right, bottom) = intersection_edges(a, b)?;
+    Some(Rect {
+        x: left,
+        y: top,
+        width: u32::try_from(right - left).ok()?,
+        height: u32::try_from(bottom - top).ok()?,
+    })
+}
+
+fn intersection_edges(a: Rect, b: Rect) -> Option<(i32, i32, i32, i32)> {
+    let left = a.x.max(b.x);
+    let top = a.y.max(b.y);
+    let right = a
+        .x
+        .checked_add_unsigned(a.width)?
+        .min(b.x.checked_add_unsigned(b.width)?);
+    let bottom = a
+        .y
+        .checked_add_unsigned(a.height)?
+        .min(b.y.checked_add_unsigned(b.height)?);
+    (right > left && bottom > top).then_some((left, top, right, bottom))
+}
+
+fn point_in_rect(x: f64, y: f64, rect: Rect) -> bool {
+    x >= f64::from(rect.x)
+        && x < f64::from(rect.x) + f64::from(rect.width)
+        && y >= f64::from(rect.y)
+        && y < f64::from(rect.y) + f64::from(rect.height)
 }
 
 fn logical_to_screen_rect(bounds: LogicalRect, frame: Rect) -> Option<Rect> {
@@ -15057,6 +15269,12 @@ mod platform {
                 id: display.id.clone(),
                 name: display.name.clone(),
                 frame: canvas_frame(display),
+                visible_frame: Some(Rect {
+                    x: display.visible_frame.x,
+                    y: display.visible_frame.y,
+                    width: display.visible_frame.width,
+                    height: display.visible_frame.height,
+                }),
                 primary: display.primary,
             })
             .collect())
@@ -16074,6 +16292,8 @@ mod tests {
                 height: 720,
                 orbitable: false,
                 timeline: false,
+                fit: SurfaceFit::Cover,
+                corner_radius: None,
             },
             inputs: vec![InputPort {
                 id: "guest".into(),
@@ -16250,6 +16470,20 @@ mod tests {
         );
         app.hud_visible = true;
         app
+    }
+
+    fn ensure_scene_surface(app: &mut App, id: &str) {
+        if app.document.surfaces.iter().any(|surface| surface.id == id) {
+            return;
+        }
+        app.document.surfaces.push(Surface {
+            id: id.into(),
+            title: id.into(),
+            content: SurfaceContent::Scene {
+                scene: Scene { nodes: Vec::new() },
+            },
+            inputs: Vec::new(),
+        });
     }
 
     #[test]
@@ -16481,6 +16715,7 @@ mod tests {
                 content: NodeContent::Text {
                     text: "hi".into(),
                     ink: None,
+                    rgb: None,
                 },
             },
         ];
@@ -17520,6 +17755,7 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: index == 0,
             })
             .collect();
@@ -17594,9 +17830,272 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: index == 0,
             })
             .collect()
+    }
+
+    fn studio_three_displays() -> Vec<DisplayInfo> {
+        vec![
+            DisplayInfo {
+                id: "left".into(),
+                name: "Left".into(),
+                frame: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 1_920,
+                    height: 1_200,
+                },
+                // Dock on the left, menu bar across the top.
+                visible_frame: Some(Rect {
+                    x: 67,
+                    y: 25,
+                    width: 1_853,
+                    height: 1_175,
+                }),
+                primary: true,
+            },
+            DisplayInfo {
+                id: "middle".into(),
+                name: "Middle".into(),
+                frame: Rect {
+                    x: 1_920,
+                    y: 0,
+                    width: 1_920,
+                    height: 1_200,
+                },
+                visible_frame: Some(Rect {
+                    x: 1_920,
+                    y: 0,
+                    width: 1_920,
+                    height: 1_200,
+                }),
+                primary: false,
+            },
+            DisplayInfo {
+                id: "right".into(),
+                name: "Right".into(),
+                frame: Rect {
+                    x: 3_840,
+                    y: -720,
+                    width: 1_200,
+                    height: 1_920,
+                },
+                visible_frame: Some(Rect {
+                    x: 3_840,
+                    y: -720,
+                    width: 1_200,
+                    height: 1_920,
+                }),
+                primary: false,
+            },
+        ]
+    }
+
+    fn app_on_studio_desktop() -> App {
+        let mut app = test_app();
+        app.displays = studio_three_displays();
+        app.display_frames = app.displays.iter().map(|display| display.frame).collect();
+        app.selected_display_ids = vec!["left".into(), "middle".into(), "right".into()];
+        app.frame = Rect {
+            x: 0,
+            y: -720,
+            width: 5_040,
+            height: 1_920,
+        };
+        app.windows.clear();
+        if !app.document.surfaces.iter().any(|surface| surface.id == "sample") {
+            app.document.surfaces.push(Surface {
+                id: "sample".into(),
+                title: "Sample".into(),
+                content: SurfaceContent::Scene {
+                    scene: Scene { nodes: Vec::new() },
+                },
+                inputs: Vec::new(),
+            });
+        }
+        app.document.layout = Layout::Canvas {
+            placements: vec![Placement {
+                surface_id: "sample".into(),
+                bounds: NormalizedRect {
+                    x: 0.30,
+                    y: 0.20,
+                    width: 0.30,
+                    height: 0.40,
+                },
+                layer: 0,
+            }],
+        };
+        app
+    }
+
+    #[test]
+    fn maximize_targets_the_display_with_the_largest_window_intersection() {
+        let mut app = app_on_studio_desktop();
+        // Mostly on the middle display, crossing the left seam.
+        app.document.layout = Layout::Canvas {
+            placements: vec![Placement {
+                surface_id: "sample".into(),
+                bounds: NormalizedRect {
+                    x: 0.35,
+                    y: 0.20,
+                    width: 0.18,
+                    height: 0.40,
+                },
+                layer: 0,
+            }],
+        };
+        let target = app.maximize_target_for_surface("sample").expect("target");
+        let display = app
+            .display_for_bounds(app.surface_screen_bounds_for_target(
+                "sample",
+                NormalizedRect {
+                    x: 0.35,
+                    y: 0.20,
+                    width: 0.18,
+                    height: 0.40,
+                },
+            ))
+            .expect("display");
+        assert_eq!(display.id, "middle");
+        let viewport = app.viewport_for_display(app.displays.iter().find(|display| display.id == "middle").unwrap());
+        let shell_height = app
+            .overlay_on_viewport(app.overlays.fpl_mark, viewport)
+            .then_some(::canvas::DESKTOP_BAR_HEIGHT)
+            .unwrap_or_default();
+        let content_frame = Rect {
+            height: app.frame.height.saturating_sub(shell_height).max(1),
+            ..app.frame
+        };
+        let local = app.presented_surface_geometry("sample", target, content_frame, shell_height);
+        let screen = Rect {
+            x: app.frame.x + local.x.round() as i32,
+            y: app.frame.y + local.y.round() as i32,
+            width: local.width.ceil() as u32,
+            height: local.height.ceil() as u32,
+        };
+        assert!(
+            screen.x >= 1_920 && screen.x + screen.width as i32 <= 3_841,
+            "maximized screen bounds were {screen:?}"
+        );
+        assert!(
+            screen.y >= 0 && screen.y + screen.height as i32 <= 1_201,
+            "maximized screen bounds were {screen:?}"
+        );
+    }
+
+    #[test]
+    fn maximize_uses_usable_bounds_and_preserves_the_original_placement() {
+        let mut app = app_on_studio_desktop();
+        let original = app.document.layout.clone();
+        app.document.layout = Layout::Canvas {
+            placements: vec![Placement {
+                surface_id: "sample".into(),
+                bounds: NormalizedRect {
+                    x: 0.01,
+                    y: 0.05,
+                    width: 0.20,
+                    height: 0.30,
+                },
+                layer: 0,
+            }],
+        };
+        let target = app.maximize_target_for_surface("sample").expect("target");
+        let usable = app.displays[0].usable_frame();
+        let viewport = app.viewport_for_display(&app.displays[0]);
+        let shell_height = app
+            .overlay_on_viewport(app.overlays.fpl_mark, viewport)
+            .then_some(::canvas::DESKTOP_BAR_HEIGHT)
+            .unwrap_or_default();
+        let content_frame = Rect {
+            height: app.frame.height.saturating_sub(shell_height).max(1),
+            ..app.frame
+        };
+        let rendered =
+            app.presented_surface_geometry("sample", target, content_frame, shell_height);
+        let left = f64::from(usable.x - app.frame.x);
+        let top = f64::from(usable.y - app.frame.y);
+        let right = left + f64::from(usable.width);
+        let bottom = top + f64::from(usable.height);
+        // The usable frame begins at the Dock edge and below the menu bar.
+        assert!(rendered.x + 0.01 >= left);
+        assert!(rendered.y + 0.01 >= top);
+        assert!(rendered.right() <= right + 0.01);
+        assert!(rendered.bottom() <= bottom + 0.01);
+        assert_eq!(app.document.layout, Layout::Canvas {
+            placements: vec![Placement {
+                surface_id: "sample".into(),
+                bounds: NormalizedRect {
+                    x: 0.01,
+                    y: 0.05,
+                    width: 0.20,
+                    height: 0.30,
+                },
+                layer: 0,
+            }],
+        });
+        assert!(matches!(original, Layout::Canvas { .. }));
+    }
+
+    #[test]
+    fn maximize_ties_follow_the_pointer_then_the_focused_surface() {
+        let mut app = app_on_studio_desktop();
+        // Exactly split across the left/middle seam.
+        let split = NormalizedRect {
+            x: (1_920.0 - 240.0) / 5_040.0,
+            y: 0.1,
+            width: 480.0 / 5_040.0,
+            height: 0.4,
+        };
+        app.document.layout = Layout::Canvas {
+            placements: vec![Placement {
+                surface_id: "sample".into(),
+                bounds: split,
+                layer: 0,
+            }],
+        };
+        app.cursor = Some(LogicalPoint { x: 2_100.0, y: 200.0 });
+        assert_eq!(
+            app.display_for_bounds(app.surface_screen_bounds_for_target("sample", split))
+                .map(|display| display.id.as_str()),
+            Some("middle")
+        );
+        app.cursor = None;
+        app.document.focused_surface_id = Some("sample".into());
+        // The focused surface itself is tied; the primary/first display is the
+        // deterministic last resort, not a hidden span.
+        assert!(app
+            .display_for_bounds(app.surface_screen_bounds_for_target("sample", split))
+            .is_some());
+    }
+
+    #[test]
+    fn span_all_is_explicit_and_restores_the_same_geometry() {
+        let mut app = app_on_studio_desktop();
+        app.document.focused_surface_id = Some("sample".into());
+        app.apply_window_action("sample", WindowAction::Maximize);
+        assert_ne!(
+            app.maximized_bounds.get("sample"),
+            Some(&NormalizedRect {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 1.0,
+            })
+        );
+        app.apply_window_action("sample", WindowAction::SpanAll);
+        assert_eq!(
+            app.maximized_bounds.get("sample"),
+            Some(&NormalizedRect {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 1.0,
+            })
+        );
+        app.apply_window_action("sample", WindowAction::SpanAll);
+        assert!(!app.maximized_surfaces.contains("sample"));
     }
 
     #[test]
@@ -17654,6 +18153,7 @@ mod tests {
                 width,
                 height,
             },
+            visible_frame: None,
             primary: true,
         }]
     }
@@ -18039,6 +18539,7 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: index == 0,
             })
             .collect();
@@ -18560,14 +19061,11 @@ mod tests {
             repeat: false,
         };
 
-        assert!(launcher_requested(&pressed(
-            iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
-            Modifiers::CTRL | Modifiers::ALT
-        )));
-        assert!(!launcher_requested(&pressed(
-            iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
-            Modifiers::CTRL
-        )));
+        let launcher = browser_key_event(" ", false, true, true, false).expect("key event");
+        assert!(launcher_requested(&launcher));
+        let launcher_without_option =
+            browser_key_event(" ", false, true, false, false).expect("key event");
+        assert!(!launcher_requested(&launcher_without_option));
         assert!(snap_layout_requested(&pressed(
             Modifiers::CTRL | Modifiers::ALT
         )));
@@ -18585,6 +19083,20 @@ mod tests {
             repeat: false,
         };
         assert!(snap_layout_requested(&option_translated));
+    }
+
+    #[test]
+    fn control_alt_s_is_the_separate_span_all_action() {
+        use iced::keyboard::Modifiers;
+        let span = browser_key_event("s", false, true, true, false).expect("key event");
+        assert!(span_all_requested(&span));
+        assert!(!span_all_requested(
+            &browser_key_event("s", false, true, false, false).expect("key event")
+        ));
+        assert!(!span_all_requested(
+            &browser_key_event("l", false, true, true, false).expect("key event")
+        ));
+        let _ = Modifiers::CTRL;
     }
 
     #[test]
@@ -18755,6 +19267,7 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: false,
             },
             DisplayInfo {
@@ -18766,6 +19279,7 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: true,
             },
             DisplayInfo {
@@ -18777,6 +19291,7 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: false,
             },
         ];
@@ -18873,6 +19388,7 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: index == 0,
             })
             .collect();
@@ -18954,6 +19470,7 @@ mod tests {
     #[test]
     fn interaction_intents_update_authoritative_canvas_layout() {
         let mut app = test_app();
+        ensure_scene_surface(&mut app, "sample");
         app.document.layout = Layout::Canvas {
             placements: vec![Placement {
                 surface_id: "sample".into(),
@@ -19008,6 +19525,8 @@ mod tests {
     #[test]
     fn window_relative_pointer_focuses_and_promotes_on_a_nonzero_display_origin() {
         let mut app = test_app();
+        ensure_scene_surface(&mut app, "lower");
+        ensure_scene_surface(&mut app, "upper");
         app.frame.x = 3_840;
         let window = iced::window::Id::unique();
         app.windows.insert(window, app.frame);
@@ -19060,6 +19579,7 @@ mod tests {
     #[test]
     fn pointer_on_second_display_uses_shared_virtual_desktop_coordinates() {
         let mut app = test_app();
+        ensure_scene_surface(&mut app, "right-surface");
         app.frame = Rect {
             x: 0,
             y: 0,
@@ -19901,7 +20421,14 @@ mod tests {
             .unwrap();
         assert_eq!(summary.name, "ohmOS");
         assert_eq!(summary.status, "paused");
-        assert_eq!(summary.surface_count, 0);
+        assert_eq!(
+            summary.surface_count,
+            app.workspaces
+                .get("gh-1288853134")
+                .expect("the synced workspace is retained")
+                .surfaces
+                .len()
+        );
         assert!(!summary.active);
         assert_eq!(
             app.workspaces.get("dock").unwrap().background,

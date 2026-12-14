@@ -202,6 +202,7 @@ mod tests {
                 id: "ground".into(),
                 parent: None,
                 transform: soil_scene::Transform::default(),
+                transition_ms: None,
                 content: soil_scene::Content::Rect(soil_scene::Rect {
                     ink: Some(soil_scene::Ink::Surface),
                     rgb: Some([1, 2, 3]),
@@ -216,6 +217,7 @@ mod tests {
                     translation: [0.0, 1.0, 0.2],
                     ..Default::default()
                 },
+                transition_ms: None,
                 content: soil_scene::Content::Text(soil_scene::Text {
                     text: "Hello".into(),
                     ink: Some(soil_scene::Ink::Primary),
