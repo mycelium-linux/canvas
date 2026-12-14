@@ -36,10 +36,10 @@ use canvas_core::global_hotkey::{GlobalHotkey, HotkeySpec};
 use canvas_core::notification::Notification;
 use canvas_core::{Catalog, ThemePalette, VisualTheme, desktop::WallpaperRequest, layout::Rect};
 use iced::mouse;
-use iced::widget::canvas::Canvas;
+use iced::widget::canvas::{self, Canvas, Frame, Geometry, Path as CanvasPath, Stroke};
 use iced::widget::{
-    button, column, container, image as image_widget, markdown, mouse_area, row, scrollable, space,
-    stack, text, tooltip,
+    button, canvas as canvas_widget, column, container, image as image_widget, markdown, mouse_area,
+    row, scrollable, space, stack, text, tooltip,
 };
 use iced::{Color, ContentFit, Element, Length, Point, Rectangle, Size, Subscription, Task, Theme};
 use image::{ImageReader, Limits};
@@ -878,6 +878,54 @@ fn surface_title_visible(mode: SurfaceTitleMode, focused: bool) -> bool {
     }
 }
 
+/// Sides-and-bottom focus accent. The top edge is deliberately absent: the
+/// titlebar is chrome, not content, and a top accent made the window read as a
+/// detached card. Canvas draws this as vector geometry at backing resolution.
+#[derive(Debug, Clone, Copy)]
+struct FocusAccent {
+    color: Color,
+    width: f32,
+    radius: f32,
+}
+
+impl<Message> canvas::Program<Message> for FocusAccent {
+    type State = ();
+
+    fn draw(
+        &self,
+        _: &(),
+        renderer: &iced::Renderer,
+        _: &Theme,
+        bounds: Rectangle,
+        _: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        if self.color.a <= 0.0 || self.width <= 0.0 {
+            return vec![frame.into_geometry()];
+        }
+        let inset = self.width * 0.5;
+        let left = inset;
+        let right = (bounds.width - inset).max(left + 1.0);
+        let bottom = (bounds.height - inset).max(inset + 1.0);
+        let radius = self.radius.min((right - left).min(bottom) * 0.5).max(0.0);
+        let path = CanvasPath::new(|builder| {
+            builder.move_to(Point::new(left, 0.0));
+            builder.line_to(Point::new(left, bottom - radius));
+            builder.quadratic_curve_to(Point::new(left, bottom), Point::new(left + radius, bottom));
+            builder.line_to(Point::new(right - radius, bottom));
+            builder.quadratic_curve_to(Point::new(right, bottom), Point::new(right, bottom - radius));
+            builder.line_to(Point::new(right, 0.0));
+        });
+        frame.stroke(
+            &path,
+            Stroke::default()
+                .with_width(self.width)
+                .with_color(self.color),
+        );
+        vec![frame.into_geometry()]
+    }
+}
+
 struct App {
     catalog: Catalog,
     /// How a terminal behaves in this Spore: cursor blink, and what a bell does.
@@ -1362,8 +1410,13 @@ impl App {
             .and_then(|view_id| ::canvas::operational_views::load(view_id).ok())
             .map(|view| view.layout_policy)
             .unwrap_or_default();
-        let titlebar_height =
-            theme_chrome_for(&theme_packs, &theme_pack_ids, &document.project_id).titlebar_height;
+        let titlebar_height = theme_chrome_for(
+            &theme_packs,
+            &theme_pack_ids,
+            &document.project_id,
+        )
+        .titlebar_height
+        .clamp(30.0, 34.0);
         let (terminal_sender, terminal_receiver) = tokio::sync::mpsc::unbounded_channel();
         let _ = TERMINAL_SENDER.set(terminal_sender.clone());
         if let Some(receiver) = crate::spore_socket::start()
@@ -7522,15 +7575,24 @@ impl App {
                     placement.bounds
                 };
                 let animated = self.presented_bounds(surface_id, target);
-                visible_surface_bounds(
+                let shell_height = self
+                    .overlay_on_viewport(self.overlays.fpl_mark, self.frame)
+                    .then_some(::canvas::DESKTOP_BAR_HEIGHT)
+                    .unwrap_or_default();
+                let content_frame = Rect {
+                    height: self.frame.height.saturating_sub(shell_height).max(1),
+                    ..self.frame
+                };
+                self.presented_surface_geometry(
+                    surface_id,
                     NormalizedRect {
                         x: animated[0],
                         y: animated[1],
                         width: animated[2],
                         height: animated[3],
                     },
-                    self.frame,
-                    self.document.chrome,
+                    content_frame,
+                    shell_height,
                 )
             }
             layout => layout_surface_bounds(
@@ -8029,7 +8091,38 @@ impl App {
             self.document.chrome,
         );
         bounds.y += f64::from(shell_height);
-        bounds
+        let chrome = self.window_chrome();
+        let titlebar = if self.document.chrome.title == SurfaceTitleMode::Hidden
+            || matches!(
+                self.widget_chrome(surface_id),
+                Some(
+                    canvas_widgets::WidgetChrome::Frameless
+                        | canvas_widgets::WidgetChrome::Integrated
+                )
+            ) {
+            0.0
+        } else {
+            f64::from(chrome.titlebar_height)
+        };
+        let aspect = self
+            .decoded
+            .get(surface_id)
+            .and_then(|surface| match &surface.source {
+                ContentSource::LiveImage {
+                    fit: SurfaceFit::Fit,
+                    ..
+                } if surface.source_pixels[0] > 1 && surface.source_pixels[1] > 1 => {
+                    Some(surface.source_pixels[0] as f32 / surface.source_pixels[1] as f32)
+                }
+                ContentSource::LiveVideo {
+                    fit: SurfaceFit::Fit,
+                    width,
+                    height,
+                    ..
+                } if *width > 0 && *height > 0 => Some(*width as f32 / *height as f32),
+                _ => None,
+            });
+        shrink_wrap_visible_bounds(bounds, aspect, titlebar, f64::from(chrome.border_width))
     }
 
     fn handle_external_surface_pointer(
@@ -8310,6 +8403,14 @@ impl App {
         }
         let position = self.cursor?;
         let frame = self.frame;
+        let shell_height = self
+            .overlay_on_viewport(self.overlays.fpl_mark, frame)
+            .then_some(::canvas::DESKTOP_BAR_HEIGHT)
+            .unwrap_or_default();
+        let content_frame = Rect {
+            height: frame.height.saturating_sub(shell_height).max(1),
+            ..frame
+        };
         let titlebar_height = f64::from(self.window_chrome().titlebar_height);
         let Layout::Canvas { placements } = self.document.active_layout() else {
             return None;
@@ -8332,7 +8433,8 @@ impl App {
             ) {
                 continue;
             }
-            let bounds = visible_surface_bounds(
+            let bounds = self.presented_surface_geometry(
+                &placement.surface_id,
                 if self.maximized_surfaces.contains(&placement.surface_id) {
                     NormalizedRect {
                         x: 0.0,
@@ -8343,8 +8445,8 @@ impl App {
                 } else {
                     placement.bounds
                 },
-                frame,
-                self.document.chrome,
+                content_frame,
+                shell_height,
             );
             let top = bounds.y;
             let bottom = top + titlebar_height;
@@ -9618,11 +9720,15 @@ impl App {
     }
 
     fn window_chrome(&self) -> ::canvas::theme_pack::ThemeChrome {
-        theme_chrome_for(
+        let mut chrome = theme_chrome_for(
             &self.theme_packs,
             &self.theme_pack_ids,
             &self.document.project_id,
-        )
+        );
+        // A shared, readable titlebar height. Themes may choose within the
+        // band; the band itself is not a per-display preference.
+        chrome.titlebar_height = chrome.titlebar_height.clamp(30.0, 34.0);
+        chrome
     }
 
     fn effective_theme(&self, document: &WorkspaceDocument) -> canvas_core::ThemeSelection {
@@ -10997,13 +11103,19 @@ impl App {
                         };
                         let mut image = image_widget(surface.handle.clone())
                             .content_fit(fit)
-                            .width(width)
-                            .height(height);
+                            .width(Length::Fill)
+                            .height(Length::Fill);
                         if let Some(view) = view {
                             image =
                                 image.crop(view_crop_pixels(view.viewport, surface.source_pixels));
                         }
-                        image.into()
+                        container(image)
+                            .width(Length::Fill)
+                            .height(Length::Fill)
+                            .center_x(Length::Fill)
+                            .center_y(Length::Fill)
+                            .clip(true)
+                            .into()
                     }
                 };
                 let mut layers = vec![picture];
@@ -11257,107 +11369,43 @@ impl App {
                 .height(Length::Fixed(0.0))
                 .into();
         }
-        #[cfg(feature = "lua-scenes")]
-        if let Some(retained) = self
-            .window_chrome
-            .get(surface_id)
-            .and_then(|presentation| presentation.retained())
-        {
-            let bar_height = f64::from(self.window_chrome().titlebar_height).max(1.0);
-            let viewport = LogicalSize {
-                width: f64::from(width.max(1.0)),
-                height: bar_height,
-            };
-            let scene = self.scene_layer(&retained.scene, viewport);
-            let controls = self.native_module_buttons_selected(
-                &retained.buttons,
-                viewport,
-                |control| {
-                    if !control.enabled {
-                        return None;
-                    }
-                    let action = match control.id.as_str() {
-                        "close" => WindowAction::Close,
-                        "minimize" => WindowAction::Minimize,
-                        "maximize" => WindowAction::Maximize,
-                        _ => return None,
-                    };
-                    Some(Message::ChromeAction {
-                        surface_id: surface_id.to_owned(),
-                        action,
-                    })
-                },
-                |_| false,
-            );
-            return container(iced::widget::stack![scene, iced::widget::stack(controls)])
-                .width(Length::Fixed(width.max(1.0)))
-                .height(Length::Fixed(bar_height as f32))
-                .into();
-        }
         let visual_theme = self.presented_visual_theme();
         let palette = visual_theme.palette;
         let chrome = self.window_chrome();
         let bar_height = chrome.titlebar_height;
-        let control_style = chrome.control_style.clone();
-        let mark = move |rgb, symbol: &'static str| -> Element<'a, Message> {
-            let fill = color(rgb);
-            match control_style.as_str() {
-                "glyphs" => container(text(symbol).size(11).color(fill))
-                    .width(Length::Fixed(14.0))
-                    .height(Length::Fixed(14.0))
-                    .center(Length::Fill)
-                    .into(),
-                "segments" => container(text(symbol).size(10).color(fill))
-                    .width(Length::Fixed(15.0))
-                    .height(Length::Fixed(15.0))
-                    .center(Length::Fill)
-                    .style(move |_| container::Style {
-                        background: Some(Color { a: 0.10, ..fill }.into()),
-                        border: iced::Border {
-                            color: Color { a: 0.72, ..fill },
-                            width: 1.0,
-                            radius: 1.0.into(),
-                        },
-                        ..Default::default()
-                    })
-                    .into(),
-                _ => container(space::horizontal())
-                    .width(Length::Fixed(9.0))
-                    .height(Length::Fixed(9.0))
-                    .style(move |_| container::Style {
-                        background: Some(fill.into()),
-                        border: iced::Border {
-                            color: Color { a: 0.42, ..fill },
-                            width: 1.0,
-                            radius: 4.5.into(),
-                        },
-                        ..Default::default()
-                    })
-                    .into(),
+        let mark = move |rgb: [u8; 3]| -> Element<'a, Message> {
+            let mut fill = color(if focused { rgb } else { palette.text_muted });
+            if !focused {
+                fill.a = 0.82;
             }
+            container(space::horizontal())
+                .width(Length::Fixed(13.0))
+                .height(Length::Fixed(13.0))
+                .style(move |_| container::Style {
+                    background: Some(fill.into()),
+                    border: iced::Border {
+                        color: Color {
+                            a: if focused { 0.32 } else { 0.18 },
+                            ..Color::BLACK
+                        },
+                        width: 0.5,
+                        radius: 6.5.into(),
+                    },
+                    ..Default::default()
+                })
+                .into()
         };
-        let control = |rgb, symbol: &'static str, label: &'static str, action: WindowAction| {
+        let control = |rgb: [u8; 3], _symbol: &'static str, action: WindowAction| {
             let surface_id = surface_id.to_owned();
-            let tooltip_ready = mouse_area(
-                container(mark(rgb, symbol))
+            mouse_area(
+                container(mark(rgb))
                     .width(Length::Fixed(SURFACE_CONTROL_HIT_SIZE as f32))
                     .height(Length::Fixed(bar_height))
                     .align_x(iced::alignment::Horizontal::Center)
                     .align_y(iced::alignment::Vertical::Center),
             )
-            .interaction(mouse::Interaction::Pointer);
-            // Without this the control was decoration that ate the click: it
-            // took the press and told nobody, and the compositor's own hit test
-            // never ran because the widget had captured it.
-            let tooltip_ready = tooltip_ready.on_press(Message::ChromeAction {
-                surface_id: surface_id.clone(),
-                action,
-            });
-            tooltip(
-                tooltip_ready,
-                container(text(label).size(11)).padding(6),
-                tooltip::Position::Bottom,
-            )
+            .interaction(mouse::Interaction::Pointer)
+            .on_press(Message::ChromeAction { surface_id, action })
         };
         if widget_chrome == Some(canvas_widgets::WidgetChrome::DragOnly) {
             let grip = container(space::horizontal())
@@ -11391,26 +11439,15 @@ impl App {
                 space::horizontal().width(Length::Fixed(0.0)).into()
             } else {
                 row![
-                    control(
-                        palette.danger,
-                        "×",
-                        window_action_label(WindowAction::Close, maximized),
-                        WindowAction::Close
-                    ),
-                    control(
-                        palette.warning,
-                        "−",
-                        window_action_label(WindowAction::Minimize, maximized),
-                        WindowAction::Minimize
-                    ),
+                    control(palette.danger, "×", WindowAction::Close),
+                    control(palette.warning, "−", WindowAction::Minimize),
                     control(
                         palette.success,
                         if maximized { "◇" } else { "□" },
-                        window_action_label(WindowAction::Maximize, maximized),
                         WindowAction::Maximize
                     ),
                 ]
-                .spacing(0)
+                .spacing(4)
                 .align_y(iced::alignment::Vertical::Center)
                 .into()
             };
@@ -11420,28 +11457,29 @@ impl App {
         } else {
             title.to_owned()
         };
-        let bar = if show_title {
-            row![
-                controls,
-                container(text(title).size(11).color(color(palette.text_muted)))
-                    .padding(iced::Padding {
-                        top: 0.0,
-                        right: 8.0,
-                        bottom: 0.0,
-                        left: 8.0
-                    })
-                    .width(Length::Fill)
-                    .align_x(if chrome.title_alignment == "center" {
-                        iced::alignment::Horizontal::Center
+        // The title owns the whole bar's centre. Controls are a left overlay,
+        // so a long control set cannot pull the label off-centre.
+        let centred_title: Element<'_, Message> = if show_title {
+            container(
+                text(title)
+                    .size(12.0)
+                    .color(color(if focused {
+                        palette.text
                     } else {
-                        iced::alignment::Horizontal::Left
-                    })
-            ]
-            .align_y(iced::alignment::Vertical::Center)
+                        palette.text_muted
+                    }))
+                    .wrapping(iced::widget::text::Wrapping::None),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .clip(true)
+            .into()
         } else {
-            row![controls].align_y(iced::alignment::Vertical::Center)
+            space::horizontal().into()
         };
-        container(bar)
+        let controls_layer = container(controls)
             .padding(iced::Padding {
                 top: 0.0,
                 right: 0.0,
@@ -11449,9 +11487,15 @@ impl App {
                 left: 8.0,
             })
             .width(Length::Fill)
-            .height(Length::Fixed(bar_height))
+            .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Left)
-            .align_y(iced::alignment::Vertical::Top)
+            .align_y(iced::alignment::Vertical::Center);
+        container(iced::widget::stack![centred_title, controls_layer])
+            .padding(0)
+            .width(Length::Fill)
+            .height(Length::Fixed(bar_height))
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center)
             .style(move |_| container::Style {
                 background: Some(
                     Color::from_rgba8(
@@ -11462,14 +11506,6 @@ impl App {
                     )
                     .into(),
                 ),
-                border: iced::Border {
-                    // The outer surface is the sole owner of window shape.
-                    // Giving the header its own rounded border makes it read
-                    // as a detached card floating above the content.
-                    color: Color::TRANSPARENT,
-                    width: 0.0,
-                    radius: 0.0.into(),
-                },
                 ..Default::default()
             })
             .into()
@@ -12314,13 +12350,17 @@ impl App {
                         } else {
                             f64::from(window_chrome.titlebar_height)
                         };
+                        let border = f64::from(window_chrome.border_width).max(0.0);
+                        let interior_width = (bounds.width - border * 2.0).max(1.0);
+                        let interior_height =
+                            (bounds.height - control_height - border * 2.0).max(1.0);
                         let content = self.surface_widget(
                             surface,
                             Length::Fill,
                             Length::Fill,
                             LogicalSize {
-                                width: bounds.width.max(1.0),
-                                height: (bounds.height - control_height).max(1.0),
+                                width: interior_width,
+                                height: interior_height,
                             },
                         );
                         let focused = self.document.focused_surface_id.as_deref()
@@ -12330,58 +12370,60 @@ impl App {
                         let emphasis = self.focus_emphasis(&placement.surface_id);
                         let maximized = self.maximized_surfaces.contains(&placement.surface_id);
                         let chrome_hidden = self.document.chrome.title == SurfaceTitleMode::Hidden;
-                        let edge = if (focused || hovered) && (!chrome_hidden || emphasis > 0.0) {
-                            if window_chrome.focus_edge == "left" {
-                                color(palette.danger)
-                            } else {
-                                color(palette.primary)
-                            }
-                        } else {
-                            border_color
-                        };
                         let chrome_style = window_chrome.clone();
-                        let plane = container(column![
-                            self.surface_controls(
-                                &surface.snapshot.id,
-                                &surface.snapshot.title,
-                                focused,
-                                maximized,
-                                widget_chrome,
-                                bounds.width as f32,
-                            ),
-                            content,
-                        ])
+                        let titlebar = container(self.surface_controls(
+                            &surface.snapshot.id,
+                            &surface.snapshot.title,
+                            focused,
+                            maximized,
+                            widget_chrome,
+                            interior_width as f32,
+                        ))
+                        .padding(iced::Padding {
+                            top: 0.0,
+                            right: border as f32,
+                            bottom: 0.0,
+                            left: border as f32,
+                        })
+                        .width(Length::Fill);
+                        // Content is flush to the titlebar and to the interior
+                        // side/bottom edges. The 1px theme border is a sibling
+                        // inset, not a gap around the picture.
+                        let content = container(content)
+                            .padding(iced::Padding {
+                                top: 0.0,
+                                right: border as f32,
+                                bottom: border as f32,
+                                left: border as f32,
+                            })
+                            .width(Length::Fill)
+                            .height(Length::Fill);
+                        let plane = container(column![titlebar, content])
                         .width(Length::Fixed(bounds.width as f32))
                         .height(Length::Fixed(bounds.height as f32))
                         .clip(true)
                         .style(move |_| container::Style {
                             border: iced::Border {
                                 color: Color {
-                                    a: if emphasis > 0.0 {
-                                        0.72 + emphasis * 0.28
-                                    } else if frameless && hovered {
-                                        0.46
-                                    } else if frameless {
-                                        0.0
+                                    a: if frameless {
+                                        if hovered { 0.46 } else { 0.0 }
                                     } else if chrome_hidden {
-                                        if hovered { 0.78 } else { 0.52 }
+                                        if hovered { 0.72 } else { 0.48 }
                                     } else if focused {
-                                        0.88
+                                        0.76
                                     } else {
-                                        0.62
+                                        0.54
                                     },
-                                    ..edge
+                                    ..border_color
                                 },
-                                width: if emphasis > 0.0 {
-                                    chrome_style.border_width + 0.75 + emphasis * 1.25
-                                } else if frameless && hovered {
+                                width: if frameless && hovered {
                                     1.0
                                 } else if frameless {
                                     0.0
                                 } else if chrome_hidden {
                                     1.0
                                 } else if focused {
-                                    chrome_style.border_width + 0.5
+                                    chrome_style.border_width + 0.25
                                 } else {
                                     chrome_style.border_width
                                 },
@@ -12435,6 +12477,30 @@ impl App {
                             },
                             ..Default::default()
                         });
+                        // Focus is an accent on the sides and bottom only;
+                        // the titlebar/top edge stays chrome. The accent is a
+                        // vector canvas at backing resolution, not a raster dot
+                        // or a second opaque border.
+                        let mut accent_color = color(palette.primary);
+                        accent_color.a = if frameless {
+                            0.0
+                        } else if emphasis > 0.0 {
+                            0.72 + emphasis * 0.28
+                        } else if focused {
+                            0.92
+                        } else if hovered && chrome_hidden {
+                            0.62
+                        } else {
+                            0.0
+                        };
+                        let accent = canvas_widget(FocusAccent {
+                            color: accent_color,
+                            width: if focused { 2.0 } else { 1.25 },
+                            radius: chrome_style.border_radius as f32,
+                        })
+                        .width(Length::Fill)
+                        .height(Length::Fill);
+                        let plane = stack![plane, accent];
                         let surface_id = placement.surface_id.clone();
                         Some(
                             container(
@@ -13584,6 +13650,40 @@ fn gradient(angle_degrees: f32, stops: &[GradientStop]) -> iced::gradient::Linea
         iced::gradient::Linear::new(angle_degrees.to_radians()),
         |gradient, stop| gradient.add_stop(stop.offset, rgba(stop.color)),
     )
+}
+
+/// Shrink a window to the fitted content plus its titlebar and thin border,
+/// centered inside the allocation slot. The allocation is never changed; the
+/// unused remainder is desktop. `None` means the surface fills its slot.
+fn shrink_wrap_visible_bounds(
+    allocation: LogicalRect,
+    content_aspect: Option<f32>,
+    titlebar_height: f64,
+    border: f64,
+) -> LogicalRect {
+    let Some(aspect) = content_aspect
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .map(f64::from)
+    else {
+        return allocation;
+    };
+    let border = border.max(0.0);
+    let inner_width = (allocation.width - border * 2.0).max(1.0);
+    let inner_height = (allocation.height - titlebar_height - border * 2.0).max(1.0);
+    let inner_aspect = inner_width / inner_height;
+    let (content_width, content_height) = if inner_aspect > aspect {
+        (inner_height * aspect, inner_height)
+    } else {
+        (inner_width, inner_width / aspect)
+    };
+    let window_width = (content_width + border * 2.0).min(allocation.width);
+    let window_height = (content_height + titlebar_height + border * 2.0).min(allocation.height);
+    LogicalRect {
+        x: allocation.x + (allocation.width - window_width) / 2.0,
+        y: allocation.y + (allocation.height - window_height) / 2.0,
+        width: window_width.max(1.0),
+        height: window_height.max(1.0),
+    }
 }
 
 /// Map the workspace's explicit media fit policy onto iced's image fit.
@@ -16224,6 +16324,51 @@ mod tests {
     }
 
     #[test]
+    fn scene_local_to_global_transform_is_applied_once() {
+        // Canonical Soil space: eight units span the extent, translation is a
+        // top-left corner in y-up space. A child's local transform is added to
+        // its parent exactly once before the viewport conversion.
+        let nodes = vec![
+            SceneNode {
+                id: "parent".into(),
+                parent_id: None,
+                transform: canvas_workspace::Transform3 {
+                    translation: [-4.0, 4.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [2.0, 2.0, 1.0],
+                },
+                content: NodeContent::Group,
+            },
+            SceneNode {
+                id: "child".into(),
+                parent_id: Some("parent".into()),
+                transform: canvas_workspace::Transform3 {
+                    translation: [1.0, -1.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.0, 1.0, 1.0],
+                },
+                content: NodeContent::Group,
+            },
+        ];
+        let parents = scene_parent_chain(1, &nodes);
+        let (translation, _, scale) = scene_node_effective(1, &nodes, &parents);
+        assert_eq!(translation, [-3.0, 3.0, 0.0]);
+        assert_eq!(scale, [2.0, 2.0, 1.0]);
+        let viewport = LogicalSize {
+            width: 800.0,
+            height: 400.0,
+        };
+        assert_eq!(scene_node_position(translation, viewport), [100.0, 50.0]);
+        // A display's pixel geometry only changes the viewport passed here; the
+        // document-space transform is not normalized per display.
+        let portrait = LogicalSize {
+            width: 400.0,
+            height: 800.0,
+        };
+        assert_eq!(scene_node_position(translation, portrait), [50.0, 100.0]);
+    }
+
+    #[test]
     fn scene_node_scale_responds_to_z_depth() {
         // Z at range extremes
         assert!((scene_node_scale(-4.0) - 0.5).abs() < 0.01);
@@ -16651,11 +16796,11 @@ mod tests {
     }
 
     #[test]
-    fn camera_fit_policy_is_explicit_and_defaults_to_cover() {
+    fn camera_fit_policy_is_explicit_and_defaults_to_shrink_wrap_fit() {
         assert_eq!(
             SurfaceFit::default(),
-            SurfaceFit::Cover,
-            "camera tiles must fill their allocated extent by default"
+            SurfaceFit::Fit,
+            "camera windows shrink-wrap to fitted content by default"
         );
         assert_eq!(surface_fit(SurfaceFit::Cover), ContentFit::Cover);
         assert_eq!(surface_fit(SurfaceFit::Fit), ContentFit::Contain);

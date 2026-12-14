@@ -463,12 +463,13 @@ pub struct Surface {
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum SurfaceFit {
-    /// Fill the allocated rectangle and crop overflow. The default for camera
-    /// tiles, so source resolution and aspect never shrink the tile.
-    #[default]
+    /// Fill the allocated rectangle and crop overflow. Use for interactive
+    /// desktops that should occupy their whole slot.
     Cover,
-    /// Preserve the whole source frame, letterboxing inside the allocated
-    /// rectangle. Use when the frame carries required attribution or data.
+    /// Preserve the whole source frame and shrink-wrap the visible window to
+    /// it, leaving unused allocation as desktop. Default for camera and other
+    /// content surfaces; also preserves required attribution.
+    #[default]
     Fit,
     /// Fill the allocated rectangle without preserving source aspect.
     Stretch,
