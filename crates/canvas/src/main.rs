@@ -13861,11 +13861,11 @@ impl App {
                 });
             let signature: Element<'static, Message> = signature.into();
             #[cfg(feature = "lua-scenes")]
-            let signature = if let Some(presentation) = self
-                .desktop_bar
-                .get(&viewport.width)
-                .or_else(|| self.desktop_bar.get(&self.frame.width))
-                .and_then(|bar| bar.retained())
+            let signature = if let Some(presentation) = Self::shell_presentation_for(
+                &self.desktop_bar,
+                viewport.width,
+            )
+            .and_then(|bar| bar.retained())
             {
                 let size = LogicalSize {
                     width: f64::from(viewport.width),
@@ -13921,11 +13921,11 @@ impl App {
                 .as_ref()
                 .is_none_or(|picker| picker.window_cycle)
         {
-            if let Some(presentation) = self
-                .desktop_dock
-                .get(&viewport.width)
-                .or_else(|| self.desktop_dock.get(&self.frame.width))
-                .and_then(|dock| dock.retained())
+            if let Some(presentation) = Self::shell_presentation_for(
+                &self.desktop_dock,
+                viewport.width,
+            )
+            .and_then(|dock| dock.retained())
             {
                 let dock_height = ::canvas::shell_geometry::DOCK_HEIGHT;
                 let size = LogicalSize {
@@ -14388,6 +14388,22 @@ impl App {
             }
             Background::Shader { .. } | Background::Unsupported(_) => None,
         }
+    }
+
+    /// Pick the retained shell scene for a window width. Exact match wins;
+    /// otherwise use the nearest composed width instead of falling back to the
+    /// desk-wide scene, which would compress/clip a different monitor's layout.
+    #[cfg(feature = "lua-scenes")]
+    fn shell_presentation_for(
+        presentations: &BTreeMap<u32, ::canvas::shell_presentation::Presentation>,
+        width: u32,
+    ) -> Option<&::canvas::shell_presentation::Presentation> {
+        presentations.get(&width).or_else(|| {
+            presentations
+                .iter()
+                .min_by_key(|(candidate, _)| candidate.abs_diff(width))
+                .map(|(_, presentation)| presentation)
+        })
     }
 
     /// Shell chrome belongs to each host window, not just the leftmost

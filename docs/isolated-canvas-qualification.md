@@ -60,10 +60,17 @@ The harness:
 3. drives real `canvasctl` subprocesses over the private Unix socket;
 4. renders all three windows and a desk-wide stitched frame at deterministic
    transition progress 0/15/30/45/60/100% (eased factors recorded);
-5. records offscreen render/capture time, process CPU, RSS, adapter identity,
-   PNG/SHA-256 and sentinel-transparency detection (the clear colour simulates
-   the macOS wallpaper behind a transparent Canvas window);
-6. writes `trace.json` + `manifest.json` for VFS publication.
+5. records per-display and aggregate offscreen render/capture time with
+   p50/p95/p99, separating UI draw from wgpu screenshot/capture/readback,
+   process CPU, RSS, adapter identity, PNG/SHA-256 and sentinel-transparency
+   detection (the clear colour simulates the macOS wallpaper behind a
+   transparent Canvas window);
+6. classifies any duplicate transition frames as expected quantization/no-visual
+   delta versus a stall after a state change;
+7. writes `trace.json` + `manifest.json` for VFS publication.
+
+`scripts/canvas-contact-sheet.py` composes the key transition frames and the
+before-fix subset into contact sheets from the trace and PNGs.
 
 ```sh
 cargo build --release -p canvas --bin canvas --bin canvasctl --features lua-scenes

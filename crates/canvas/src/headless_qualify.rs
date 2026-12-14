@@ -71,6 +71,8 @@ struct FrameTrace {
     transition_factor_start: Option<f32>,
     transition_factor_end: Option<f32>,
     window_count: usize,
+    aggregate_wall_ms: f64,
+    aggregate_render_ms: f64,
     frames: Vec<DisplayFrameTrace>,
     rss_bytes: u64,
     cpu_user_ms: f64,
@@ -88,6 +90,8 @@ struct DisplayFrameTrace {
     png: String,
     sha256: String,
     png_bytes: u64,
+    ui_draw_ms: f64,
+    offscreen_capture_ms: f64,
     render_ms: f64,
     bg_sentinel_fraction: f64,
     mean_rgb: [u8; 3],
@@ -231,6 +235,13 @@ fn stitch(
     out
 }
 
+struct RenderSample {
+    bytes: Vec<u8>,
+    ui_draw_ms: f64,
+    offscreen_capture_ms: f64,
+    render_ms: f64,
+}
+
 fn render_one(
     app: &App,
     renderer: &mut iced::Renderer,
@@ -238,7 +249,7 @@ fn render_one(
     window: iced::window::Id,
     frame: Rect,
     sentinel: Color,
-) -> Result<(Vec<u8>, f64), String> {
+) -> Result<RenderSample, String> {
     let size = Size::new(frame.width as f32, frame.height as f32);
     let started = Instant::now();
     let element = app.view(window);
@@ -251,9 +262,12 @@ fn render_one(
         iced::mouse::Cursor::Unavailable,
     );
     *cache = ui.into_cache();
+    let ui_draw_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let capture_started = Instant::now();
     let viewport = Viewport::with_physical_size(Size::new(frame.width, frame.height), 1.0);
     let bytes = renderer.screenshot(&viewport, sentinel);
-    let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+    let offscreen_capture_ms = capture_started.elapsed().as_secs_f64() * 1000.0;
+    let render_ms = started.elapsed().as_secs_f64() * 1000.0;
     if bytes.len() != (frame.width as usize) * (frame.height as usize) * 4 {
         return Err(format!(
             "screenshot returned {} bytes for {}x{}",
@@ -262,7 +276,12 @@ fn render_one(
             frame.height
         ));
     }
-    Ok((bytes, elapsed))
+    Ok(RenderSample {
+        bytes,
+        ui_draw_ms,
+        offscreen_capture_ms,
+        render_ms,
+    })
 }
 
 fn run_driver(
@@ -332,6 +351,92 @@ fn run_driver(
         std::thread::sleep(Duration::from_millis(10));
     }
     let _ = sender.send(DriverMsg::Done);
+}
+
+fn percentile(sorted: &[f64], percent: usize) -> Option<f64> {
+    if sorted.is_empty() {
+        return None;
+    }
+    // Nearest-rank percentile: ceil(percent / 100 * n) - 1, clamped.
+    let rank = ((percent * sorted.len()).div_ceil(100)).max(1).min(sorted.len());
+    sorted.get(rank - 1).copied()
+}
+
+fn summarize(values: &[f64]) -> serde_json::Value {
+    if values.is_empty() {
+        return serde_json::json!({
+            "count": 0, "mean": null, "p50": null, "p95": null, "p99": null, "min": null, "max": null,
+            "unit": "milliseconds"
+        });
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let mean = sorted.iter().sum::<f64>() / sorted.len() as f64;
+    serde_json::json!({
+        "count": sorted.len(),
+        "mean": mean,
+        "p50": percentile(&sorted, 50),
+        "p95": percentile(&sorted, 95),
+        "p99": percentile(&sorted, 99),
+        "min": sorted.first().copied(),
+        "max": sorted.last().copied(),
+        "unit": "milliseconds",
+    })
+}
+
+fn duplicate_classification(trace: &[FrameTrace]) -> (usize, usize, usize, Vec<serde_json::Value>) {
+    let mut expected_transition = 0usize;
+    let mut expected_steady = 0usize;
+    let mut stalls = 0usize;
+    let mut samples = Vec::new();
+    for pair in trace.windows(2) {
+        let previous = &pair[0];
+        let current = &pair[1];
+        let state_changed = previous.project_id != current.project_id
+            || previous.document_id != current.document_id
+            || previous.document_revision != current.document_revision
+            || previous.runtime_revision != current.runtime_revision;
+        for (index, frame) in current.frames.iter().enumerate() {
+            if !frame.duplicate_of_previous {
+                continue;
+            }
+            let same_window_previous = previous
+                .frames
+                .get(index)
+                .is_some_and(|prior| prior.sha256 == frame.sha256);
+            if !same_window_previous {
+                continue;
+            }
+            let class = if current.phase == "transition"
+                && previous.phase == "transition"
+                && !state_changed
+            {
+                expected_transition += 1;
+                "expected_transition_quantization_or_no_visual_delta"
+            } else if current.phase == "steady"
+                && previous.phase == "steady"
+                && !state_changed
+            {
+                expected_steady += 1;
+                "expected_steady_repeat"
+            } else {
+                stalls += 1;
+                "stall_or_stale_frame_after_state_change"
+            };
+            if samples.len() < 32 {
+                samples.push(serde_json::json!({
+                    "seq": current.seq,
+                    "label": current.label,
+                    "display_index": index + 1,
+                    "class": class,
+                    "state_changed": state_changed,
+                    "previous_seq": previous.seq,
+                    "previous_label": previous.label,
+                }));
+            }
+        }
+    }
+    (expected_transition, expected_steady, stalls, samples)
 }
 
 pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn std::error::Error>> {
@@ -640,8 +745,10 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn std::er
             let mut frame_traces = Vec::new();
             let mut stitch_frames = Vec::new();
             let mut any_duplicate = false;
+            let pass_started = Instant::now();
             for (index, (window, display, frame, cache)) in window_specs.iter_mut().enumerate() {
-                let (bytes, render_ms) = render_one(&app, &mut renderer, cache, *window, *frame, sentinel)?;
+                let sample = render_one(&app, &mut renderer, cache, *window, *frame, sentinel)?;
+                let RenderSample { bytes, ui_draw_ms, offscreen_capture_ms, render_ms } = sample;
                 let sha = sha256_hex(&bytes);
                 let previous = last_hashes.get(index).cloned();
                 let duplicate = previous.as_deref() == Some(sha.as_str());
@@ -670,6 +777,8 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn std::er
                     png: png_name,
                     sha256: sha,
                     png_bytes,
+                    ui_draw_ms,
+                    offscreen_capture_ms,
                     render_ms,
                     bg_sentinel_fraction: sentinel_fraction,
                     mean_rgb,
@@ -686,6 +795,8 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn std::er
                 write_png(&out_dir.join(&name), &stitched, desk_size.0, desk_size.1)?;
                 pending_stitch = false;
             }
+            let aggregate_wall_ms = pass_started.elapsed().as_secs_f64() * 1000.0;
+            let aggregate_render_ms = frame_traces.iter().map(|frame| frame.render_ms).sum();
             let phase = if forced_fraction.is_some() || transition_factor_start.is_some_and(|f| f < 1.0) { "transition" } else { "steady" };
             trace.push(FrameTrace {
                 seq,
@@ -700,6 +811,8 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn std::er
                 transition_factor_start,
                 transition_factor_end: app.transition.as_ref().map(|t| t.factor()),
                 window_count: window_specs.len(),
+                aggregate_wall_ms,
+                aggregate_render_ms,
                 frames: frame_traces,
                 rss_bytes: rss,
                 cpu_user_ms: cpu_user,
@@ -741,8 +854,10 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn std::er
     let rss = rss_bytes();
     let mut final_frames = Vec::new();
     let mut stitch_frames = Vec::new();
+    let final_pass_started = Instant::now();
     for (window, display, frame, cache) in window_specs.iter_mut() {
-        let (bytes, render_ms) = render_one(&app, &mut renderer, cache, *window, *frame, sentinel)?;
+        let sample = render_one(&app, &mut renderer, cache, *window, *frame, sentinel)?;
+        let RenderSample { bytes, ui_draw_ms, offscreen_capture_ms, render_ms } = sample;
         let sha = sha256_hex(&bytes);
         let (sentinel_fraction, mean_rgb, black_fraction, unique) =
             analyze_pixels(&bytes, sentinel_rgb);
@@ -761,6 +876,8 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn std::er
             png: png_name,
             sha256: sha,
             png_bytes,
+            ui_draw_ms,
+            offscreen_capture_ms,
             render_ms,
             bg_sentinel_fraction: sentinel_fraction,
             mean_rgb,
@@ -772,6 +889,8 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn std::er
     }
     let stitched = stitch(desk_origin, desk_size, &stitch_frames);
     write_png(&out_dir.join("stitched-final.png"), &stitched, desk_size.0, desk_size.1)?;
+    let final_aggregate_wall_ms = final_pass_started.elapsed().as_secs_f64() * 1000.0;
+    let final_aggregate_render_ms = final_frames.iter().map(|frame| frame.render_ms).sum();
     trace.push(FrameTrace {
         seq,
         label: "final".into(),
@@ -785,6 +904,8 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn std::er
         transition_factor_start: None,
         transition_factor_end: None,
         window_count: window_specs.len(),
+        aggregate_wall_ms: final_aggregate_wall_ms,
+        aggregate_render_ms: final_aggregate_render_ms,
         frames: final_frames,
         rss_bytes: rss,
         cpu_user_ms: cpu_user,
@@ -821,6 +942,77 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn std::er
         .flat_map(|entry| entry.frames.iter())
         .filter(|frame| frame.bg_sentinel_fraction > 0.01)
         .count();
+    let all_display_frames = trace.iter().flat_map(|entry| entry.frames.iter()).collect::<Vec<_>>();
+    let mut overall_render = Vec::new();
+    let mut overall_draw = Vec::new();
+    let mut overall_capture = Vec::new();
+    let mut per_display_values: std::collections::BTreeMap<String, (Vec<f64>, Vec<f64>, Vec<f64>)> = std::collections::BTreeMap::new();
+    for frame in &all_display_frames {
+        overall_render.push(frame.render_ms);
+        overall_draw.push(frame.ui_draw_ms);
+        overall_capture.push(frame.offscreen_capture_ms);
+        let entry = per_display_values
+            .entry(frame.display_id.clone())
+            .or_default();
+        entry.0.push(frame.render_ms);
+        entry.1.push(frame.ui_draw_ms);
+        entry.2.push(frame.offscreen_capture_ms);
+    }
+    let mut per_display = serde_json::Map::new();
+    for (display_id, (render, draw, capture)) in per_display_values {
+        per_display.insert(
+            display_id.clone(),
+            serde_json::json!({
+                "display_id": display_id,
+                "render_ms": summarize(&render),
+                "ui_draw_ms": summarize(&draw),
+                "offscreen_capture_ms": summarize(&capture),
+            }),
+        );
+    }
+    let aggregate_wall = trace.iter().map(|entry| entry.aggregate_wall_ms).collect::<Vec<_>>();
+    let aggregate_sum = trace.iter().map(|entry| entry.aggregate_render_ms).collect::<Vec<_>>();
+    let transition_wall = trace.iter().filter(|entry| entry.phase == "transition").map(|entry| entry.aggregate_wall_ms).collect::<Vec<_>>();
+    let steady_wall = trace.iter().filter(|entry| entry.phase == "steady").map(|entry| entry.aggregate_wall_ms).collect::<Vec<_>>();
+    let transition_display = trace.iter().filter(|entry| entry.phase == "transition").flat_map(|entry| entry.frames.iter()).map(|frame| frame.render_ms).collect::<Vec<_>>();
+    let steady_display = trace.iter().filter(|entry| entry.phase == "steady").flat_map(|entry| entry.frames.iter()).map(|frame| frame.render_ms).collect::<Vec<_>>();
+    let (dup_expected_transition, dup_expected_steady, dup_stalls, dup_samples) =
+        duplicate_classification(&trace);
+    let performance = serde_json::json!({
+        "clock": "serial offscreen pass: UI layout+widget draw, then wgpu Metal headless screenshot (prepare+submit+GPU completion+readback)",
+        "percentile_method": "sorted nearest-rank ceil(p*n)-1 clamped",
+        "per_display": per_display,
+        "all_displays": {
+            "render_ms": summarize(&overall_render),
+            "ui_draw_ms": summarize(&overall_draw),
+            "offscreen_capture_ms": summarize(&overall_capture),
+        },
+        "aggregate_per_frame": {
+            "frame_wall_ms": summarize(&aggregate_wall),
+            "sum_display_render_ms": summarize(&aggregate_sum),
+            "transition_frame_wall_ms": summarize(&transition_wall),
+            "steady_frame_wall_ms": summarize(&steady_wall),
+        },
+        "by_phase": {
+            "transition_display_render_ms": summarize(&transition_display),
+            "steady_display_render_ms": summarize(&steady_display),
+        },
+        "gpu_backend": {
+            "api": "wgpu headless (iced_wgpu Renderer::screenshot)",
+            "adapter": adapter_info,
+            "window_surface": false,
+            "appkit_window_opened": false,
+            "note": "offscreen_capture_ms includes CPU encode, wgpu submission, wait for GPU completion, sRGB conversion blit and readback; it is not a hardware GPU timestamp query or pure shader time.",
+        },
+    });
+    let duplicate_analysis = serde_json::json!({
+        "total_duplicate_display_frames": duplicate_frames,
+        "expected_transition_quantization_or_no_visual_delta": dup_expected_transition,
+        "expected_steady_repeat": dup_expected_steady,
+        "stall_or_stale_frame_after_state_change": dup_stalls,
+        "rule": "a duplicate between two consecutive transition frames of the same document/revision with progressing deterministic factor is expected quantization/no-visual-delta; a duplicate on a state change or a transition frame equal to the pre-switch frame is a stall. Any steady duplicate with changed state is a stall.",
+        "samples": dup_samples,
+    });
     let report = serde_json::json!({
         "schema_version": 1,
         "harness": "canvas --headless-qualify",
@@ -861,7 +1053,12 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn std::er
             "final_cpu_system_ms": cpu_system,
             "command_renders": command_renders,
             "mean_render_ms": trace.iter().flat_map(|entry| entry.frames.iter()).map(|f| f.render_ms).sum::<f64>() / trace.iter().map(|entry| entry.frames.len()).sum::<usize>().max(1) as f64,
+            "duplicate_expected_transition_quantization": dup_expected_transition,
+            "duplicate_expected_steady_repeat": dup_expected_steady,
+            "duplicate_stalls": dup_stalls,
         },
+        "duplicate_analysis": duplicate_analysis,
+        "performance": performance,
         "frames": trace,
     });
     let report_path = out_dir.join("trace.json");
