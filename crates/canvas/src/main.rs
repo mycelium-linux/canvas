@@ -8502,12 +8502,25 @@ impl App {
             height: f64::from(usable.height),
         };
         // The inverse owns the shell subtraction; pass the full frame here.
-        Some(normalize_visible_surface_bounds_with_shell(
+        let mut target = normalize_visible_surface_bounds_with_shell(
             local,
             self.frame,
             self.document.chrome,
             shell_height,
-        ))
+        );
+        // The general inverse clamps normalized extents to 1.0 because a
+        // pointer drag must stay inside the workspace. A maximize target is
+        // deliberately allowed to reach past the chrome padding so a portrait
+        // display's full usable height is still fillable.
+        let content_frame = Rect {
+            height: self.frame.height.saturating_sub(shell_height).max(1),
+            ..self.frame
+        };
+        let (_, inner_width, inner_height, gap_inset) =
+            surface_layout_metrics(content_frame, self.document.chrome);
+        target.width = ((f64::from(usable.width) + gap_inset * 2.0) / inner_width) as f32;
+        target.height = ((f64::from(usable.height) + gap_inset * 2.0) / inner_height) as f32;
+        Some(target)
     }
 
     /// Close, minimize or maximize one surface.
