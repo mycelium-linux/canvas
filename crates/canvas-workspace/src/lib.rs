@@ -511,6 +511,10 @@ pub enum SurfaceContent {
         source_id: String,
         #[serde(default)]
         fit: SurfaceFit,
+        /// Explicit corner policy. `None` uses the shell default; `Some(0.0)`
+        /// is a declared safe-fit that must not clip protected attribution.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        corner_radius: Option<f32>,
     },
     /// Hardware-decoded, transport-neutral video. The media edge publishes a
     /// fixed-size RGBA frame in the volatile runtime directory; Canvas owns
@@ -530,6 +534,8 @@ pub enum SurfaceContent {
         timeline: bool,
         #[serde(default)]
         fit: SurfaceFit,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        corner_radius: Option<f32>,
     },
     /// A Spore or host producer presenting frames through the Soil WebGPU
     /// bridge (`soil:canvas-gpu`). `source_id` names a host-held lease, never a
@@ -713,6 +719,8 @@ enum Known {
         source_id: String,
         #[serde(default)]
         fit: SurfaceFit,
+        #[serde(default)]
+        corner_radius: Option<f32>,
     },
     LiveVideo {
         source_id: String,
@@ -724,6 +732,8 @@ enum Known {
         timeline: bool,
         #[serde(default)]
         fit: SurfaceFit,
+        #[serde(default)]
+        corner_radius: Option<f32>,
     },
     /// A Spore or host producer presenting frames through the Soil WebGPU
     /// bridge (`soil:canvas-gpu`). `source_id` names a host-held lease, never a
@@ -765,7 +775,15 @@ impl Known {
             Self::Scene { scene } => SurfaceContent::Scene { scene },
             Self::Terminal { resource_id } => SurfaceContent::Terminal { resource_id },
             Self::Stream { url, matte } => SurfaceContent::Stream { url, matte },
-            Self::LiveImage { source_id, fit } => SurfaceContent::LiveImage { source_id, fit },
+            Self::LiveImage {
+                source_id,
+                fit,
+                corner_radius,
+            } => SurfaceContent::LiveImage {
+                source_id,
+                fit,
+                corner_radius,
+            },
             Self::LiveVideo {
                 source_id,
                 width,
@@ -773,6 +791,7 @@ impl Known {
                 orbitable,
                 timeline,
                 fit,
+                corner_radius,
             } => SurfaceContent::LiveVideo {
                 source_id,
                 width,
@@ -780,6 +799,7 @@ impl Known {
                 orbitable,
                 timeline,
                 fit,
+                corner_radius,
             },
             Self::Gpu {
                 source_id,

@@ -321,6 +321,7 @@ enum ContentSource {
         source_id: String,
         path: PathBuf,
         fit: SurfaceFit,
+        corner_radius: Option<f32>,
         seen: Option<(std::time::SystemTime, u64)>,
     },
     /// A fixed-size RGBA frame produced by the transport-specific media edge.
@@ -333,6 +334,7 @@ enum ContentSource {
         orbitable: bool,
         timeline: bool,
         fit: SurfaceFit,
+        corner_radius: Option<f32>,
         seen: Option<(std::time::SystemTime, u64)>,
     },
     ExternalSurface {
@@ -886,6 +888,7 @@ struct FocusAccent {
     color: Color,
     width: f32,
     radius: f32,
+    top: f32,
 }
 
 impl<Message> canvas::Program<Message> for FocusAccent {
@@ -908,13 +911,14 @@ impl<Message> canvas::Program<Message> for FocusAccent {
         let right = (bounds.width - inset).max(left + 1.0);
         let bottom = (bounds.height - inset).max(inset + 1.0);
         let radius = self.radius.min((right - left).min(bottom) * 0.5).max(0.0);
+        let top = self.top.clamp(0.0, (bottom - radius).max(0.0));
         let path = CanvasPath::new(|builder| {
-            builder.move_to(Point::new(left, 0.0));
+            builder.move_to(Point::new(left, top));
             builder.line_to(Point::new(left, bottom - radius));
             builder.quadratic_curve_to(Point::new(left, bottom), Point::new(left + radius, bottom));
             builder.line_to(Point::new(right - radius, bottom));
             builder.quadratic_curve_to(Point::new(right, bottom), Point::new(right, bottom - radius));
-            builder.line_to(Point::new(right, 0.0));
+            builder.line_to(Point::new(right, top));
         });
         frame.stroke(
             &path,
@@ -6554,6 +6558,7 @@ impl App {
                     orbitable: false,
                     timeline: false,
                     fit: SurfaceFit::Cover,
+                    corner_radius: None,
                 };
                 let Some(path) = canvas_core::video_frame_file(&source_id) else {
                     self.fail(pending, Failure::invalid("Invalid live video source id"));
@@ -8988,13 +8993,20 @@ impl App {
                             }
                             _ => false,
                         },
-                        SurfaceContent::LiveImage { source_id, fit } => matches!(
+                        SurfaceContent::LiveImage {
+                            source_id,
+                            fit,
+                            corner_radius,
+                        } => matches!(
                             &decoded.source,
                             ContentSource::LiveImage {
                                 source_id: decoded_source_id,
                                 fit: decoded_fit,
+                                corner_radius: decoded_corner,
                                 ..
-                            } if decoded_source_id == source_id && decoded_fit == fit
+                            } if decoded_source_id == source_id
+                                && decoded_fit == fit
+                                && decoded_corner == corner_radius
                         ),
                         SurfaceContent::LiveVideo {
                             source_id,
@@ -9003,6 +9015,7 @@ impl App {
                             orbitable,
                             timeline,
                             fit,
+                            corner_radius,
                         } => matches!(
                             &decoded.source,
                             ContentSource::LiveVideo {
@@ -9012,6 +9025,7 @@ impl App {
                                 orbitable: decoded_orbitable,
                                 timeline: decoded_timeline,
                                 fit: decoded_fit,
+                                corner_radius: decoded_corner,
                                 ..
                             } if decoded_source_id == source_id
                                 && decoded_width == width
@@ -9019,6 +9033,7 @@ impl App {
                                 && decoded_orbitable == orbitable
                                 && decoded_timeline == timeline
                                 && decoded_fit == fit
+                                && decoded_corner == corner_radius
                         ),
                         // Identity is the target, never the draft: the draft is
                         // runtime state the document does not carry, so
@@ -9530,7 +9545,11 @@ impl App {
                         active_task: None,
                     },
                 ),
-                SurfaceContent::LiveImage { source_id, fit } => {
+                SurfaceContent::LiveImage {
+                    source_id,
+                    fit,
+                    corner_radius,
+                } => {
                     let Some(root) = ::canvas::runtime_config::root() else {
                         continue;
                     };
@@ -9543,6 +9562,7 @@ impl App {
                             source_id: source_id.clone(),
                             path,
                             fit: *fit,
+                            corner_radius: *corner_radius,
                             seen: None,
                         },
                     )
@@ -9554,6 +9574,7 @@ impl App {
                     orbitable,
                     timeline,
                     fit,
+                    corner_radius,
                 } => {
                     let Some(path) = canvas_core::video_frame_file(source_id) else {
                         continue;
@@ -9568,6 +9589,7 @@ impl App {
                             orbitable: *orbitable,
                             timeline: *timeline,
                             fit: *fit,
+                            corner_radius: *corner_radius,
                             seen: None,
                         },
                     )
@@ -12371,6 +12393,13 @@ impl App {
                         let maximized = self.maximized_surfaces.contains(&placement.surface_id);
                         let chrome_hidden = self.document.chrome.title == SurfaceTitleMode::Hidden;
                         let chrome_style = window_chrome.clone();
+                        let corner_radius = match &surface.source {
+                            ContentSource::LiveImage { corner_radius, .. }
+                            | ContentSource::LiveVideo { corner_radius, .. } => corner_radius
+                                .unwrap_or(chrome_style.border_radius)
+                                .clamp(0.0, 12.0),
+                            _ => chrome_style.border_radius.clamp(0.0, 12.0),
+                        };
                         let titlebar = container(self.surface_controls(
                             &surface.snapshot.id,
                             &surface.snapshot.title,
@@ -12434,7 +12463,7 @@ impl App {
                                 radius: if frameless {
                                     0.0
                                 } else {
-                                    chrome_style.border_radius
+                                    corner_radius
                                 }
                                 .into(),
                             },
@@ -12485,18 +12514,22 @@ impl App {
                         accent_color.a = if frameless {
                             0.0
                         } else if emphasis > 0.0 {
-                            0.72 + emphasis * 0.28
+                            0.42 + emphasis * 0.20
                         } else if focused {
-                            0.92
+                            0.58
                         } else if hovered && chrome_hidden {
-                            0.62
+                            0.40
                         } else {
                             0.0
                         };
                         let accent = canvas_widget(FocusAccent {
                             color: accent_color,
-                            width: if focused { 2.0 } else { 1.25 },
-                            radius: chrome_style.border_radius as f32,
+                            // Softer and thinner, and it starts at the
+                            // titlebar's bottom edge instead of protruding
+                            // beside the titlebar.
+                            width: if focused { 1.25 } else { 0.75 },
+                            radius: corner_radius,
+                            top: control_height as f32,
                         })
                         .width(Length::Fill)
                         .height(Length::Fill);
@@ -19467,6 +19500,7 @@ mod tests {
                     content: SurfaceContent::LiveImage {
                         source_id: source_id.into(),
                         fit: SurfaceFit::Cover,
+                        corner_radius: None,
                     },
                     inputs: Vec::new(),
                 }],
@@ -19638,6 +19672,7 @@ mod tests {
                 source_id: "cam".into(),
                 path,
                 fit: SurfaceFit::Cover,
+                corner_radius: None,
                 seen: None,
             },
             handle: iced::widget::image::Handle::from_rgba(1, 1, vec![0, 0, 0, 0]),
