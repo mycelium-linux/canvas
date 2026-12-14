@@ -388,6 +388,7 @@ mod tests {
             content: crate::SurfaceContent::ExternalSurface {
                 source_id: "native/simulator".into(),
             },
+            presentation: crate::SurfacePresentation::Standard,
             inputs: vec![],
         });
         assert_eq!(

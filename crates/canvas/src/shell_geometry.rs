@@ -1,5 +1,6 @@
 //! Shared logical-pixel sizing for shell presentation and native hit targets.
 pub const DOCK_HEIGHT: f32 = 72.0;
+pub const DOCK_BOTTOM_MARGIN: f32 = 12.0;
 pub fn sheet_size(window_cycle: bool, count: usize, viewport: [f32; 2]) -> [f32; 2] {
     let width = if window_cycle {
         32.0 + count.clamp(1, 6) as f32 * 112.0
