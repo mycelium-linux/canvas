@@ -4,7 +4,7 @@ SPEC = importlib.util.spec_from_file_location("setup_mac_canvas_mcp", SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC); SPEC.loader.exec_module(MODULE)
 
 class SetupCanvasMcpTest(unittest.TestCase):
-    def test_launch_agent_uses_visible_single_instance_app(self):
+    def test_launch_agent_never_starts_or_reopens_the_gui(self):
         with tempfile.TemporaryDirectory() as directory:
             home = pathlib.Path(directory)
             app = home / "Applications/DockCanvas.app"
@@ -13,8 +13,10 @@ class SetupCanvasMcpTest(unittest.TestCase):
                 desired["ProgramArguments"],
                 [str(app / "Contents/MacOS/dock-canvas")],
             )
-            # A crash comes back; a clean quit (closing the window) does not.
-            self.assertEqual(desired["KeepAlive"], {"SuccessfulExit": False})
+            # Install/update must not activate the GUI; a clean quit or a
+            # closed window must stay closed until a human opens it.
+            self.assertFalse(desired["RunAtLoad"])
+            self.assertFalse(desired["KeepAlive"])
             self.assertEqual(
                 desired["EnvironmentVariables"]["CANVAS_CONFIG_DIR"],
                 str(home / "Library/Application Support/Dock/canvas"),

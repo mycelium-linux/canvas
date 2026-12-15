@@ -1,0 +1,31 @@
+{
+  "issuer": "https://sso.fpl.dev",
+  "client_id": "<registered-fpl-sso-client-id>",
+  "client_secret": "<owner-provided-client-secret>",
+  "redirect_uri": "https://<normal-ingress-host>/auth/callback",
+  "cookie_name": "canvas_sid",
+  "session_ttl_secs": 3600,
+  "scopes": {
+    "mission_control": {
+      "allowed_emails": ["avery@fpl.dev"],
+      "allowed_companies": ["FPL", "FuturePresentLabs"],
+      "allowed_teams": ["mycelium-program"]
+    },
+    "desktop": {
+      "allowed_emails": ["avery@fpl.dev"],
+      "allowed_companies": ["FPL", "FuturePresentLabs"],
+      "allowed_teams": ["mycelium-program"]
+    },
+    "project": {
+      "allowed_emails": ["avery@fpl.dev"],
+      "allowed_companies": ["FPL", "FuturePresentLabs"],
+      "allowed_teams": ["mycelium-program"]
+    },
+    "resource": {
+      "allowed_emails": ["avery@fpl.dev"],
+      "allowed_companies": ["FPL", "FuturePresentLabs"],
+      "allowed_teams": ["mycelium-program"],
+      "resource_id": "mycelium-program-md8k"
+    }
+  }
+}

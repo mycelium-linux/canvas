@@ -1,0 +1,571 @@
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; Mobile Hysteresis view rendered by the Soil Mu/UI component library.
+; The Rust canary host provides only auth, ACL, and argv. Layout and text are
+; Soil. Progressive disclosure uses <details>, which mobile Safari supports.
+
+(defun mu/or (value fallback)
+  (if (nil? value) fallback value))
+
+(defun mu/get (object name)
+  (if (nil? object)
+      nil
+      (if (= (str (first (first object))) (str ":" name))
+          (nth 1 (first object))
+          (mu/get (rest object) name))))
+
+(defun mu/str (value)
+  (if (nil? value) "" (str value)))
+
+(defun mu/count (value)
+  (if (nil? value) 0 (length value)))
+
+(defun mu/pad2 (value)
+  (if (< value 10) (str "0" value) (str value)))
+
+(defun mu/time (ms)
+  (str "t+" (mu/str ms)))
+
+(defun mu/tone (state)
+  (cond
+    ((= state "good") "good")
+    ((= state "warning") "warn")
+    ((= state "critical") "bad")
+    (else "neutral")))
+
+(defun mu/state-label (state)
+  (cond
+    ((= state "good") "OK")
+    ((= state "warning") "WARN")
+    ((= state "critical") "CRITICAL")
+    (else "NEUTRAL")))
+
+(defun mu/footer (data)
+  (let ((source (mu/or (field data :source) "Canvas snapshot")))
+    (ui/text (string-replace (str source) "snapshot:" "") #t)))
+
+(defun mu/status-row (node)
+  (el "div" (list (attr :class "mu-row"))
+    (list
+      (el "div" (list (attr :class "mu-row-head"))
+        (list
+          (ui/badge (mu/state-label (mu/or (field node :state) "neutral"))
+                    (mu/tone (mu/or (field node :state) "neutral")))
+          (el "strong" nil (list (txt (mu/str (field node :label)))))))
+      (if (nil? (field node :detail))
+          nil
+          (ui/text (field node :detail) #t)))))
+
+(defun mu/log-row (entry)
+  (el "div" (list (attr :class "mu-row"))
+    (list
+      (el "div" (list (attr :class "mu-row-head"))
+        (list
+          (ui/badge (mu/state-label (mu/or (field entry :level) "neutral"))
+                    (mu/tone (mu/or (field entry :level) "neutral")))
+          (el "strong" nil (list (txt (mu/str (field entry :message))))))))))
+
+(defun mu/details (summary rows render)
+  (if (nil? rows)
+      nil
+      (el "details" (list (attr :class "mu-more"))
+        (list
+          (el "summary" nil (list (txt summary)))
+          (el "div" (list (attr :class "mu-rows")) (map render rows))))))
+
+(defun mu/status-list (spec)
+  (let ((nodes (mu/or (field spec :nodes) (list)))
+        (data (mu/or (field spec :data) (list))))
+    (if (= (field data :state) "no_data")
+        (ui/empty (mu/str (field spec :title))
+                  (mu/str (field data :detail)))
+        (list
+          (el "div" (list (attr :class "mu-rows"))
+            (map 'mu/status-row (take 3 nodes)))
+          (mu/details
+            (str "Show " (mu/count (drop 3 nodes)) " more")
+            (drop 3 nodes)
+            'mu/status-row)
+          (mu/footer data)))))
+
+(defun mu/event-log (spec)
+  (let ((entries (mu/or (field spec :entries) (list)))
+        (data (mu/or (field spec :data) (list))))
+    (if (= (field data :state) "no_data")
+        (ui/empty (mu/str (field spec :title))
+                  (mu/str (field data :detail)))
+        (list
+          (el "div" (list (attr :class "mu-rows"))
+            (map 'mu/log-row (take 4 entries)))
+          (mu/details
+            (str "Show " (mu/count (drop 4 entries)) " more")
+            (drop 4 entries)
+            'mu/log-row)
+          (mu/footer data)))))
+
+(defun mu/rich-card (spec)
+  (let ((data (mu/or (field spec :data) (list))))
+    (if (= (field data :state) "no_data")
+        (ui/empty (mu/str (field spec :title))
+                  (mu/str (field data :detail)))
+        (list
+          (ui/text (mu/str (field spec :body)) #f)
+          (mu/footer data)))))
+
+(defun mu/plot-series (spec)
+  (mu/or (field spec :series) (list)))
+
+(defun mu/plot-first-series (spec)
+  (first (mu/plot-series spec)))
+
+(defun mu/plot-points (spec)
+  (let ((series (mu/plot-first-series spec)))
+    (if (nil? series) (list) (mu/or (field series :points) (list)))))
+
+(defun mu/plot-value (point)
+  (let ((value (field point :y)))
+    (if (nil? value) 0 value)))
+
+(defun mu/plot-label (point)
+  (mu/or (field point :label) (mu/or (field point :id) (field point :x))))
+
+(defun mu/plot-max (points)
+  (let ((values (map 'mu/plot-value points)))
+    (if (nil? values) 1 (max 1 (reduce 'max (first values) (rest values))))))
+
+(defun mu/bar-row (point maximum)
+  (let ((value (mu/plot-value point))
+        (label (mu/plot-label point))
+        (width (if (<= maximum 0) 0 (* 100 (/ value maximum)))))
+    (el "div" (list (attr :class "mu-bar-row"))
+      (list
+        (el "div" (list (attr :class "mu-bar-label")) (list (txt label)))
+        (el "div" (list (attr :class "mu-bar-track"))
+          (list (el "span" (list (attr :class "mu-bar-fill")
+                                 (attr :style (str "width:" width "%")))
+                    nil)))
+        (el "span" (list (attr :class "mu-bar-value")) (list (txt value)))))))
+
+(defun mu/plot-bars (spec)
+  (let ((points (mu/plot-points spec)))
+    (if (nil? points)
+        (ui/empty "No bars" "The live projection returned no points.")
+        (el "div" (list (attr :class "mu-bars"))
+          (map-with 'mu/bar-row (mu/plot-max points) points)))))
+
+(defun mu/plot-line-series (series)
+  (let ((points (mu/or (field series :points) (list))))
+    (if (nil? points)
+        nil
+        (list
+          (el "div" (list (attr :class "mu-line-label")) (list (txt (mu/str (field series :name)))))
+          (el "div" (list (attr :class "mu-bars"))
+            (map-with 'mu/bar-row (mu/plot-max points) points))))))
+
+(defun mu/plot-lines (spec)
+  (let ((series (mu/plot-series spec)))
+    (if (nil? series)
+        (ui/empty "No series" "The live projection returned no series.")
+        (el "div" (list (attr :class "mu-lines"))
+          (map 'mu/plot-line-series series)))))
+
+(defun mu/plot-header (spec)
+  (list
+    (el "div" (list (attr :class "mu-plot-head"))
+      (list
+        (txt (mu/str (field spec :title)))
+        (ui/badge (mu/str (field spec :kind)) "neutral")))
+    (ui/text (mu/str (field spec :source)) #t)))
+
+(defun mu/table-row-data (row)
+  (list (mu/str (field row :label))
+        (mu/str (field row :series))
+        (mu/str (field row :x))
+        (mu/str (field row :y))))
+
+(defun mu/plot-table (spec)
+  (let ((rows (mu/or (field spec :table) (list)))
+        (shown (take 12 rows)))
+    (if (nil? rows)
+        nil
+        (el "details" (list (attr :class "mu-more"))
+          (list
+            (el "summary" nil
+              (list (txt (if (> (length rows) 12)
+                              (str "Show 12 of " (length rows) " typed rows")
+                              (str "Show " (length rows) " typed rows")))))
+            (ui/table (list "label" "series" "x" "y")
+              (map 'mu/table-row-data shown)))))))
+
+(defun mu/plot-source (spec)
+  (let ((source (field spec :source)))
+    (if (nil? source)
+        nil
+        (el "details" (list (attr :class "mu-more"))
+          (list
+            (el "summary" nil (list (txt "Source and freshness")))
+            (ui/text (mu/str source) #t))))))
+
+(defun mu/plot (spec)
+  (let ((kind (str (field spec :kind))))
+    (ui/card (mu/str (field spec :title)) nil
+      (list
+        (cond
+          ((= kind "line") (mu/plot-lines spec))
+          ((= kind "scatter") (mu/plot-bars spec))
+          (else (mu/plot-bars spec)))
+        (mu/plot-table spec)
+        (mu/plot-source spec)))))
+
+(defun mu/project-link (item selected)
+  (let ((id (mu/str (field item :id)))
+        (label (mu/str (field item :label)))
+        (live (field item :live)))
+    (el "a" (list (attr :href (str "?scope=project&project=" id))
+                  (attr :class (if (= id selected) "active" "")))
+      (list
+        (txt label)
+        (if live #f (ui/badge "fixture" "warn"))))))
+
+(defun mu/project-selector (items selected)
+  (if (nil? items)
+      nil
+      (el "details" (list (attr :class "mu-more mu-selector"))
+        (list
+          (el "summary" nil (list (txt (str "Projects · " (length items) " canonical IDs"))))
+          (el "div" (list (attr :class "mu-project-links"))
+            (map-with 'mu/project-link selected items))))))
+
+(defun mu/back-link (scope)
+  (if (= scope "project")
+      (el "a" (list (attr :class "mu-back") (attr :href "?scope=desktop"))
+        (list (txt "← Desktop")))
+      nil))
+
+(defun mu/widget (widget)
+  (let ((spec (field widget :spec))
+        (kind (field (field widget :spec) :kind)))
+    (let ((title (mu/str (field spec :title))))
+      (cond
+        ((= kind "status_list") (ui/card title nil (mu/status-list spec)))
+        ((= kind "event_log") (ui/card title nil (mu/event-log spec)))
+        ((= kind "rich_card") (ui/card title nil (mu/rich-card spec)))
+        ((or (= kind "bars") (= kind "line") (= kind "scatter") (= kind "function")) (mu/plot spec))
+        (else (ui/card title nil (list (ui/text "Unsupported Mu section." #t))))))))
+
+(defun mu/widget-id (id)
+  (if (member? id '("presence-route" "exceptions" "outcomes" "milestones"
+                    "logs" "decisions" "kpis" "dependencies" "diffs"
+                    "resources" "notes" "scope-summary" "tree" "projects"
+                    "activity" "child" "agents"))
+      id
+      nil))
+
+(defun mu/widget-at (widgets id desktop project space page)
+  (el "section" (list (attr :id (str "surface-" id))
+                      (attr :class "mu-surface")
+                      (attr :data-surface id)
+                      (attr :data-surface-key
+                        (hysteresis/surface-key desktop project space page id)))
+    (list (mu/widget (mu/get widgets id)))))
+
+(defun mu/widget-forms (widgets ids desktop project space page)
+  (if (nil? ids)
+      nil
+      (cons (mu/widget-at widgets (first ids) desktop project space page)
+            (mu/widget-forms widgets (rest ids) desktop project space page))))
+
+(defun mu/widget-ids (widgets ids)
+  (if (nil? ids)
+      nil
+      (if (nil? (mu/get widgets (first ids)))
+          (mu/widget-ids widgets (rest ids))
+          (cons (first ids)
+                (mu/widget-ids widgets (rest ids))))))
+
+(defun mu/nav-link (target label current)
+  (el "a"
+    (list (attr :href (str "?scope=" target))
+          (attr :class (if (= target current) "active" "")))
+    (list (txt label))))
+
+(defun mu/nav (current)
+  (el "nav" (list (attr :class "mu-nav") (attr :aria-label "Attention scope"))
+    (list
+      (mu/nav-link "mission_control" "Mission" current)
+      (mu/nav-link "desktop" "Desktop" current)
+      (mu/nav-link "project" "Project" current)
+      (mu/nav-link "resource" "Resource" current))))
+
+(defun mu/scope-label (scope)
+  (cond
+    ((= scope "mission_control") "Mission Control")
+    ((= scope "desktop") "Desktop")
+    ((= scope "project") "Project")
+    ((= scope "resource") "Resource")
+    (else scope)))
+
+(defun mu/note-lines (nodes)
+  (if (nil? nodes)
+      nil
+      (cons
+        (str (field (first nodes) :label)
+             (if (nil? (field (first nodes) :detail))
+                 ""
+                 (str " — " (field (first nodes) :detail))))
+        (mu/note-lines (rest nodes)))))
+
+(defun mu/notes-text (widgets)
+  (let ((notes (mu/get widgets "notes")))
+    (if (nil? notes)
+        "No canonical note source is observed at this scope."
+        (let ((spec (field notes :spec))
+              (data (field (field notes :spec) :data)))
+          (if (= (field data :state) "no_data")
+              (mu/str (field data :detail))
+              (string-join (mu/note-lines (field spec :nodes)) "\n"))))))
+
+(defun mu/route-text (widgets)
+  (let ((route (mu/get widgets "presence-route")))
+    (if (nil? route)
+        "No presence route was observed at this scope."
+        (mu/str (field (field route :spec) :body)))))
+
+(defun mu/sheet (widgets)
+  (el "aside" (list (attr :id "mu-sheet") (attr :class "mu-sheet"))
+    (list
+      (el "div" (list (attr :class "mu-sheet-head"))
+        (list
+          (el "strong" nil (list (txt "Margin · Agent · Share")))
+          (el "a" (list (attr :class "mu-sheet-close") (attr :href "#"))
+            (list (txt "Close")))))
+      (el "section" (list (attr :class "mu-sheet-body"))
+        (list
+          (el "h3" nil (list (txt "Margin")))
+          (ui/text (mu/notes-text widgets) #t)
+          (el "h3" nil (list (txt "Agent")))
+          (ui/text (mu/route-text widgets) #f)
+          (ui/text "Canvas owns this recipient; the shell does not reroute." #t)
+          (el "h3" nil (list (txt "Share")))
+          (el "p" nil
+            (list
+              (ui/badge "ACL inherited" "neutral")
+              (ui/badge "review only" "neutral")
+              (ui/badge "no publish authority" "warn")))
+          (ui/text "No share link is created from this sheet." #t))))))
+
+(defun mu/mobile-css ()
+  "
+:root { color-scheme: light dark; --bg:#0b0d10; --panel:#171c23; --line:#2a323c; --text:#eef2f5; --muted:#8f9aa6; --accent:#5ce1c2; }
+* { box-sizing:border-box; }
+body { margin:0 auto; max-width:720px; min-height:100dvh; padding:14px max(16px,env(safe-area-inset-right)) 120px max(16px,env(safe-area-inset-left)); background:radial-gradient(120% 60% at 15% 0%,#17232a 0%,transparent 58%),var(--bg); color:var(--text); font:16px/1.45 -apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',system-ui,sans-serif; }
+.mu-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; padding:2px 2px 14px; }
+.mu-brand { display:flex; align-items:center; gap:9px; font-weight:650; }
+.mu-mark { width:13px; height:13px; border-radius:4px 13px 4px 13px; background:var(--accent); box-shadow:0 0 0 4px #5ce1c21a; }
+.mu-scope { color:var(--muted); font-size:12px; letter-spacing:.06em; text-transform:uppercase; }
+.ui-stack { gap:14px; }
+.ui-card { background:var(--panel); border:1px solid var(--line); border-radius:18px; padding:16px; }
+.ui-card h2 { margin:0 0 12px; font-size:17px; line-height:1.2; letter-spacing:-.01em; }
+.ui-card p { white-space:pre-wrap; overflow-wrap:anywhere; }
+.ui-muted { color:var(--muted); font-size:12px; }
+.mu-rows { display:flex; flex-direction:column; gap:8px; }
+.mu-row { padding:10px 0; border-top:1px solid #ffffff0a; }
+.mu-row:first-child { border-top:0; padding-top:0; }
+.mu-row-head { display:flex; gap:8px; align-items:flex-start; }
+.mu-row-head strong { font-weight:560; line-height:1.3; overflow-wrap:anywhere; }
+.ui-badge { display:inline-block; padding:2px 7px; border:1px solid var(--line); border-radius:999px; font-size:10px; color:var(--muted); white-space:nowrap; }
+.ui-badge-good { color:#6fe3a1; border-color:#6fe3a155; }
+.ui-badge-warn { color:#f1c46a; border-color:#f1c46a55; }
+.ui-badge-bad { color:#ff7b7b; border-color:#ff7b7b55; }
+.mu-more { margin-top:10px; border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
+.mu-more summary { cursor:pointer; color:var(--text); font-weight:600; font-size:13px; min-height:44px; display:flex; align-items:center; }
+.mu-more .mu-rows { margin-top:10px; }
+.mu-nav { position:fixed; left:50%; bottom:0; transform:translateX(-50%); z-index:10; width:min(100%,720px); display:grid; grid-template-columns:repeat(4,1fr); gap:2px; padding:8px max(10px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left)); background:#0b0d10f2; border-top:1px solid var(--line); backdrop-filter:blur(16px); }
+.mu-nav a { min-height:46px; display:flex; align-items:center; justify-content:center; border-radius:12px; color:var(--muted); text-decoration:none; font-size:11px; font-weight:600; letter-spacing:.02em; }
+.mu-nav a.active { color:var(--text); background:#ffffff0b; }
+.mu-head-actions { display:flex; flex-direction:column; align-items:flex-end; gap:7px; }
+.mu-sheet-trigger { min-height:44px; display:inline-flex; align-items:center; padding:0 12px; border:1px solid #5ce1c255; border-radius:999px; background:#102521f2; color:#d8fff6; text-decoration:none; font-size:11px; font-weight:600; white-space:nowrap; }
+.mu-sheet { display:none; position:fixed; left:50%; bottom:0; transform:translateX(-50%); z-index:30; width:min(100%,720px); max-height:86dvh; overflow:auto; background:#12171d; border:1px solid var(--line); border-radius:24px 24px 0 0; padding:10px max(16px,env(safe-area-inset-right)) max(22px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left)); box-shadow:0 -24px 60px #000a; }
+.mu-sheet:target { display:block; }
+.mu-sheet-head { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:4px 0 8px; }
+.mu-sheet-head strong { color:#d8fff6; font-size:14px; }
+.mu-sheet-close { color:var(--muted); text-decoration:none; border:1px solid var(--line); border-radius:10px; padding:6px 9px; font-size:12px; }
+.mu-sheet-body h3 { font-size:14px; margin:16px 0 6px; }
+.mu-sheet-body p { white-space:pre-wrap; }
+.mu-plot-head { display:flex; justify-content:space-between; gap:8px; align-items:center; margin-bottom:4px; font-weight:600; }
+.mu-bars { display:flex; flex-direction:column; gap:7px; margin-top:8px; }
+.mu-bar-row { display:grid; grid-template-columns:minmax(88px,42%) 1fr auto; gap:8px; align-items:center; font-size:12px; }
+.mu-bar-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); }
+.mu-bar-track { height:8px; border-radius:999px; background:#ffffff0d; overflow:hidden; min-width:40px; }
+.mu-bar-fill { display:block; height:100%; border-radius:999px; background:linear-gradient(90deg,#5ce1c2,#58a6ff); }
+.mu-bar-value { min-width:24px; text-align:right; font-variant-numeric:tabular-nums; }
+.mu-lines { display:flex; flex-direction:column; gap:10px; margin-top:8px; color:var(--accent); }
+.mu-line-label { color:var(--muted); font-size:11px; margin-bottom:2px; }
+.mu-lines .ui-sparkline { width:100%; height:72px; color:var(--accent); }
+.mu-more table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:11px; }
+.mu-more th, .mu-more td { text-align:left; padding:4px 3px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+.mu-selector { margin:0 0 2px; }
+.mu-selector .mu-project-links { display:flex; flex-direction:column; gap:2px; margin-top:8px; max-height:260px; overflow:auto; }
+.mu-project-links a { min-height:44px; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; border-radius:9px; color:var(--text); text-decoration:none; overflow-wrap:anywhere; }
+.mu-project-links a.active { background:#5ce1c21a; color:#d8fff6; }
+.mu-back { color:var(--accent); text-decoration:none; font-size:12px; font-weight:600; }
+.mu-polybar { position:sticky; top:0; z-index:9; margin:-14px -16px 12px; padding:10px max(16px,env(safe-area-inset-right)) 8px max(16px,env(safe-area-inset-left)); background:#0b0d10e8; border-bottom:1px solid var(--line); backdrop-filter:blur(16px); }
+.mu-polybar-row { display:flex; align-items:center; gap:10px; }
+.mu-breadcrumb { flex:1; min-width:0; font-size:12px; color:var(--muted); overflow-wrap:anywhere; }
+.mu-breadcrumb .mu-scope { display:inline; }
+.mu-page-tabs { display:flex; gap:4px; margin-top:8px; overflow-x:auto; padding-bottom:1px; }
+.mu-page-tabs a { min-height:36px; display:inline-flex; align-items:center; padding:0 12px; border-radius:999px; color:var(--muted); text-decoration:none; font-size:12px; font-weight:600; white-space:nowrap; border:1px solid transparent; }
+.mu-page-tabs a.active { color:var(--text); background:#ffffff0b; border-color:var(--line); }
+.mu-surfaces { display:grid; grid-template-columns:1fr; gap:14px; }
+.mu-surface { min-width:0; }
+@media (min-width:900px) {
+  body { max-width:1180px; }
+  .mu-surfaces { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
+  .mu-surface:has(.ui-card h2) { min-height:0; }
+}
+@media (prefers-color-scheme: light) {
+:root { color-scheme: light; --bg:#f6f6f3; --panel:#ffffff; --line:#d9d9d2; --text:#1b1b1f; --muted:#60656d; --accent:#0f766e; }
+body { background:radial-gradient(110% 55% at 15% 0%,#eef4ef 0%,transparent 58%),var(--bg); }
+.ui-card { background:var(--panel); }
+.mu-nav { background:#f6f6f3f2; }
+.mu-polybar { background:#f6f6f3e8; }
+.mu-sheet { background:var(--panel); }
+.mu-sheet-head strong { color:var(--text); }
+.mu-sheet-trigger { background:#e7f4f0; color:#0f5f58; border-color:#0f766e55; }
+.mu-project-links a.active { background:#0f766e14; color:#0f5f58; }
+.mu-bar-track { background:#0000000b; }
+.mu-more th, .mu-more td { border-bottom-color:var(--line); }
+}
+@media (min-width:700px) { body { padding-left:24px; padding-right:24px; } .ui-card { padding:20px; } }
+@media (prefers-reduced-motion:reduce) { * { scroll-behavior:auto; } }
+")
+
+(defun mu/page-id-equal? (page id)
+  (= (mu/str (field page :id)) id))
+
+(defun mu/find-page (pages page-id)
+  (find-with 'mu/page-id-equal? page-id pages))
+
+(defun mu/active-page (view page)
+  (let ((pages (mu/or (field view :pages) (list)))
+        (wanted (mu/or page "overview")))
+    (let ((found (mu/find-page pages wanted)))
+      (if (nil? found)
+          (if (nil? pages) nil (first pages))
+          found))))
+
+(defun mu/page-href (scope project page-id)
+  (if (= scope "project")
+      (str "?scope=project&project=" (mu/str project) "&page=" (mu/str page-id))
+      (str "?scope=" scope "&page=" (mu/str page-id))))
+
+(defun mu/page-identity (scope project space view page-id)
+  (let ((desktop (mu/str (mu/or (field view :desktop) "fpl")))
+        (project-id (if (= scope "project") (mu/str project) ""))
+        (space-id (mu/str (mu/or (field view :space) space)))
+        (page (mu/str page-id)))
+    (hysteresis/page-key desktop project-id space-id page)))
+
+(defun mu/page-link (scope project space view page current)
+  (let ((id (mu/str (field page :id)))
+        (title (mu/str (field page :title)))
+        (key (mu/page-identity scope project space view id)))
+    (el "a" (list (attr :href (mu/page-href scope project id))
+                  (attr :class (if (= id current) "active" ""))
+                  (attr :data-page-key key)
+                  (attr :title key)
+                  (attr :aria-current (if (= id current) "page" #f)))
+      (list (txt title)))))
+
+(defun mu/page-tab (page ctx)
+  (mu/page-link
+    (mu/str (field ctx :scope))
+    (field ctx :project)
+    (mu/str (field ctx :space))
+    (field ctx :view)
+    page
+    (mu/str (field ctx :current))))
+
+(defun mu/page-tabs (scope project space view pages current)
+  (if (nil? pages)
+      nil
+      (el "nav" (list (attr :class "mu-page-tabs") (attr :aria-label "Hysteresis pages"))
+        (map-with 'mu/page-tab
+          (list
+            (list :scope scope)
+            (list :project project)
+            (list :space space)
+            (list :view view)
+            (list :current current))
+          pages))))
+
+(defun mu/polybar (scope project view active-page)
+  (let ((desktop (mu/str (mu/or (field view :desktop) "fpl")))
+        (space (mu/str (mu/or (field view :space) (if (= scope "project") "project" "desktop"))))
+        (project-name (if (nil? project) "Mission Control" (mu/str project)))
+        (pages (mu/or (field view :pages) (list)))
+        (active-id (if (nil? active-page) (mu/str (mu/or (field view :active_page) "overview")) (mu/str (field active-page :id)))))
+    (el "header" (list (attr :class "mu-polybar"))
+      (list
+        (el "div" (list (attr :class "mu-polybar-row"))
+          (list
+            (el "div" (list (attr :class "mu-brand"))
+              (list (el "span" (list (attr :class "mu-mark") (attr :aria-hidden "true")) nil)
+                    (txt "Hysteresis")))
+            (el "div" (list (attr :class "mu-breadcrumb") (attr :aria-label "Scope"))
+              (list
+                (txt (str desktop " / " space " / " project-name))
+                (el "span" (list (attr :class "mu-scope"))
+                  (list (txt (str " · " (mu/scope-label scope) " · "
+                                  (mu/str (mu/or (field view :refresh_label) ""))))))))
+            (el "a" (list (attr :class "mu-sheet-trigger") (attr :href "#mu-sheet"))
+              (list (txt "Margin · Agent · Share")))))
+        (mu/page-tabs scope project space view pages active-id)))))
+
+(defun mu/view (scope page bundle)
+  (let ((views (field bundle :views))
+        (missing (field bundle :missing)))
+    (if (not (nil? missing))
+        (ui/empty "Scoped view unavailable"
+                  (string-join missing ", "))
+        (let ((view (mu/get views scope)))
+          (if (nil? view)
+              (ui/empty "No verified scope"
+                        "The requested scope is not authorized for this principal.")
+              (let ((widgets (field view :widgets))
+                    (project (mu/str (mu/or (field view :selected_project) "verk-social-1")))
+                    (desktop (mu/str (mu/or (field view :desktop) "fpl")))
+                    (project-id (if (= scope "project") project ""))
+                    (space-id (mu/str (mu/or (field view :space) (if (= scope "project") "project" "desktop"))))
+                    (active (mu/active-page view page))
+                    (active-id (if (nil? active) "default" (mu/str (field active :id))))
+                    (fallback-ids (list "tree" "projects" "activity" "child" "agents" "presence-route" "exceptions" "outcomes" "milestones" "logs" "decisions" "kpis" "dependencies" "diffs" "resources" "notes" "scope-summary"))
+                    (ids (if (nil? active)
+                             (mu/widget-ids widgets fallback-ids)
+                             (mu/widget-ids widgets (mu/or (field active :widgets) fallback-ids)))))
+                (list
+                  (el "div" (list (attr :id "mu-live"))
+                    (list
+                      (mu/polybar scope (if (= scope "project") project nil) view active)
+                      (ui/stack
+                        (append
+                          (list (mu/project-selector (field view :selector) (mu/str (field view :selected_project))))
+                          (list (el "div" (list (attr :class "mu-surfaces")
+                                                (attr :data-page active-id)
+                                                (attr :data-page-key
+                                                  (hysteresis/page-key desktop project-id space-id active-id)))
+                                  (mu/widget-forms widgets ids desktop project-id space-id active-id)))
+                          (list (mu/sheet widgets))))))
+                  (mu/nav scope)
+                  (el "script" (list (attr :src "/mobile-live.js") (attr :defer #t)) nil))))))))
+
+(defun main ()
+  (let ((args (cli-args)))
+    (let ((scope (first args))
+          (page (nth 1 args))
+          (json (nth 2 args)))
+      (let ((bundle (json-decode json)))
+        (println
+          (render-page
+            "Hysteresis · FPL"
+            (str (ui/base-css) (mu/mobile-css))
+            (mu/view scope page bundle)))))))

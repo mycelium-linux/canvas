@@ -1,8 +1,17 @@
 //! Transport-independent presentation endpoint. Transport authenticates callers;
 //! this state machine owns admission, revisions and the target's own catalog.
 use crate::{WorkspaceDocument, WorkspacePatch, session::Workspaces};
+use canvas_core::session_resource::{
+    AttachRequest, DetachRequest, LaunchRequest, SessionProjection, SessionRegistry,
+};
 use canvas_core::{Actor, Catalog};
 use serde::{Deserialize, Serialize};
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_millis() as u64)
+}
 
 pub const MAX_FRAME: usize = 4 * 1024 * 1024;
 /// Optional declared status-list surface occupying the workspace's header slot.
@@ -73,6 +82,21 @@ pub enum Command {
     ApplyPatch {
         patch: WorkspacePatch,
     },
+    /// Admit a session resource and return a controller-friendly launch plan.
+    /// This does not execute ADB or start a platform decoder.
+    SessionLaunch {
+        request: LaunchRequest,
+    },
+    /// Attach a display or leased controller to an admitted session.
+    SessionAttach {
+        request: AttachRequest,
+    },
+    /// Release one binding or every controller/display binding.
+    SessionDetach {
+        request: DetachRequest,
+    },
+    /// Read admitted sessions and licence-gated adapter availability.
+    SessionInspect,
 }
 
 #[derive(Clone)]
@@ -82,6 +106,7 @@ pub struct Endpoint {
     owner: String,
     revision: u64,
     session: Option<Workspaces>,
+    sessions: SessionRegistry,
     frames: std::collections::BTreeMap<
         (String, String),
         (
@@ -100,6 +125,7 @@ impl Endpoint {
             owner: owner.into(),
             revision: 1,
             session: None,
+            sessions: SessionRegistry::default(),
             frames: Default::default(),
         }
     }
@@ -107,10 +133,12 @@ impl Endpoint {
     pub fn snapshot(&self) -> serde_json::Value {
         let mut snapshot = serde_json::json!({
             "owner":self.owner, "revision":self.revision,
-            "capabilities":["workspace_read", "workspace_import"],
+            "capabilities":["workspace_read", "workspace_import", "session_launch",
+                "session_attach", "session_detach", "session_inspect"],
             "catalog":self.session.as_ref().map(Workspaces::selector_projection),
             "palette":self.session.as_ref().and_then(|session| session.palette().ok().flatten()),
-            "document":self.session.as_ref().and_then(Workspaces::document)
+            "document":self.session.as_ref().and_then(Workspaces::document),
+            "sessions":self.sessions.projection(now_ms())
         });
         snapshot["observer"] =
             serde_json::to_value(self.observer.current(std::time::Instant::now()))
@@ -138,7 +166,8 @@ impl Endpoint {
 
     pub fn checkpoint(&self) -> serde_json::Value {
         serde_json::json!({"schema_version":1,"owner":self.owner,"revision":self.revision,
-            "projection":self.session.as_ref().map(Workspaces::retained_projection)})
+            "projection":self.session.as_ref().map(Workspaces::retained_projection),
+            "session_resources":self.sessions.projection(now_ms())})
     }
 
     pub fn observer_frame(&self) -> Option<&crate::observer::Frame> {
@@ -244,6 +273,8 @@ impl Endpoint {
             owner: String,
             revision: u64,
             projection: Option<Projection>,
+            #[serde(default)]
+            session_resources: Option<SessionProjection>,
         }
         let checkpoint: Checkpoint = serde_json::from_str(raw).map_err(|_| "Invalid checkpoint")?;
         if checkpoint.schema_version != 1 || checkpoint.owner != owner || checkpoint.revision == 0 {
@@ -264,6 +295,12 @@ impl Endpoint {
                     selected: projection.selected,
                 },
             })?;
+        }
+        if let Some(sessions) = checkpoint.session_resources {
+            endpoint
+                .sessions
+                .restore_projection(sessions, now_ms())
+                .map_err(|error| error.to_string())?;
         }
         endpoint.revision = checkpoint.revision;
         Ok(endpoint)
@@ -286,6 +323,7 @@ impl Endpoint {
                 | Command::SurfaceSnapshot { .. }
                 | Command::ObserverFrame { .. }
                 | Command::SurfaceNavigate { .. }
+                | Command::SessionInspect
         );
         if writes && request.expected_revision != Some(self.revision) {
             return Err("Stale or missing endpoint revision; inspect this target first".into());
@@ -400,6 +438,34 @@ impl Endpoint {
                 self.frames
                     .insert(key, (frame, data, std::time::Instant::now()));
                 return Ok(serde_json::json!({"accepted":true}));
+            }
+            Command::SessionLaunch { request } => {
+                let receipt = self
+                    .sessions
+                    .launch(&request, now_ms())
+                    .map_err(|error| error.to_string())?;
+                self.revision = next_revision;
+                return serde_json::to_value(receipt).map_err(|error| error.to_string());
+            }
+            Command::SessionAttach { request } => {
+                let receipt = self
+                    .sessions
+                    .attach(&request, now_ms())
+                    .map_err(|error| error.to_string())?;
+                self.revision = next_revision;
+                return serde_json::to_value(receipt).map_err(|error| error.to_string());
+            }
+            Command::SessionDetach { request } => {
+                let receipt = self
+                    .sessions
+                    .detach(&request, now_ms())
+                    .map_err(|error| error.to_string())?;
+                self.revision = next_revision;
+                return serde_json::to_value(receipt).map_err(|error| error.to_string());
+            }
+            Command::SessionInspect => {
+                return serde_json::to_value(self.sessions.projection(now_ms()))
+                    .map_err(|error| error.to_string());
             }
             Command::Inspect => {}
             Command::ReadDocument => {
@@ -1245,6 +1311,127 @@ mod tests {
         assert!(Endpoint::restore("neo", &saved).is_err());
         assert!(Endpoint::restore("firetv-omni", "{}").is_err());
     }
+    #[test]
+    fn session_launch_attach_detach_is_revision_bound_and_restores_detached() {
+        use canvas_core::session_resource::{
+            AttachMode, AttachRequest, ControllerProfile, DecodeProfile, DetachRequest,
+            LaunchRequest, ResourceScope, Transport,
+        };
+        let mut endpoint = Endpoint::new("firetv-omni");
+        let scope = ResourceScope {
+            desktop_id: "fpl".into(),
+            project_id: "television".into(),
+            resource_kind: "stream".into(),
+            resource_id: "komo4".into(),
+            revision: Some(1),
+            content_id: None,
+        };
+        let launch = LaunchRequest {
+            schema_version: 1,
+            request_id: "launch".into(),
+            scope: scope.clone(),
+            transport: Transport::Hls {
+                url: "http://192.168.2.67:18089/komo4.m3u8".into(),
+            },
+            decode: DecodeProfile::default(),
+            adapter_id: "firetv-hls-native".into(),
+            controllers: vec![ControllerProfile::TvRemote, ControllerProfile::Gamepad],
+            lease_ms: Some(60_000),
+        };
+        let receipt = endpoint
+            .execute(Request {
+                schema_version: 1,
+                request_id: "launch".into(),
+                expected_revision: Some(1),
+                command: Command::SessionLaunch {
+                    request: launch.clone(),
+                },
+            })
+            .unwrap();
+        assert_eq!(receipt["created"], true);
+        assert_eq!(receipt["launch_plan"]["package"], "dev.fpl.canvas.tv");
+        assert_eq!(
+            receipt["launch_plan"]["intent_extras"]["canvas_session_id"],
+            receipt["session"]["id"]
+        );
+        assert_eq!(endpoint.revision, 2);
+        assert_eq!(
+            endpoint.snapshot()["sessions"]["sessions"][0]["state"],
+            "ready"
+        );
+        let session_id = receipt["session"]["id"].as_str().unwrap().to_owned();
+
+        let attached = endpoint
+            .execute(Request {
+                schema_version: 1,
+                request_id: "attach".into(),
+                expected_revision: Some(2),
+                command: Command::SessionAttach {
+                    request: AttachRequest {
+                        schema_version: 1,
+                        request_id: "attach".into(),
+                        session_id: session_id.clone(),
+                        generation: 1,
+                        controller: ControllerProfile::Gamepad,
+                        mode: AttachMode::Controller,
+                        takeover: false,
+                        observed_controller_epoch: None,
+                        lease_ms: Some(60_000),
+                    },
+                },
+            })
+            .unwrap();
+        assert_eq!(attached["binding"]["profile"], "gamepad");
+        assert!(
+            attached["actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| a == "dpad_up")
+        );
+        assert_eq!(endpoint.revision, 3);
+        let binding_id = attached["binding"]["id"].as_str().unwrap().to_owned();
+
+        let detached = endpoint
+            .execute(Request {
+                schema_version: 1,
+                request_id: "detach".into(),
+                expected_revision: Some(3),
+                command: Command::SessionDetach {
+                    request: DetachRequest {
+                        schema_version: 1,
+                        request_id: "detach".into(),
+                        session_id: session_id.clone(),
+                        generation: 1,
+                        binding_id: Some(binding_id),
+                        all_controllers: false,
+                    },
+                },
+            })
+            .unwrap();
+        assert_eq!(detached["session"]["state"], "detached");
+
+        let restored =
+            Endpoint::restore("firetv-omni", &endpoint.checkpoint().to_string()).unwrap();
+        let session = &restored.snapshot()["sessions"]["sessions"][0];
+        assert_eq!(session["id"], session_id);
+        assert_eq!(session["state"], "detached");
+        assert_eq!(session["recovered"], true);
+        assert!(session["controllers"].as_array().unwrap().is_empty());
+
+        assert!(
+            endpoint
+                .execute(Request {
+                    schema_version: 1,
+                    request_id: "stale".into(),
+                    expected_revision: Some(1),
+                    command: Command::SessionLaunch { request: launch },
+                })
+                .is_err()
+        );
+        assert_eq!(endpoint.revision, 4);
+    }
+
     #[test]
     fn stale_mutations_and_unsupported_commands_leave_target_unchanged() {
         let mut endpoint = Endpoint::new("tv");
