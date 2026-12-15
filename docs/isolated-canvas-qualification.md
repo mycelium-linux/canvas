@@ -131,3 +131,13 @@ profile fixture: real PTY + libghostty cell state on the middle monitor,
 actual Soil/Journals `kitten icat` stream placement, native GPU media on the
 portrait monitor, and a scripted workspace-switch regression. See
 `docs/bbs-libghostty-spike.md` and `docs/receipts/bbs-profile-20261215.md`.
+
+
+## Mu TUI arm
+
+`scripts/canvas-qualify-mu-tui.sh` qualifies the Mu TUI first-class backend on
+the same private-root exact three-display harness: one shared
+`config/mu/soil-dashboard.json` renders as graphical widgets on the left and as
+a cell-grid Mu TUI on a real PTY/libghostty terminal in the middle, with a
+Kitty rich-media placement through the Journals `kitten icat` adapter and a
+native GPU media panel on the portrait display. See `docs/bbs-mu-tui.md`.
