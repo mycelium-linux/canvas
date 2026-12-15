@@ -130,6 +130,9 @@ mod platform {
 
     impl GlobalHotkey {
         pub fn register(spec: HotkeySpec) -> Result<Self, String> {
+            if std::env::var_os("CANVAS_HEADLESS").is_some() {
+                return Err("global hotkeys are disabled in headless qualification".into());
+            }
             if spec.id == 0 {
                 return Err("global hotkey id must be nonzero".into());
             }

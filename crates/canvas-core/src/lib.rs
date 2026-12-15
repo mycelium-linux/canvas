@@ -262,6 +262,9 @@ mod atomic_write_tests {
 /// fail loud rather than silently sending to the wrong file.
 #[cfg(unix)]
 pub fn stream_socket_path() -> Option<PathBuf> {
+    if std::env::var_os("CANVAS_CONFIG_DIR").is_some() {
+        return runtime_root().map(|root| root.join("stream.sock"));
+    }
     #[cfg(target_os = "macos")]
     {
         let home = std::env::var_os("HOME").map(PathBuf::from)?;
@@ -281,6 +284,9 @@ pub fn stream_socket_path() -> Option<PathBuf> {
 /// this socket and documents retain only the stable source id.
 #[cfg(unix)]
 pub fn external_surface_socket_path() -> Option<PathBuf> {
+    if std::env::var_os("CANVAS_CONFIG_DIR").is_some() {
+        return runtime_root().map(|root| root.join("external-surfaces.sock"));
+    }
     #[cfg(target_os = "macos")]
     {
         let home = std::env::var_os("HOME").map(PathBuf::from)?;
@@ -300,6 +306,9 @@ pub fn external_surface_socket_path() -> Option<PathBuf> {
 /// Unibus and making the same contract usable on macOS and Linux.
 #[cfg(unix)]
 pub fn workspace_mirror_socket_path() -> Option<PathBuf> {
+    if std::env::var_os("CANVAS_CONFIG_DIR").is_some() {
+        return runtime_root().map(|root| root.join("workspace-mirror.sock"));
+    }
     #[cfg(target_os = "macos")]
     {
         let home = std::env::var_os("HOME").map(PathBuf::from)?;

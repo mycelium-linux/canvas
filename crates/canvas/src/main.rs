@@ -9,6 +9,7 @@ use ::canvas::control::{
 };
 use ::canvas::display::{
     DisplayInfo, DisplayRegion, DisplayTarget, DisplayTopology, ResolvedDisplayTarget,
+    cover_desk_crop,
 };
 use ::canvas::hud;
 use ::canvas::interaction::{
@@ -37,6 +38,7 @@ use canvas_core::global_hotkey::{GlobalHotkey, HotkeySpec};
 use canvas_core::notification::Notification;
 use canvas_core::stream_lifecycle::{StreamLifecycle, StreamPhase};
 use canvas_core::{Catalog, ThemePalette, VisualTheme, desktop::WallpaperRequest, layout::Rect};
+use iced::advanced::widget::Widget as _;
 use iced::mouse;
 use iced::widget::canvas::{self, Canvas, Frame, Geometry, Path as CanvasPath, Stroke};
 use iced::widget::{
@@ -64,6 +66,7 @@ use std::time::{Duration, Instant};
 use unibus_media::CameraDetections;
 
 mod default_background;
+mod headless_qualify;
 mod hid_output;
 #[cfg(feature = "voice-popup")]
 mod indicator;
@@ -496,6 +499,175 @@ type PageLoadResult = Result<(iced::widget::image::Handle, [u32; 2], MediaPlan),
 struct LoadedBackground {
     asset: AssetRef,
     handle: iced::widget::image::Handle,
+    source_px: [u32; 2],
+}
+
+/// Positions a fixed-size child at arbitrary (including negative/overflowing)
+/// window-local coordinates without letting the parent viewport clamp its
+/// layout. A surface spanning a display seam must render its full desk-wide
+/// geometry in each host window and let the window clip it, not be squeezed to
+/// the window width (which drew a false border at the seam).
+struct Detached<'a> {
+    content: Element<'a, Message>,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+}
+
+impl<'a> Detached<'a> {
+    fn new(content: impl Into<Element<'a, Message>>, x: f64, y: f64, width: f64, height: f64) -> Self {
+        Self {
+            content: content.into(),
+            x: x as f32,
+            y: y as f32,
+            width: width as f32,
+            height: height as f32,
+        }
+    }
+}
+
+impl<'a> iced::advanced::widget::Widget<Message, Theme, iced::Renderer> for Detached<'a> {
+    fn tag(&self) -> iced::advanced::widget::tree::Tag {
+        self.content.as_widget().tag()
+    }
+
+    fn state(&self) -> iced::advanced::widget::tree::State {
+        self.content.as_widget().state()
+    }
+
+    fn children(&self) -> Vec<iced::advanced::widget::Tree> {
+        self.content.as_widget().children()
+    }
+
+    fn diff(&self, tree: &mut iced::advanced::widget::Tree) {
+        self.content.as_widget().diff(tree);
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut iced::advanced::widget::Tree,
+        renderer: &iced::Renderer,
+        limits: &iced::advanced::layout::Limits,
+    ) -> iced::advanced::layout::Node {
+        let max = limits.max();
+        let child_limits = iced::advanced::layout::Limits::new(
+            Size::ZERO,
+            Size::new(self.width.max(1.0), self.height.max(1.0)),
+        );
+        let child = self
+            .content
+            .as_widget_mut()
+            .layout(tree, renderer, &child_limits)
+            .move_to(Point::new(self.x, self.y));
+        iced::advanced::layout::Node::with_children(max, vec![child])
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut iced::advanced::widget::Tree,
+        layout: iced::advanced::Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn iced::advanced::widget::Operation,
+    ) {
+        self.content.as_widget_mut().operate(
+            tree,
+            layout.children().next().unwrap(),
+            renderer,
+            operation,
+        );
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut iced::advanced::widget::Tree,
+        event: &iced::Event,
+        layout: iced::advanced::Layout<'_>,
+        cursor: iced::mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn iced::advanced::Clipboard,
+        shell: &mut iced::advanced::Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        self.content.as_widget_mut().update(
+            tree,
+            event,
+            layout.children().next().unwrap(),
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &iced::advanced::widget::Tree,
+        layout: iced::advanced::Layout<'_>,
+        cursor: iced::mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+    ) -> iced::mouse::Interaction {
+        self.content.as_widget().mouse_interaction(
+            tree,
+            layout.children().next().unwrap(),
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+
+    fn draw(
+        &self,
+        tree: &iced::advanced::widget::Tree,
+        renderer: &mut iced::Renderer,
+        theme: &Theme,
+        style: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        cursor: iced::mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        if let Some(clipped_viewport) = bounds.intersection(viewport) {
+            self.content.as_widget().draw(
+                tree,
+                renderer,
+                theme,
+                style,
+                layout.children().next().unwrap(),
+                cursor,
+                &clipped_viewport,
+            );
+        }
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut iced::advanced::widget::Tree,
+        layout: iced::advanced::Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: iced::Vector,
+    ) -> Option<iced::advanced::overlay::Element<'b, Message, Theme, iced::Renderer>> {
+        self.content.as_widget_mut().overlay(
+            tree,
+            layout.children().next().unwrap(),
+            renderer,
+            viewport,
+            translation,
+        )
+    }
+}
+
+impl<'a> From<Detached<'a>> for Element<'a, Message> {
+    fn from(widget: Detached<'a>) -> Self {
+        Element::new(widget)
+    }
 }
 
 /// The view change a key press asks for, if any.
@@ -1149,6 +1321,9 @@ struct App {
     workspace_store_path: PathBuf,
     active_project_workspace: Option<String>,
     background_assets: BTreeMap<String, iced::widget::image::Handle>,
+    /// Source-pixel dimensions of each loaded background, so a multi-display
+    /// desk can slice one desk-wide image instead of re-fitting it per window.
+    background_sizes: BTreeMap<String, [u32; 2]>,
     events: Vec<String>,
     screensaver_settings: ScreensaverSettings,
     screensaver_clock: screensaver::FrameClock,
@@ -1258,7 +1433,17 @@ impl App {
         let mut shortcut_errors = Vec::new();
         // One owner of the display inventory: the watch takes the first one and
         // every settled one after it, so nothing else enumerates and drifts.
-        let display_watch = DisplayWatch::start(platform::displays);
+        let display_watch = if std::env::var_os("CANVAS_VIRTUAL_DISPLAYS").is_some() {
+            // The deterministic qualification topology must not register a
+            // CoreGraphics reconfiguration observer on the live session.
+            DisplayWatch::with_parts(
+                canvas_core::display_watch::MonotonicClock::default(),
+                Err("virtual display topology".into()),
+                platform::displays,
+            )
+        } else {
+            DisplayWatch::start(platform::displays)
+        };
         if let Some(error) = display_watch.last_error() {
             shortcut_errors.push(format!("display inventory unavailable: {error}"));
         }
@@ -1659,6 +1844,7 @@ impl App {
             active_project_workspace,
             events: store_notes,
             background_assets: BTreeMap::new(),
+            background_sizes: BTreeMap::new(),
             screensaver_settings: ScreensaverSettings::default(),
             screensaver_clock: screensaver::FrameClock::new(
                 ScreensaverSettings::default().max_fps,
@@ -1726,6 +1912,7 @@ impl App {
             curve,
             from_placements,
             self.project_palette(),
+            self.document.background.clone(),
         ));
     }
 
@@ -2642,6 +2829,8 @@ impl App {
                         );
                     }
                     self.replan_rasters();
+                    #[cfg(feature = "lua-scenes")]
+                    self.refresh_desktop_bar(false);
                 }
                 Task::none()
             }
@@ -3115,6 +3304,8 @@ impl App {
                     Ok(loaded) => {
                         let sha256 = loaded.asset.sha256.clone();
                         self.background_assets.insert(sha256.clone(), loaded.handle);
+                        self.background_sizes
+                            .insert(sha256.clone(), loaded.source_px);
                         let background = Background::Image {
                             asset: loaded.asset,
                             fit: BackgroundFit::Cover,
@@ -4211,7 +4402,10 @@ impl App {
         self.publish_wanted_video();
         self.bump();
         self.emit_event(format!("page_switched {index}"));
-        Task::none()
+        // The idle tick is seconds long, so a newly revealed live image must
+        // claim its decode now rather than showing a blank tile until the next
+        // tick. Parked sources are still skipped by reload_live_images.
+        self.reload_live_images()
     }
 
     /// Open a task receipt wherever its owning prompt surface currently lives.
@@ -6478,13 +6672,14 @@ impl App {
                     self.bump();
                     self.switch_timings.record("switch_total", switch_started.elapsed());
                     self.status = format!("Switched to workspace '{name}'.");
+                    let media_task = self.reload_live_images();
                     self.answer(
                         pending,
                         Outcome::Ok {
                             receipt: Receipt::WorkspaceSwitched { name },
                         },
                     );
-                    Task::none()
+                    media_task
                 } else {
                     // Provision a new workspace with a repo-status table so the
                     // user sees live data immediately instead of an empty screen.
@@ -6587,13 +6782,14 @@ impl App {
                         format!("Provisioned workspace '{name}' with a repo-status table.");
                     self.emit_event(format!("workspace_provisioned {name}"));
                     Self::merge_alfalfa_projects(&mut self.catalog);
+                    let media_task = self.reload_live_images();
                     self.answer(
                         pending,
                         Outcome::Ok {
                             receipt: Receipt::WorkspaceSwitched { name },
                         },
                     );
-                    Task::none()
+                    media_task
                 }
             }
             Command::WorkspaceRead { name } => {
@@ -9310,6 +9506,9 @@ impl App {
             .apply_patch(&patch, &self.catalog)
             .map_err(|error| Failure::invalid(error.to_string()))?;
         self.ensure_background_available(&next)?;
+        // Background edits are workspace changes too: commit atomically, but
+        // cross-fade the previous ground instead of hard-flipping it.
+        self.start_transition();
         self.document = next;
         self.reset_background_animation();
         self.bump();
@@ -13189,21 +13388,15 @@ impl App {
                         let plane = stack![plane, accent];
                         let surface_id = placement.surface_id.clone();
                         Some(
-                            container(
+                            Detached::new(
                                 mouse_area(plane)
                                     .on_enter(Message::SurfaceHover(Some(surface_id)))
                                     .on_exit(Message::SurfaceHover(None)),
+                                bounds.x,
+                                bounds.y,
+                                bounds.width,
+                                bounds.height,
                             )
-                            .width(Length::Fill)
-                            .height(Length::Fill)
-                            .padding(iced::Padding {
-                                top: bounds.y as f32,
-                                right: 0.0,
-                                bottom: 0.0,
-                                left: bounds.x as f32,
-                            })
-                            .align_x(iced::alignment::Horizontal::Left)
-                            .align_y(iced::alignment::Vertical::Top)
                             .into(),
                         )
                     })
@@ -13324,13 +13517,31 @@ impl App {
             match &self.document.background {
                 Background::Image { asset, fit } => {
                     if let Some(handle) = self.background_assets.get(&asset.sha256) {
-                        layers.push(
-                            image_widget(handle.clone())
-                                .width(Length::Fill)
-                                .height(Length::Fill)
-                                .content_fit(background_fit(*fit))
-                                .into(),
-                        );
+                        let mut image = image_widget(handle.clone())
+                            .width(Length::Fill)
+                            .height(Length::Fill);
+                        // One desk image, sliced across the wall. Re-fitting it
+                        // per window restarted the picture at every monitor and
+                        // read as cross-rendering/flipping at the seams.
+                        let sliced = if self.selected_display_ids.len() > 1
+                            && matches!(fit, BackgroundFit::Cover)
+                        {
+                            self.background_sizes.get(&asset.sha256).and_then(|source| {
+                                cover_desk_crop(*source, self.frame, viewport)
+                            })
+                        } else {
+                            None
+                        };
+                        image = match sliced {
+                            Some(crop) => image.content_fit(ContentFit::Fill).crop(Rectangle {
+                                x: crop.x,
+                                y: crop.y,
+                                width: crop.width,
+                                height: crop.height,
+                            }),
+                            None => image.content_fit(background_fit(*fit)),
+                        };
+                        layers.push(image.into());
                     }
                 }
                 Background::Shader { shader_id, .. } => layers.push(screensaver::view_in(
@@ -13338,17 +13549,48 @@ impl App {
                     self.screensaver_elapsed,
                     desk,
                 )),
-                Background::Theme => layers.push(
-                    image_widget(default_background::handle())
+                Background::Theme => {
+                    let mut image = image_widget(default_background::handle())
                         .width(Length::Fill)
-                        .height(Length::Fill)
-                        .content_fit(ContentFit::Cover)
-                        .into(),
-                ),
+                        .height(Length::Fill);
+                    let sliced = if self.selected_display_ids.len() > 1 {
+                        cover_desk_crop(default_background::SOURCE_PX, self.frame, viewport)
+                    } else {
+                        None
+                    };
+                    image = match sliced {
+                        Some(crop) => image.content_fit(ContentFit::Fill).crop(Rectangle {
+                            x: crop.x,
+                            y: crop.y,
+                            width: crop.width,
+                            height: crop.height,
+                        }),
+                        None => image.content_fit(ContentFit::Cover),
+                    };
+                    layers.push(image.into());
+                }
                 Background::Solid { .. } | Background::Gradient { .. } => {}
                 // Nothing to layer: the ground above already fell back to the
                 // theme gradient for a background this build cannot draw.
                 Background::Unsupported(_) => {}
+            }
+            // Cross-fade the previous ground over the incoming one. A workspace
+            // switch used to swap backgrounds in a single frame while only the
+            // palette eased; with different images/gradients that read as a
+            // hard flip. The incoming ground is already committed atomically;
+            // this only fades the outgoing presentation out beneath content.
+            if let Some(transition) = self.transition.as_ref() {
+                let factor = transition.factor();
+                if factor < 1.0 && transition.from_background != self.document.background
+                    && let Some(previous) = self.previous_background_layer(
+                        &transition.from_background,
+                        viewport,
+                        desk,
+                        1.0 - factor,
+                    )
+                {
+                    layers.push(previous);
+                }
             }
         }
         layers.push(content);
@@ -13619,11 +13861,11 @@ impl App {
                 });
             let signature: Element<'static, Message> = signature.into();
             #[cfg(feature = "lua-scenes")]
-            let signature = if let Some(presentation) = self
-                .desktop_bar
-                .get(&viewport.width)
-                .or_else(|| self.desktop_bar.get(&self.frame.width))
-                .and_then(|bar| bar.retained())
+            let signature = if let Some(presentation) = Self::shell_presentation_for(
+                &self.desktop_bar,
+                viewport.width,
+            )
+            .and_then(|bar| bar.retained())
             {
                 let size = LogicalSize {
                     width: f64::from(viewport.width),
@@ -13679,11 +13921,11 @@ impl App {
                 .as_ref()
                 .is_none_or(|picker| picker.window_cycle)
         {
-            if let Some(presentation) = self
-                .desktop_dock
-                .get(&viewport.width)
-                .or_else(|| self.desktop_dock.get(&self.frame.width))
-                .and_then(|dock| dock.retained())
+            if let Some(presentation) = Self::shell_presentation_for(
+                &self.desktop_dock,
+                viewport.width,
+            )
+            .and_then(|dock| dock.retained())
             {
                 let dock_height = ::canvas::shell_geometry::DOCK_HEIGHT;
                 let size = LogicalSize {
@@ -14037,6 +14279,131 @@ impl App {
         mouse_area(ground)
             .interaction(self.pointer_interaction(window))
             .into()
+    }
+
+    /// Render the outgoing workspace background as a fading overlay during a
+    /// transition. Current ground is drawn first; this fades over it.
+    fn previous_background_layer<'a>(
+        &'a self,
+        background: &'a Background,
+        viewport: Rect,
+        _desk: screensaver::Field,
+        opacity: f32,
+    ) -> Option<Element<'a, Message>> {
+        let opacity = opacity.clamp(0.0, 1.0);
+        if opacity <= 0.0 {
+            return None;
+        }
+        match background {
+            Background::Image { asset, fit } => {
+                let handle = self.background_assets.get(&asset.sha256)?;
+                let mut image = image_widget(handle.clone())
+                    .width(Length::Fill)
+                    .height(Length::Fill);
+                let sliced = if self.selected_display_ids.len() > 1
+                    && matches!(fit, BackgroundFit::Cover)
+                {
+                    self.background_sizes.get(&asset.sha256).and_then(|source| {
+                        cover_desk_crop(*source, self.frame, viewport)
+                    })
+                } else {
+                    None
+                };
+                image = match sliced {
+                    Some(crop) => image.content_fit(ContentFit::Fill).crop(Rectangle {
+                        x: crop.x,
+                        y: crop.y,
+                        width: crop.width,
+                        height: crop.height,
+                    }),
+                    None => image.content_fit(background_fit(*fit)),
+                };
+                Some(image.opacity(opacity).into())
+            }
+            Background::Theme => {
+                let mut image = image_widget(default_background::handle())
+                    .width(Length::Fill)
+                    .height(Length::Fill);
+                let sliced = if self.selected_display_ids.len() > 1 {
+                    cover_desk_crop(default_background::SOURCE_PX, self.frame, viewport)
+                } else {
+                    None
+                };
+                image = match sliced {
+                    Some(crop) => image.content_fit(ContentFit::Fill).crop(Rectangle {
+                        x: crop.x,
+                        y: crop.y,
+                        width: crop.width,
+                        height: crop.height,
+                    }),
+                    None => image.content_fit(ContentFit::Cover),
+                };
+                Some(image.opacity(opacity).into())
+            }
+            Background::Solid { color } => {
+                let fill = rgba([
+                    color[0],
+                    color[1],
+                    color[2],
+                    (f32::from(color[3]) * opacity).round() as u8,
+                ]);
+                Some(
+                    container(space::horizontal())
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .style(move |_| container::Style {
+                            background: Some(fill.into()),
+                            ..Default::default()
+                        })
+                        .into(),
+                )
+            }
+            Background::Gradient {
+                angle_degrees,
+                stops,
+            } => {
+                let faded = stops
+                    .iter()
+                    .map(|stop| GradientStop {
+                        offset: stop.offset,
+                        color: [
+                            stop.color[0],
+                            stop.color[1],
+                            stop.color[2],
+                            (f32::from(stop.color[3]) * opacity).round() as u8,
+                        ],
+                    })
+                    .collect::<Vec<_>>();
+                let background = gradient(*angle_degrees, &faded);
+                Some(
+                    container(space::horizontal())
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .style(move |_| container::Style {
+                            background: Some(background.into()),
+                            ..Default::default()
+                        })
+                        .into(),
+                )
+            }
+            Background::Shader { .. } | Background::Unsupported(_) => None,
+        }
+    }
+
+    /// Pick the retained shell scene for a window width. Exact match wins;
+    /// otherwise use the nearest composed width instead of falling back to the
+    /// desk-wide scene, which would compress/clip a different monitor's layout.
+    #[cfg(feature = "lua-scenes")]
+    fn shell_presentation_for(
+        presentations: &BTreeMap<u32, ::canvas::shell_presentation::Presentation>,
+        width: u32,
+    ) -> Option<&::canvas::shell_presentation::Presentation> {
+        presentations.get(&width).or_else(|| {
+            presentations
+                .iter()
+                .min_by_key(|(candidate, _)| candidate.abs_diff(width))
+                .map(|(_, presentation)| presentation)
+        })
     }
 
     /// Shell chrome belongs to each host window, not just the leftmost
@@ -15562,7 +15929,7 @@ fn load_background(path: PathBuf) -> Result<LoadedBackground, Failure> {
         )));
     }
     let sha256 = hash_file(&path)?;
-    let (handle, media_type, _) = decode_image(&path)?;
+    let (handle, media_type, source_px) = decode_image(&path)?;
     Ok(LoadedBackground {
         asset: AssetRef {
             sha256,
@@ -15570,6 +15937,7 @@ fn load_background(path: PathBuf) -> Result<LoadedBackground, Failure> {
             byte_length: metadata.len(),
         },
         handle,
+        source_px,
     })
 }
 
@@ -15873,6 +16241,33 @@ mod platform {
             | NSApplicationPresentationOptions::NSApplicationPresentationAutoHideMenuBar
     }
 
+    /// A deterministic topology for the isolated qualification harness. The
+    /// value is the same `DisplayInfo` JSON the control surface publishes, so a
+    /// test can reproduce the Studio wall without borrowing its real screens.
+    fn virtual_displays() -> Option<Result<Vec<DisplayInfo>, String>> {
+        let raw = std::env::var("CANVAS_VIRTUAL_DISPLAYS").ok()?;
+        Some(parse_virtual_displays(&raw))
+    }
+
+    pub(super) fn parse_virtual_displays(raw: &str) -> Result<Vec<DisplayInfo>, String> {
+        let displays = serde_json::from_str::<Vec<DisplayInfo>>(raw)
+            .map_err(|error| format!("CANVAS_VIRTUAL_DISPLAYS: {error}"))?;
+        if displays.is_empty() {
+            return Err("CANVAS_VIRTUAL_DISPLAYS must name at least one display".into());
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for display in &displays {
+            if display.id.is_empty()
+                || display.frame.width == 0
+                || display.frame.height == 0
+                || !ids.insert(display.id.as_str())
+            {
+                return Err("CANVAS_VIRTUAL_DISPLAYS has an empty, duplicate or zero-size display".into());
+            }
+        }
+        Ok(displays)
+    }
+
     /// Canvas reads its own screens. Routing this through Dock Control made a
     /// second process a hard dependency of Canvas knowing where it can draw:
     /// with nothing listening on the control socket the inventory came back
@@ -15880,6 +16275,9 @@ mod platform {
     /// and Canvas could not be targeted at one.
     #[cfg(target_os = "macos")]
     pub fn displays() -> Result<Vec<DisplayInfo>, String> {
+        if let Some(displays) = virtual_displays() {
+            return displays;
+        }
         Ok(canvas_control::displays::enumerate()?
             .iter()
             .map(|display| DisplayInfo {
@@ -15949,7 +16347,7 @@ mod platform {
 
     #[cfg(not(target_os = "macos"))]
     pub fn displays() -> Result<Vec<DisplayInfo>, String> {
-        Ok(Vec::new())
+        virtual_displays().unwrap_or_else(|| Ok(Vec::new()))
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -16601,6 +16999,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ) {
         println!("canvas {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--headless-qualify") {
+        return headless_qualify::run(std::env::args().skip(2));
     }
     if std::env::args_os().len() != 1 {
         return Err("canvas takes no commands; control it through its owner-local socket".into());
@@ -20632,6 +21033,21 @@ mod tests {
         merge_repos_body(&mut catalog, r#"[{"id":"JARVIS"},{"id":"LibreChat"}]"#);
         assert_eq!(catalog.projects.len(), 3, "existing JARVIS not duplicated");
         assert!(catalog.projects.iter().any(|p| p.id == "LibreChat"));
+    }
+
+    #[test]
+    fn virtual_studio_topology_parses_as_three_exact_displays() {
+        let raw = r#"[
+            {"id":"left","name":"DELL U2415 (3)","frame":{"x":0,"y":0,"width":1920,"height":1200},"primary":true},
+            {"id":"middle","name":"DELL U2415 (2)","frame":{"x":1920,"y":0,"width":1920,"height":1200},"primary":false},
+            {"id":"portrait","name":"DELL U2415","frame":{"x":3840,"y":0,"width":1200,"height":1920},"primary":false}
+        ]"#;
+        let displays = platform::parse_virtual_displays(raw).expect("studio topology");
+        assert_eq!(displays.len(), 3);
+        assert_eq!(displays[0].frame.width, 1920);
+        assert_eq!(displays[2].frame.x, 3840);
+        assert_eq!(displays[2].frame.height, 1920);
+        assert!(platform::parse_virtual_displays("[]").is_err());
     }
 
     #[test]

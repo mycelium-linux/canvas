@@ -1444,6 +1444,11 @@ pub fn read_frame(reader: impl Read) -> Result<Vec<u8>, String> {
 
 #[cfg(unix)]
 pub fn socket_path() -> Result<PathBuf, String> {
+    if std::env::var_os("CANVAS_CONFIG_DIR").is_some() {
+        return canvas_core::runtime_root()
+            .map(|root| root.join("control.sock"))
+            .ok_or_else(|| "Canvas runtime root is unavailable".to_string());
+    }
     #[cfg(target_os = "macos")]
     let path = std::env::var_os("HOME")
         .map(PathBuf::from)
