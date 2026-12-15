@@ -22,3 +22,21 @@ or adding a second dashboard backend.
   no surface nodes in the DOM (visible-first lazy page selection).
 - Existing auth/ACL/SSO/session persistence is unchanged. No live Studio,
   osascript, focus change, or TV action is performed by this slice.
+
+## Canonical hysteresis.myc delivery (2026-12-15)
+
+- The canary is served at `https://hysteresis.myc/` through the existing
+  Mycelium frontdoor/TLS route. Anonymous requests redirect to FPL SSO; `/api/*`
+  requires the session. The dedicated OAuth client callback is
+  `https://hysteresis.myc/auth/callback` (registered via the issuer's DCR
+  endpoint). Founder passkey/magic-link completion remains owner-gated.
+- Surfaces now carry both `data-surface="<id>"` and the canonical Soil
+  `data-surface-key` (`hysteresis/surface-key`), alongside `data-page` and
+  `data-page-key` (`hysteresis/page-key`). Native Canvas and web therefore share
+  the same desktop/project/space/page/surface identity tuple.
+- The bundle resolves `hysteresis_kernel.py` from `HYSTERESIS_KERNEL_PATH`, or
+  from `SOIL_ROOT`/`HYSTERESIS_SOIL_ROOT` `integrations/jupyter`, so deployment
+  uses the reconciled Soil release branch (`a94245fe`, PR #93) rather than a
+  pinned worktree path.
+- Fixed a one-argument `field` call in `mu/polybar` that broke views without
+  `pages` (e.g. `mission_control`).

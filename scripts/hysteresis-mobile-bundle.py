@@ -14,10 +14,19 @@ import os
 import sys
 from pathlib import Path
 
-KERNEL_PATH = Path(os.environ.get(
-    "HYSTERESIS_KERNEL_PATH",
-    "/home/ajmwagar/work/journals-first-cut-1211/integrations/jupyter",
-))
+def kernel_path() -> Path:
+    explicit = os.environ.get("HYSTERESIS_KERNEL_PATH")
+    if explicit:
+        return Path(explicit)
+    soil_root = os.environ.get("SOIL_ROOT") or os.environ.get("HYSTERESIS_SOIL_ROOT")
+    if soil_root:
+        candidate = Path(soil_root) / "integrations" / "jupyter"
+        if (candidate / "hysteresis_kernel.py").is_file():
+            return candidate
+    return Path("/home/ajmwagar/work/journals-first-cut-1211/integrations/jupyter")
+
+
+KERNEL_PATH = kernel_path()
 sys.path.insert(0, str(KERNEL_PATH))
 import hysteresis_kernel as h  # noqa: E402
 

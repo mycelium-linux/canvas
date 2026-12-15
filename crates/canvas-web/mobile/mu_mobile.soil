@@ -260,17 +260,19 @@
       id
       nil))
 
-(defun mu/widget-at (widgets id)
+(defun mu/widget-at (widgets id desktop project space page)
   (el "section" (list (attr :id (str "surface-" id))
                       (attr :class "mu-surface")
-                      (attr :data-surface id))
+                      (attr :data-surface id)
+                      (attr :data-surface-key
+                        (hysteresis/surface-key desktop project space page id)))
     (list (mu/widget (mu/get widgets id)))))
 
-(defun mu/widget-forms (widgets ids)
+(defun mu/widget-forms (widgets ids desktop project space page)
   (if (nil? ids)
       nil
-      (cons (mu/widget-at widgets (first ids))
-            (mu/widget-forms widgets (rest ids)))))
+      (cons (mu/widget-at widgets (first ids) desktop project space page)
+            (mu/widget-forms widgets (rest ids) desktop project space page))))
 
 (defun mu/widget-ids (widgets ids)
   (if (nil? ids)
@@ -501,7 +503,7 @@ body { background:radial-gradient(110% 55% at 15% 0%,#eef4ef 0%,transparent 58%)
         (space (mu/str (mu/or (field view :space) (if (= scope "project") "project" "desktop"))))
         (project-name (if (nil? project) "Mission Control" (mu/str project)))
         (pages (mu/or (field view :pages) (list)))
-        (active-id (if (nil? active-page) (mu/str (field (mu/or (field view :active_page) "overview"))) (mu/str (field active-page :id)))))
+        (active-id (if (nil? active-page) (mu/str (mu/or (field view :active_page) "overview")) (mu/str (field active-page :id)))))
     (el "header" (list (attr :class "mu-polybar"))
       (list
         (el "div" (list (attr :class "mu-polybar-row"))
@@ -531,7 +533,11 @@ body { background:radial-gradient(110% 55% at 15% 0%,#eef4ef 0%,transparent 58%)
                         "The requested scope is not authorized for this principal.")
               (let ((widgets (field view :widgets))
                     (project (mu/str (mu/or (field view :selected_project) "verk-social-1")))
+                    (desktop (mu/str (mu/or (field view :desktop) "fpl")))
+                    (project-id (if (= scope "project") project ""))
+                    (space-id (mu/str (mu/or (field view :space) (if (= scope "project") "project" "desktop"))))
                     (active (mu/active-page view page))
+                    (active-id (if (nil? active) "default" (mu/str (field active :id))))
                     (fallback-ids (list "tree" "projects" "activity" "child" "agents" "presence-route" "exceptions" "outcomes" "milestones" "logs" "decisions" "kpis" "dependencies" "diffs" "resources" "notes" "scope-summary"))
                     (ids (if (nil? active)
                              (mu/widget-ids widgets fallback-ids)
@@ -544,13 +550,10 @@ body { background:radial-gradient(110% 55% at 15% 0%,#eef4ef 0%,transparent 58%)
                         (append
                           (list (mu/project-selector (field view :selector) (mu/str (field view :selected_project))))
                           (list (el "div" (list (attr :class "mu-surfaces")
-                                                (attr :data-page (if (nil? active) "default" (mu/str (field active :id))))
+                                                (attr :data-page active-id)
                                                 (attr :data-page-key
-                                                  (mu/page-identity scope project
-                                                    (mu/str (mu/or (field view :space) (if (= scope "project") "project" "desktop")))
-                                                    view
-                                                    (if (nil? active) "default" (mu/str (field active :id))))))
-                                  (mu/widget-forms widgets ids)))
+                                                  (hysteresis/page-key desktop project-id space-id active-id)))
+                                  (mu/widget-forms widgets ids desktop project-id space-id active-id)))
                           (list (mu/sheet widgets))))))
                   (mu/nav scope)
                   (el "script" (list (attr :src "/mobile-live.js") (attr :defer #t)) nil))))))))
