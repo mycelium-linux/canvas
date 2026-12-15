@@ -437,8 +437,11 @@ body { background:radial-gradient(110% 55% at 15% 0%,#eef4ef 0%,transparent 58%)
 @media (prefers-reduced-motion:reduce) { * { scroll-behavior:auto; } }
 ")
 
+(defun mu/page-id-equal? (page id)
+  (= (mu/str (field page :id)) id))
+
 (defun mu/find-page (pages page-id)
-  (find-with (lambda (page id) (= (mu/str (field page :id)) id)) page-id pages))
+  (find-with 'mu/page-id-equal? page-id pages))
 
 (defun mu/active-page (view page)
   (let ((pages (mu/or (field view :pages) (list)))
@@ -471,14 +474,27 @@ body { background:radial-gradient(110% 55% at 15% 0%,#eef4ef 0%,transparent 58%)
                   (attr :aria-current (if (= id current) "page" #f)))
       (list (txt title)))))
 
+(defun mu/page-tab (page ctx)
+  (mu/page-link
+    (mu/str (field ctx :scope))
+    (field ctx :project)
+    (mu/str (field ctx :space))
+    (field ctx :view)
+    page
+    (mu/str (field ctx :current))))
+
 (defun mu/page-tabs (scope project space view pages current)
   (if (nil? pages)
       nil
       (el "nav" (list (attr :class "mu-page-tabs") (attr :aria-label "Hysteresis pages"))
-        (map-with
-          (lambda (page current-id)
-            (mu/page-link scope project space view page current-id))
-          current pages))))
+        (map-with 'mu/page-tab
+          (list
+            (list :scope scope)
+            (list :project project)
+            (list :space space)
+            (list :view view)
+            (list :current current))
+          pages))))
 
 (defun mu/polybar (scope project view active-page)
   (let ((desktop (mu/str (mu/or (field view :desktop) "fpl")))
