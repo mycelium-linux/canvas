@@ -27,7 +27,8 @@ if #entries == 0 then
   entries[1] = { timestamp = "—", message = "No reservation data yet", level = "neutral" }
 end
 local state = tostring(p.state or "ready")
-if state ~= "ready" and state ~= "no_data" and state ~= "stale" and state ~= "error" then
+if state ~= "ready" and state ~= "warning" and state ~= "critical"
+   and state ~= "no_data" and state ~= "stale" and state ~= "error" then
   state = "ready"
 end
 return {

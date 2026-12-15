@@ -265,10 +265,14 @@ fn duration_label(remaining_ms: Option<u64>) -> String {
 }
 
 fn remaining(expires_at: u64, now_ms: u64) -> Option<u64> {
+    // The canonical planner ledger stores `granted_at` / `expires_at` as Unix
+    // seconds (`mycelium-service-lease::reservation`), while Pulse and this
+    // presentation API use milliseconds. Normalize once here so an active grant
+    // is never shown as already expired.
     if expires_at == 0 {
         None
     } else {
-        Some(expires_at.saturating_sub(now_ms))
+        Some(expires_at.saturating_mul(1000).saturating_sub(now_ms))
     }
 }
 
@@ -306,11 +310,20 @@ pub fn evaluate(
 ) -> GamingReservationUx {
     let mut entries = Vec::new();
     let mut expired = false;
+    let mut warning = false;
+    let mut critical = false;
+    let mut active_work = false;
+    let mut released = 0usize;
 
     for reservation in &status.node_reservations {
         let rem = remaining(reservation.expires_at, now_ms);
         if rem == Some(0) {
             expired = true;
+        } else if rem.is_some_and(|ms| ms <= EXPIRING_SOON_MS) {
+            warning = true;
+        }
+        if !matches!(rem, Some(0)) {
+            active_work = true;
         }
         let level = reservation_level(reservation.expires_at, now_ms);
         let reason = if reservation.reason.is_empty() {
@@ -329,17 +342,52 @@ pub fn evaluate(
     }
 
     for grant in &status.grants {
+        if grant.state == "released" {
+            released += 1;
+            continue;
+        }
+        let rem = remaining(grant.expires_at, now_ms);
+        if matches!(grant.state.as_str(), "active" | "draining") {
+            if rem == Some(0) {
+                expired = true;
+            } else {
+                active_work = true;
+                if rem.is_some_and(|ms| ms <= EXPIRING_SOON_MS) {
+                    warning = true;
+                }
+            }
+        }
+        if grant.state == "draining" {
+            warning = true;
+        }
+        let level = if matches!(grant.state.as_str(), "active" | "draining") && rem == Some(0) {
+            "critical"
+        } else {
+            grant_level(&grant.state)
+        };
         entries.push(Entry {
-            timestamp: duration_label(remaining(grant.expires_at, now_ms)),
+            timestamp: duration_label(rem),
             message: format!(
                 "grant {} on {} · owner {} · epoch {} · {}",
                 grant.workload, grant.node, grant.owner, grant.epoch, grant.state
             ),
-            level: grant_level(&grant.state).into(),
+            level: level.into(),
+        });
+    }
+    if released > 0 {
+        entries.push(Entry {
+            timestamp: "—".into(),
+            message: format!("{released} released reservation(s) in history"),
+            level: "neutral".into(),
         });
     }
 
     if let Some(run) = pulse {
+        if run.outcome == "failed" {
+            critical = true;
+        } else if run.outcome != "ok" {
+            warning = true;
+        }
         let detail = if run.detail.is_empty() {
             String::new()
         } else {
@@ -360,10 +408,14 @@ pub fn evaluate(
         });
     }
 
-    let state = if status.node_reservations.is_empty() && status.grants.is_empty() {
-        "no_data"
-    } else {
+    let state = if expired || critical {
+        "critical"
+    } else if warning {
+        "warning"
+    } else if active_work {
         "ready"
+    } else {
+        "no_data"
     };
     let title = match status.node_reservations.first() {
         Some(reservation) => format!("Gaming reservation — {}", reservation.node),
@@ -371,11 +423,15 @@ pub fn evaluate(
     };
     let detail = if expired {
         "Reservation expired; Pulse reconcile is required".into()
+    } else if critical {
+        "Pulse reconcile failed; inspect the canonical reservation ledger".into()
     } else if let Some(reservation) = status.node_reservations.first() {
         format!(
             "{} reserved for {} ({})",
             reservation.node, reservation.owner, reservation.priority
         )
+    } else if active_work {
+        "Workload grants are active; no node reservation".into()
     } else {
         "No active gaming reservation".into()
     };
@@ -460,8 +516,8 @@ mod tests {
                         "node": "pris",
                         "endpoint": "https://pris.myc",
                         "epoch": 1,
-                        "granted_at": 900_000,
-                        "expires_at": 1_100_000,
+                        "granted_at": 900,
+                        "expires_at": 1_400,
                         "provider": null,
                         "migratable": true,
                         "state": "active"
@@ -474,8 +530,8 @@ mod tests {
                         "owner": "avery@fpl.dev",
                         "priority": "critical",
                         "reason": "gaming relief",
-                        "granted_at": 950_000,
-                        "expires_at": 1_300_000
+                        "granted_at": 950,
+                        "expires_at": 1_300
                     }
                 },
                 "providers": {}
@@ -597,6 +653,94 @@ mod tests {
             confirmed_action(ReservationAction::Reconcile, true).unwrap(),
             &["mycelium", "reservation", "reconcile", "--write", "--json"]
         );
+    }
+
+    #[test]
+    fn released_history_is_not_an_active_reservation() {
+        let raw = json!({
+            "schema": SCHEMA,
+            "updated_at_ms": 1_730_000_000_000u64,
+            "ledger": {
+                "grants": {
+                    "bg/old": {
+                        "workload": "bg/old",
+                        "owner": "avery@fpl.dev",
+                        "priority": "batch",
+                        "node": "agora-one",
+                        "epoch": 1,
+                        "granted_at": 1_729_299_253u64,
+                        "expires_at": 1_731_365_300u64,
+                        "state": "released"
+                    }
+                },
+                "nodes": {}
+            }
+        })
+        .to_string();
+        let status = parse_status(&raw).unwrap();
+        let ux = evaluate(&status, None, 1_731_000_000_000);
+        assert_eq!(ux.state, "no_data");
+        assert_eq!(ux.detail, "No active gaming reservation");
+        assert_eq!(
+            ux.entries
+                .iter()
+                .filter(|entry| entry.message.contains("released reservation(s) in history"))
+                .count(),
+            1
+        );
+        assert!(
+            !ux.entries
+                .iter()
+                .any(|entry| entry.message.contains("grant bg/old on"))
+        );
+    }
+
+    #[test]
+    fn canonical_second_timestamps_expire_against_millisecond_clock() {
+        let raw = json!({
+            "schema": SCHEMA,
+            "updated_at_ms": 1_731_000_000_000u64,
+            "ledger": {
+                "grants": {},
+                "nodes": {
+                    "agora-one": {
+                        "node": "agora-one",
+                        "owner": "avery@fpl.dev",
+                        "priority": "critical",
+                        "reason": "gaming relief",
+                        "granted_at": 1_730_000_000u64,
+                        "expires_at": 1_730_003_600u64
+                    }
+                }
+            }
+        })
+        .to_string();
+        let status = parse_status(&raw).unwrap();
+        let ux = evaluate(&status, None, 1_730_003_000_000);
+        assert_eq!(ux.state, "ready");
+        assert_eq!(ux.title, "Gaming reservation — agora-one");
+        assert!(
+            ux.entries
+                .iter()
+                .any(|entry| entry.timestamp == "10m left" && entry.level == "good")
+        );
+    }
+
+    #[test]
+    fn warning_and_critical_overall_states_are_reported() {
+        let status = parse_status(&sample_status()).unwrap();
+        let warning = evaluate(&status, None, 1_299_000);
+        assert_eq!(warning.state, "warning");
+        let failed = PulseRun {
+            pulse_id: PULSE_ID.into(),
+            fired_at_ms: 1_299_000,
+            finished_at_ms: 1_299_100,
+            outcome: "failed".into(),
+            detail: "lock busy".into(),
+        };
+        let critical = evaluate(&status, Some(&failed), 1_000_000);
+        assert_eq!(critical.state, "critical");
+        assert!(critical.detail.contains("Pulse reconcile failed"));
     }
 
     #[test]

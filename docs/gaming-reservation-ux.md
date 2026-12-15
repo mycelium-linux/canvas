@@ -15,21 +15,25 @@ lease, or mutation path.
 
 `crates/canvas-core/src/gaming_reservation.rs` parses those bounded JSON
 documents, fails closed on a foreign schema, evaluates expiry against a supplied
-clock, and produces a small presentation payload. The Lua binder
+millisecond clock, and produces a small presentation payload. The planner ledger
+stores `granted_at` and `expires_at` in Unix seconds; the projection normalizes
+them to milliseconds before comparing with the supplied clock. The Lua binder
 `gaming-reservation-v1` renders that payload as an event log titled with the
 reserved node (for example `Gaming reservation — agora-one`).
 
 ## UX states
 
-- **ready** — one or more node reservations or workload grants are present. Each
-  entry shows node/owner/priority/reason or workload/node/owner/epoch/state and
-  the remaining time.
+- **ready** — an unexpired node reservation or an active workload grant is
+  present. Each entry shows node/owner/priority/reason or
+  workload/node/owner/epoch/state and the remaining time.
 - **warning** — a reservation is within five minutes of expiry, a grant is
-  draining, or the latest Pulse reconcile did not report `ok`.
-- **critical** — a reservation has expired or Pulse reconcile failed. The detail
-  says reconciliation is required; nothing is released automatically by Canvas.
-- **no_data** — the canonical ledger is empty. The card says so explicitly
-  instead of implying an active reservation.
+  draining or near expiry, or the latest Pulse reconcile did not report `ok`.
+- **critical** — a reservation or active grant has expired, or Pulse reconcile
+  failed. The detail says reconciliation is required; nothing is released
+  automatically by Canvas.
+- **no_data** — no active node reservation or workload grant is present. Terminal
+  `released` grants are summarized as history and never imply an active
+  reservation. An empty ledger says so explicitly.
 - **error** — the canonical status could not be read. No reservation is
   fabricated.
 
