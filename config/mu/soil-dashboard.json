@@ -1,0 +1,729 @@
+{
+  "schema": "soil.mu.dashboard.v1",
+  "id": "soil-dashboard-fixture-v1",
+  "title": "Soil / Mu TUI \u00b7 shared dashboard",
+  "source": "FIXTURE \u00b7 same component ids + bindings render in graphical Canvas and Mu TUI; no live activation",
+  "components": [
+    {
+      "id": "fleet-status",
+      "binding": "mu.fleet.status",
+      "revision": 1,
+      "widget": {
+        "schema_version": 2,
+        "id": "fleet-status",
+        "kind": "status_list",
+        "title": "Fleet status",
+        "nodes": [
+          {
+            "label": "Canvas PR50 libghostty BBS",
+            "state": "good",
+            "detail": "merged c78717b \u00b7 isolated"
+          },
+          {
+            "label": "PR48 release owner",
+            "state": "good",
+            "detail": "graphical workspace preserved"
+          },
+          {
+            "label": "Hysteresis/Soil Mu owner",
+            "state": "warning",
+            "detail": "production profile contract pending"
+          },
+          {
+            "label": "Founder live activation",
+            "state": "neutral",
+            "detail": "not approved \u00b7 not activated"
+          }
+        ],
+        "data": {
+          "state": "ready",
+          "source": "fixture:fleet-status",
+          "provenance": "sample",
+          "detail": "FIXTURE \u00b7 canonical Mu/Soil owner binds the live source; no per-frame agent calls"
+        }
+      }
+    },
+    {
+      "id": "throughput",
+      "binding": "mu.signals.throughput",
+      "revision": 1,
+      "widget": {
+        "schema_version": 2,
+        "id": "throughput",
+        "kind": "time_series",
+        "title": "Signals \u00b7 Braille chart",
+        "unit": "ops/s",
+        "series": [
+          {
+            "label": "sine",
+            "points": [
+              {
+                "x": 0.0,
+                "y": 3.0
+              },
+              {
+                "x": 0.5,
+                "y": 3.816025032708562
+              },
+              {
+                "x": 1.0,
+                "y": 4.5156271792432126
+              },
+              {
+                "x": 1.5,
+                "y": 4.9989936914549435
+              },
+              {
+                "x": 2.0,
+                "y": 5.197162316746283
+              },
+              {
+                "x": 2.5,
+                "y": 5.081860192912313
+              },
+              {
+                "x": 3.0,
+                "y": 4.669537557998028
+              },
+              {
+                "x": 3.5,
+                "y": 4.019020782846759
+              },
+              {
+                "x": 4.0,
+                "y": 3.2231195698965243
+              },
+              {
+                "x": 4.5,
+                "y": 2.395385725289127
+              },
+              {
+                "x": 5.0,
+                "y": 1.6539126399260182
+              },
+              {
+                "x": 5.5,
+                "y": 1.1044868193163706
+              },
+              {
+                "x": 6.0,
+                "y": 0.8254952457339124
+              },
+              {
+                "x": 6.5,
+                "y": 0.8567418503238198
+              },
+              {
+                "x": 7.0,
+                "y": 1.1937686572352564
+              },
+              {
+                "x": 7.5,
+                "y": 1.7884918062851973
+              },
+              {
+                "x": 8.0,
+                "y": 2.5560617123365166
+              },
+              {
+                "x": 8.5,
+                "y": 3.3869686174518647
+              },
+              {
+                "x": 9.0,
+                "y": 4.162666427874448
+              },
+              {
+                "x": 9.5,
+                "y": 4.772485771626269
+              },
+              {
+                "x": 10.0,
+                "y": 5.12942327846927
+              },
+              {
+                "x": 10.5,
+                "y": 5.182554414149336
+              },
+              {
+                "x": 11.0,
+                "y": 4.924298920814524
+              },
+              {
+                "x": 11.5,
+                "y": 4.391502297927646
+              },
+              {
+                "x": 12.0,
+                "y": 3.660179028003183
+              },
+              {
+                "x": 12.5,
+                "y": 2.8346675349840194
+              },
+              {
+                "x": 13.0,
+                "y": 2.0327441452507498
+              },
+              {
+                "x": 13.5,
+                "y": 1.3688198532960671
+              },
+              {
+                "x": 14.0,
+                "y": 0.9376172217523546
+              },
+              {
+                "x": 14.5,
+                "y": 0.8006562443426937
+              },
+              {
+                "x": 15.0,
+                "y": 0.9774772435377135
+              },
+              {
+                "x": 15.5,
+                "y": 1.442853038506808
+              },
+              {
+                "x": 16.0,
+                "y": 2.1303881253939982
+              },
+              {
+                "x": 16.5,
+                "y": 2.941991372245216
+              },
+              {
+                "x": 17.0,
+                "y": 3.7618707522976176
+              },
+              {
+                "x": 17.5,
+                "y": 4.473053476832526
+              },
+              {
+                "x": 18.0,
+                "y": 4.974074588197157
+              },
+              {
+                "x": 18.5,
+                "y": 5.193453039265401
+              },
+              {
+                "x": 19.0,
+                "y": 5.099889946530027
+              },
+              {
+                "x": 19.5,
+                "y": 4.70673402462477
+              },
+              {
+                "x": 20.0,
+                "y": 4.070077115478359
+              },
+              {
+                "x": 20.5,
+                "y": 3.280751524344175
+              },
+              {
+                "x": 21.0,
+                "y": 2.451370908606907
+              },
+              {
+                "x": 21.5,
+                "y": 1.7002636052053508
+              },
+              {
+                "x": 22.0,
+                "y": 1.134590640558092
+              },
+              {
+                "x": 22.5,
+                "y": 0.8350569888203845
+              },
+              {
+                "x": 23.0,
+                "y": 0.8443973343998494
+              },
+              {
+                "x": 23.5,
+                "y": 1.1612790833849786
+              }
+            ]
+          },
+          {
+            "label": "cosine",
+            "points": [
+              {
+                "x": 0.0,
+                "y": 3.8
+              },
+              {
+                "x": 0.5,
+                "y": 3.7492792549122465
+              },
+              {
+                "x": 1.0,
+                "y": 3.600792153909354
+              },
+              {
+                "x": 1.5,
+                "y": 3.3652978061324457
+              },
+              {
+                "x": 2.0,
+                "y": 3.059859709843236
+              },
+              {
+                "x": 2.5,
+                "y": 2.706609361930258
+              },
+              {
+                "x": 3.0,
+                "y": 2.331142649320161
+              },
+              {
+                "x": 3.5,
+                "y": 1.9606652168975645
+              },
+              {
+                "x": 4.0,
+                "y": 1.622021195249142
+              },
+              {
+                "x": 4.5,
+                "y": 1.3397481230856387
+              },
+              {
+                "x": 5.0,
+                "y": 1.1342990011761143
+              },
+              {
+                "x": 5.5,
+                "y": 1.0205603045789626
+              },
+              {
+                "x": 6.0,
+                "y": 1.0067733353466375
+              },
+              {
+                "x": 6.5,
+                "y": 1.0939370725533752
+              },
+              {
+                "x": 7.0,
+                "y": 1.2757357880623772
+              },
+              {
+                "x": 7.5,
+                "y": 1.5389966728641968
+              },
+              {
+                "x": 8.0,
+                "y": 1.8646443152022476
+              },
+              {
+                "x": 8.5,
+                "y": 2.229082870711593
+              },
+              {
+                "x": 9.0,
+                "y": 2.605905775000608
+              },
+              {
+                "x": 9.5,
+                "y": 2.967809115966906
+              },
+              {
+                "x": 10.0,
+                "y": 3.2885700263196886
+              },
+              {
+                "x": 10.5,
+                "y": 3.544946745533072
+              },
+              {
+                "x": 11.0,
+                "y": 3.7183626761475486
+              },
+              {
+                "x": 11.5,
+                "y": 3.796252410719042
+              },
+              {
+                "x": 12.0,
+                "y": 3.772972198715904
+              },
+              {
+                "x": 12.5,
+                "y": 3.650208882564707
+              },
+              {
+                "x": 13.0,
+                "y": 3.436857672072068
+              },
+              {
+                "x": 13.5,
+                "y": 3.1483776134687873
+              },
+              {
+                "x": 14.0,
+                "y": 2.8056714546338917
+              },
+              {
+                "x": 14.5,
+                "y": 2.4335710694563333
+              },
+              {
+                "x": 15.0,
+                "y": 2.0590381847698898
+              },
+              {
+                "x": 15.5,
+                "y": 1.7092107819619404
+              },
+              {
+                "x": 16.0,
+                "y": 1.4094367274932433
+              },
+              {
+                "x": 16.5,
+                "y": 1.181437111936126
+              },
+              {
+                "x": 17.0,
+                "y": 1.0417323786916999
+              },
+              {
+                "x": 17.5,
+                "y": 1.0004452822777412
+              },
+              {
+                "x": 18.0,
+                "y": 1.060567411683716
+              },
+              {
+                "x": 18.5,
+                "y": 1.2177424251957185
+              },
+              {
+                "x": 19.0,
+                "y": 1.4605817031073136
+              },
+              {
+                "x": 19.5,
+                "y": 1.7714895466867142
+              },
+              {
+                "x": 20.0,
+                "y": 2.1279381309625314
+              },
+              {
+                "x": 20.5,
+                "y": 2.504099830534844
+              },
+              {
+                "x": 21.0,
+                "y": 2.8727186430096765
+              },
+              {
+                "x": 21.5,
+                "y": 3.207085110069765
+              },
+              {
+                "x": 22.0,
+                "y": 3.482971636941323
+              },
+              {
+                "x": 22.5,
+                "y": 3.680387980477785
+              },
+              {
+                "x": 23.0,
+                "y": 3.785029706341051
+              },
+              {
+                "x": 23.5,
+                "y": 3.789314662669616
+              }
+            ]
+          }
+        ],
+        "data": {
+          "state": "ready",
+          "source": "soil:mu/present@2.1.0 sample",
+          "provenance": "sample",
+          "detail": "FIXTURE \u00b7 canonical Mu/Soil owner binds the live source; no per-frame agent calls"
+        }
+      }
+    },
+    {
+      "id": "queue-table",
+      "binding": "mu.records.marbles",
+      "revision": 1,
+      "widget": {
+        "schema_version": 2,
+        "id": "queue-table",
+        "kind": "table",
+        "title": "Canonical work",
+        "columns": [
+          "id",
+          "state",
+          "owner",
+          "task"
+        ],
+        "rows": [
+          [
+            "dock-bcaf",
+            "closed",
+            "canvas",
+            "BBS libghostty Kitty proof"
+          ],
+          [
+            "dock-24up",
+            "active",
+            "canvas",
+            "Mu TUI first-class backend"
+          ],
+          [
+            "dock-7u8v",
+            "open",
+            "soil",
+            "Hysteresis BBS profile + Mu panels"
+          ],
+          [
+            "dock-iirk",
+            "open",
+            "soil",
+            "shared WIT Kitty parity"
+          ],
+          [
+            "dock-headless",
+            "active",
+            "canvas",
+            "isolated 3-display gate"
+          ]
+        ],
+        "data": {
+          "state": "ready",
+          "source": "fixture:records/marbles snapshot",
+          "provenance": "sample",
+          "detail": "FIXTURE \u00b7 canonical Mu/Soil owner binds the live source; no per-frame agent calls"
+        }
+      }
+    },
+    {
+      "id": "work-tree",
+      "binding": "mu.work.tree",
+      "revision": 1,
+      "widget": {
+        "schema_version": 2,
+        "id": "work-tree",
+        "kind": "hierarchy",
+        "title": "Work graph \u00b7 tree",
+        "style": "treemap",
+        "nodes": [
+          {
+            "id": "root",
+            "label": "Canvas BBS + Mu TUI",
+            "parent": null,
+            "value": 100.0
+          },
+          {
+            "id": "canvas",
+            "label": "Canvas / Pi plumbing",
+            "parent": "root",
+            "value": 45.0
+          },
+          {
+            "id": "libghostty",
+            "label": "libghostty terminal",
+            "parent": "canvas",
+            "value": 25.0
+          },
+          {
+            "id": "mu-tui",
+            "label": "Mu TUI renderer",
+            "parent": "canvas",
+            "value": 20.0
+          },
+          {
+            "id": "soil",
+            "label": "Soil widget policy",
+            "parent": "root",
+            "value": 35.0
+          },
+          {
+            "id": "profile",
+            "label": "declarative profile",
+            "parent": "soil",
+            "value": 20.0
+          },
+          {
+            "id": "bindings",
+            "label": "reactive bindings",
+            "parent": "soil",
+            "value": 15.0
+          },
+          {
+            "id": "verify",
+            "label": "golden cells + GPU proof",
+            "parent": "root",
+            "value": 20.0
+          }
+        ],
+        "data": {
+          "state": "ready",
+          "source": "fixture:work tree",
+          "provenance": "sample",
+          "detail": "FIXTURE \u00b7 canonical Mu/Soil owner binds the live source; no per-frame agent calls"
+        }
+      }
+    },
+    {
+      "id": "optin-form",
+      "binding": "mu.profile.optin",
+      "revision": 1,
+      "widget": {
+        "schema_version": 2,
+        "id": "optin-form",
+        "kind": "approval_card",
+        "request_id": "bbs-mu-tui-optin",
+        "title": "Opt-in BBS profile form",
+        "summary": "Stage the reversible Mu TUI BBS profile without touching the graphical workspace.",
+        "scope": [
+          "desktop: fpl",
+          "project: mission-control",
+          "no live activation without approval"
+        ],
+        "expires_at": "approval required",
+        "provenance": "FIXTURE \u00b7 sample form",
+        "approve_action": "approve",
+        "deny_action": "deny",
+        "data": {
+          "state": "ready",
+          "source": "fixture:opt-in form",
+          "provenance": "sample",
+          "detail": "FIXTURE \u00b7 canonical Mu/Soil owner binds the live source; no per-frame agent calls"
+        }
+      }
+    },
+    {
+      "id": "events",
+      "binding": "mu.events",
+      "revision": 1,
+      "widget": {
+        "schema_version": 2,
+        "id": "events",
+        "kind": "event_log",
+        "title": "Event log",
+        "entries": [
+          {
+            "timestamp": "19:00:00",
+            "message": "isolated worktree seeded from PR50 c78717b",
+            "level": "neutral"
+          },
+          {
+            "timestamp": "19:00:02",
+            "message": "libghostty cell grid attached; separate from widget policy",
+            "level": "good"
+          },
+          {
+            "timestamp": "19:00:04",
+            "message": "soil-dashboard fixture loaded by graphical and TUI",
+            "level": "good"
+          },
+          {
+            "timestamp": "19:00:06",
+            "message": "Kitty rich graphic via Journals kitten adapter",
+            "level": "warning"
+          },
+          {
+            "timestamp": "19:00:08",
+            "message": "live activation remains blocked on founder approval",
+            "level": "critical"
+          }
+        ],
+        "data": {
+          "state": "ready",
+          "source": "fixture:events",
+          "provenance": "sample",
+          "detail": "FIXTURE \u00b7 canonical Mu/Soil owner binds the live source; no per-frame agent calls"
+        }
+      }
+    },
+    {
+      "id": "rich-media",
+      "binding": "mu.assets.rich",
+      "revision": 1,
+      "widget": {
+        "schema_version": 2,
+        "id": "rich-media",
+        "kind": "media_card",
+        "title": "Soil rich media",
+        "artist": "Journals Kitty fixture",
+        "album": "Mu TUI rich graphics",
+        "source": "FIXTURE",
+        "artwork_source": "soil-rich",
+        "elapsed_seconds": 12.0,
+        "duration_seconds": 30.0,
+        "observed_at_ms": 0,
+        "playing": false,
+        "data": {
+          "state": "ready",
+          "source": "fixture:journals-kitty",
+          "provenance": "sample",
+          "detail": "FIXTURE \u00b7 canonical Mu/Soil owner binds the live source; no per-frame agent calls"
+        }
+      }
+    }
+  ],
+  "bindings": {
+    "mu.fleet.status": {
+      "source": "fixture:fleet-status",
+      "contract": "canvas.widgets.v1",
+      "revision": 1
+    },
+    "mu.signals.throughput": {
+      "source": "soil:mu/present@2.1.0 sample",
+      "contract": "soil.mu.plot.v1",
+      "revision": 1
+    },
+    "mu.records.marbles": {
+      "source": "fixture:records/marbles snapshot",
+      "contract": "soil:records/scan@0.1.0",
+      "revision": 1
+    },
+    "mu.work.tree": {
+      "source": "fixture:work tree",
+      "contract": "soil.mu.tui.tree.v1",
+      "revision": 1
+    },
+    "mu.profile.optin": {
+      "source": "fixture:opt-in form",
+      "contract": "soil.mu.tui.form.v1",
+      "revision": 1
+    },
+    "mu.events": {
+      "source": "fixture:events",
+      "contract": "canvas.widgets.v1",
+      "revision": 1
+    },
+    "mu.assets.rich": {
+      "source": "fixture:journals-kitty",
+      "contract": "soil:mu/present@2.1.0#image",
+      "revision": 1
+    }
+  },
+  "media": {
+    "soil-rich": {
+      "path": "soil-rich.png",
+      "alt": "Soil Mu rich media fixture",
+      "media_type": "image/png",
+      "sha256": "ac9218e027a86803284897c84e7357e7df73e03fe1da21bc1dad23fa6056682c",
+      "byte_length": 2274,
+      "width": 320,
+      "height": 200
+    }
+  }
+}

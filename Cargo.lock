@@ -752,6 +752,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "canvas-mu-tui"
+version = "0.1.0"
+dependencies = [
+ "canvas-widgets",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "canvas-shroud"
 version = "0.1.0"
 dependencies = [
