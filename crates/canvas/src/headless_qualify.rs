@@ -36,6 +36,10 @@ struct Step {
     /// Time the driver waits after the command before starting the next step.
     #[serde(default = "default_hold_ms")]
     hold_ms: u64,
+    /// Time to let asynchronous producers (PTY, decoders) settle before the
+    /// driver releases the capture for this step.
+    #[serde(default)]
+    settle_ms: u64,
     /// Save a desk-wide stitched image for the first frame of this step.
     #[serde(default)]
     stitch: bool,
@@ -305,6 +309,9 @@ fn run_driver(
             capture_ms: step.capture_ms,
             interval_ms: step.interval_ms,
         });
+        if step.settle_ms > 0 {
+            std::thread::sleep(Duration::from_millis(step.settle_ms));
+        }
         let (ok, output) = if let Some(command) = &step.cmd {
             let child = std::process::Command::new(&canvasctl)
                 .stdin(Stdio::piped())
@@ -439,6 +446,33 @@ fn duplicate_classification(trace: &[FrameTrace]) -> (usize, usize, usize, Vec<s
     (expected_transition, expected_steady, stalls, samples)
 }
 
+fn preload_headless_live_images(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    let media_viewport = app.media_viewport();
+    let media_scale = app.scale_factor;
+    for (surface_id, surface) in app.decoded.iter_mut() {
+        let ContentSource::LiveImage { path, .. } = &surface.source else {
+            continue;
+        };
+        let already_loaded = matches!(
+            &surface.handle,
+            iced::widget::image::Handle::Rgba { width, height, .. } if *width > 1 || *height > 1
+        );
+        if already_loaded || !path.is_file() {
+            continue;
+        }
+        let source = format!("live:{surface_id}");
+        let (handle, _media_type, source_px, plan) =
+            prepare_raster(path, source, media_viewport, media_scale)
+                .map_err(|failure| failure.message)?;
+        surface.handle = handle;
+        surface.source_pixels = source_px;
+        surface.upload_pixels = [plan.target_px.width, plan.target_px.height];
+        surface.media_plan = plan;
+        eprintln!("Canvas headless preloaded live image {surface_id} {source_px:?}");
+    }
+    Ok(())
+}
+
 pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn std::error::Error>> {
     let mut scenario_path: Option<PathBuf> = None;
     let mut out_dir: Option<PathBuf> = None;
@@ -535,6 +569,11 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn std::er
         let _ = (media_type, byte_length);
         eprintln!("Canvas headless preloaded background image {sha256} {source_px:?}");
     }
+    preload_headless_live_images(&mut app)?;
+    // The normal iced daemon feeds terminal chunks through a subscription.
+    // The headless harness drives App::update itself, so take the same receiver
+    // and drain it in the capture loop.
+    let mut terminal_chunks = TERMINAL_CHUNKS.lock().ok().and_then(|mut slot| slot.take());
     if app.displays != displays {
         return Err(format!(
             "App display inventory drifted from virtual topology: {} vs {}",
@@ -679,9 +718,33 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn std::er
             }
         }
 
+        // Feed terminal PTY output into the real App state. The subscription
+        // is not mounted in headless mode, so this is the same wake-up path
+        // driven from the capture loop.
+        let mut terminal_changed = false;
+        if let Some(receiver) = terminal_chunks.as_mut() {
+            for _ in 0..256 {
+                match receiver.try_recv() {
+                    Ok((surface_id, bytes)) => {
+                        drop(app.update(Message::TerminalChunk(surface_id, bytes)));
+                        terminal_changed = true;
+                    }
+                    Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+                    Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => break,
+                }
+            }
+        }
+        if terminal_changed {
+            pending_steady = true;
+            next_capture = Instant::now();
+        }
         // Execute any pending control requests and answer them.
         let before_revision = app.runtime_revision;
         let _task = app.drain_commands();
+        // A workspace switch resets decoded surfaces and re-hydrates them from
+        // the document; keep deterministic live-image fixtures loaded without
+        // an async executor.
+        preload_headless_live_images(&mut app)?;
         if app.runtime_revision != before_revision {
             command_renders += 1;
             pending_steady = true;

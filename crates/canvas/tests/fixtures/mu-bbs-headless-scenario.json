@@ -1,0 +1,37 @@
+{
+  "steps": [
+    {
+      "label": "mu-bbs-cold-pty",
+      "settle_ms": 2400,
+      "capture_ms": 1800,
+      "interval_ms": 180,
+      "hold_ms": 600,
+      "stitch": true
+    },
+    {
+      "label": "mu-bbs-settled",
+      "settle_ms": 500,
+      "capture_ms": 600,
+      "interval_ms": 180,
+      "hold_ms": 400,
+      "stitch": true
+    },
+    {
+      "label": "mu-switch-away",
+      "cmd": "ws-switch eval",
+      "settle_ms": 250,
+      "capture_ms": 400,
+      "interval_ms": 80,
+      "hold_ms": 300
+    },
+    {
+      "label": "mu-switch-back",
+      "cmd": "ws-switch mission-control",
+      "settle_ms": 1800,
+      "capture_ms": 1600,
+      "interval_ms": 180,
+      "hold_ms": 500,
+      "stitch": true
+    }
+  ]
+}

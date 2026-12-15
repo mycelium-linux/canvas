@@ -308,7 +308,7 @@ enum ContentSource {
         pty: std::sync::Arc<terminal::Pty>,
         /// The emulator, on its own thread. A string buffer is not a terminal:
         /// it has no cells, no attributes, and no idea what a cursor is.
-        host: soil_vt::Host,
+        host: terminal::Host,
     },
     /// A Spore-owned surface: the payload this producer last presented.
     Spore,
@@ -3316,8 +3316,11 @@ impl App {
                     .clone()
                     .and_then(|id| self.decoded.get_mut(&id))
                 {
-                    if let ContentSource::Terminal { pty, .. } = &mut surface.source {
-                        let bytes = key_to_bytes(&kbd_event);
+                    if let ContentSource::Terminal { pty, host } = &mut surface.source {
+                        let mut bytes = host.encode_key(&kbd_event);
+                        if bytes.is_empty() {
+                            bytes = key_to_bytes(&kbd_event);
+                        }
                         if !bytes.is_empty() {
                             pty.write(&bytes);
                         }
@@ -8416,6 +8419,9 @@ impl App {
                 .flatten()
             );
         }
+        if self.handle_terminal_pointer(&event, &surfaces) {
+            return Task::none();
+        }
         if let Some(position) = self.cursor
             && self.handle_hid_pointer(&hid_event, position, &surfaces)
         {
@@ -8795,6 +8801,152 @@ impl App {
                 _ => None,
             });
         shrink_wrap_visible_bounds(bounds, aspect, titlebar, f64::from(chrome.border_width))
+    }
+
+    /// Forward mouse input to a focused terminal when the program enabled
+    /// libghostty mouse tracking; otherwise the wheel scrolls terminal
+    /// scrollback. No pointer event is reported when tracking is off, so the
+    /// compositor keeps ownership of focus and window gestures.
+    fn handle_terminal_pointer(
+        &mut self,
+        event: &iced::mouse::Event,
+        surfaces: &[SurfaceGeometry],
+    ) -> bool {
+        use iced::mouse::{Button, Event};
+        let Some(position) = self.cursor else {
+            return false;
+        };
+        let Ok(Some(target)) = hit_test(
+            surfaces,
+            position,
+            SURFACE_RESIZE_HANDLE_SIZE,
+            f64::from(self.window_chrome().titlebar_height),
+        ) else {
+            return false;
+        };
+        if !matches!(target.region, HitRegion::Body | HitRegion::TopBar) {
+            return false;
+        }
+        let Some(geometry) = surfaces
+            .iter()
+            .find(|surface| surface.surface_id == target.surface_id)
+        else {
+            return false;
+        };
+        let Some(decoded) = self.decoded.get(&target.surface_id) else {
+            return false;
+        };
+        let ContentSource::Terminal { host, pty } = &decoded.source else {
+            return false;
+        };
+        let host = host.clone();
+        let pty = pty.clone();
+        let snapshot = host.snapshot();
+        let titlebar = if self.document.chrome.title == SurfaceTitleMode::Hidden
+            || self.surface_presentation(&target.surface_id) != SurfacePresentation::Standard
+        {
+            0.0
+        } else {
+            f64::from(self.window_chrome().titlebar_height)
+        };
+        let content_x = geometry.bounds.x;
+        let content_y = geometry.bounds.y + titlebar;
+        let content_w = geometry.bounds.width.max(1.0);
+        let content_h = (geometry.bounds.height - titlebar).max(1.0);
+        let local_x = (position.x - content_x).clamp(0.0, content_w) as f32;
+        let local_y = (position.y - content_y).clamp(0.0, content_h) as f32;
+        let screen_width = content_w.max(1.0) as u32;
+        let screen_height = content_h.max(1.0) as u32;
+        let input = |action: terminal::MouseAction,
+                     button: Option<terminal::MouseButton>|
+         -> terminal::MouseInput {
+            terminal::MouseInput {
+                action,
+                button,
+                mods: terminal::mouse_mods(iced::keyboard::Modifiers::empty()),
+                x: local_x,
+                y: local_y,
+                screen_width,
+                screen_height,
+            }
+        };
+        match event {
+            Event::WheelScrolled { delta } => {
+                let (_, dy) = match delta {
+                    iced::mouse::ScrollDelta::Lines { x, y } => (*x * 40.0, *y * 40.0),
+                    iced::mouse::ScrollDelta::Pixels { x, y } => (*x, *y),
+                };
+                if dy == 0.0 {
+                    return false;
+                }
+                if snapshot.mouse_tracking {
+                    let button = if dy > 0.0 {
+                        terminal::MouseButton::WheelUp
+                    } else {
+                        terminal::MouseButton::WheelDown
+                    };
+                    let bytes =
+                        host.encode_mouse(&input(terminal::MouseAction::Press, Some(button)));
+                    if !bytes.is_empty() {
+                        pty.write(&bytes);
+                        return true;
+                    }
+                }
+                let rows = ((dy.abs() / 40.0).round() as isize).max(1);
+                host.scroll(if dy > 0.0 { -rows } else { rows });
+                self.bump();
+                true
+            }
+            Event::ButtonPressed(button) | Event::ButtonReleased(button) => {
+                if !snapshot.mouse_tracking {
+                    return false;
+                }
+                let pressed = matches!(event, Event::ButtonPressed(_));
+                let mouse_button = match button {
+                    Button::Left => Some(terminal::MouseButton::Left),
+                    Button::Right => Some(terminal::MouseButton::Right),
+                    Button::Middle => Some(terminal::MouseButton::Middle),
+                    _ => None,
+                };
+                let Some(mouse_button) = mouse_button else {
+                    return false;
+                };
+                if pressed {
+                    self.desktop_focused = false;
+                    self.apply_interaction_intents(vec![
+                        InteractionIntent::Focus {
+                            surface_id: target.surface_id.clone(),
+                        },
+                        InteractionIntent::PromoteToFront {
+                            surface_id: target.surface_id.clone(),
+                        },
+                    ]);
+                }
+                let action = if pressed {
+                    terminal::MouseAction::Press
+                } else {
+                    terminal::MouseAction::Release
+                };
+                let bytes = host.encode_mouse(&input(action, Some(mouse_button)));
+                if bytes.is_empty() {
+                    return false;
+                }
+                pty.write(&bytes);
+                true
+            }
+            Event::CursorMoved { .. } => {
+                if !snapshot.mouse_tracking {
+                    return false;
+                }
+                let bytes = host.encode_mouse(&input(terminal::MouseAction::Motion, None));
+                if bytes.is_empty() {
+                    return false;
+                }
+                pty.write(&bytes);
+                true
+            }
+            _ => false,
+        }
     }
 
     fn handle_external_surface_pointer(
@@ -10428,6 +10580,52 @@ impl App {
             if self.decoded.contains_key(&surface.id) {
                 continue;
             }
+            // A workspace document can name a managed terminal session
+            // resource. Resolve it through the committed project catalog, open
+            // the real pty + libghostty surface, and keep the existing
+            // `ContentSource::Terminal` path as the single presenter.
+            if let SurfaceContent::Terminal { resource_id } = &surface.content {
+                let target = self
+                    .catalog
+                    .project(&self.document.project_id)
+                    .ok()
+                    .and_then(|project| {
+                        project
+                            .resources
+                            .iter()
+                            .find(|resource| &resource.id == resource_id)
+                    })
+                    .map(|resource| resource.target.clone());
+                let Some(target) = target else {
+                    eprintln!(
+                        "Canvas terminal surface {}: resource {resource_id} is not in project {}",
+                        surface.id, self.document.project_id
+                    );
+                    continue;
+                };
+                match load_terminal(surface.id.clone(), &target, Some(surface.title.clone())) {
+                    Ok(loaded) => {
+                        self.decoded.insert(
+                            surface.id.clone(),
+                            RuntimeSurface {
+                                snapshot: loaded.snapshot,
+                                source: loaded.source,
+                                handle: loaded.handle,
+                                source_pixels: loaded.source_pixels,
+                                media_plan: loaded.media_plan,
+                                upload_pixels: loaded.upload_pixels,
+                            },
+                        );
+                    }
+                    Err(failure) => {
+                        eprintln!(
+                            "Canvas terminal surface {} failed: {}",
+                            surface.id, failure.message
+                        );
+                    }
+                }
+                continue;
+            }
             let (content, source) = match &surface.content {
                 SurfaceContent::Scene { scene } => (
                     ContentKind::Scene,
@@ -11376,7 +11574,7 @@ impl App {
     /// happens to contain newlines.
     fn terminal_layer<'a>(
         &self,
-        snapshot: std::sync::Arc<soil_vt::Snapshot>,
+        snapshot: std::sync::Arc<terminal::Snapshot>,
         width: Length,
         height: Length,
     ) -> Element<'a, Message> {
@@ -15113,7 +15311,7 @@ fn load_terminal(
     if let Some(surface_id_reader) = Some(surface_id.clone()) {
         let _ = surface_id_reader;
     }
-    let host = soil_vt::Host::spawn(120, 40, 2_000)
+    let host = terminal::Host::spawn(120, 40, 2_000)
         .map_err(|error| Failure::resource(error.to_string()))?;
     let display_title = title.unwrap_or_else(|| format!("Terminal: {shell}"));
     let snapshot = SurfaceSnapshot {
@@ -17327,11 +17525,51 @@ impl BellConfig {
 }
 
 struct TerminalGrid {
-    snapshot: std::sync::Arc<soil_vt::Snapshot>,
+    snapshot: std::sync::Arc<terminal::Snapshot>,
     background: Color,
     default_ink: Color,
     cursor_ink: Color,
     cursor_on: bool,
+}
+
+fn terminal_cell_font(cell: &terminal::Cell) -> iced::Font {
+    iced::Font {
+        family: iced::font::Family::Monospace,
+        weight: if cell.bold {
+            iced::font::Weight::Bold
+        } else {
+            iced::font::Weight::Normal
+        },
+        style: if cell.italic {
+            iced::font::Style::Italic
+        } else {
+            iced::font::Style::Normal
+        },
+        ..iced::Font::MONOSPACE
+    }
+}
+
+fn terminal_cell_paint(
+    cell: &terminal::Cell,
+    background: Color,
+    default_ink: Color,
+) -> (Color, Color) {
+    let ink_of = |rgb: Option<terminal::Rgb>, fallback: Color| {
+        rgb.map(|rgb| Color::from_rgb8(rgb.r, rgb.g, rgb.b))
+            .unwrap_or(fallback)
+    };
+    let mut fg = ink_of(cell.fg, default_ink);
+    let mut bg = ink_of(cell.bg, background);
+    if cell.inverse {
+        std::mem::swap(&mut fg, &mut bg);
+    }
+    if cell.selected {
+        std::mem::swap(&mut fg, &mut bg);
+    }
+    if cell.faint {
+        fg.a *= 0.55;
+    }
+    (fg, bg)
 }
 
 impl iced::widget::canvas::Program<Message> for TerminalGrid {
@@ -17354,22 +17592,68 @@ impl iced::widget::canvas::Program<Message> for TerminalGrid {
         let cell_h = TERMINAL_LINE_HEIGHT;
         let rows = ((bounds.height / cell_h).floor() as u16).min(self.snapshot.rows);
         let cols = ((bounds.width / cell_w).floor() as u16).min(self.snapshot.cols);
-        let ink_of = |rgb: Option<soil_vt::Rgb>, fallback: Color| {
-            rgb.map(|rgb| Color::from_rgb8(rgb.r, rgb.g, rgb.b))
-                .unwrap_or(fallback)
-        };
 
+        // Kitty images below text (z < 0) draw before the cell grid; images
+        // above text draw after it. The placement bounds come from libghostty's
+        // resolved viewport geometry, scaled from its integer cell pixels to
+        // the Canvas terminal's logical cell metrics.
+        let images: BTreeMap<u32, &terminal::KittyImage> = self
+            .snapshot
+            .kitty_images
+            .iter()
+            .map(|image| (image.id, image))
+            .collect();
+        let scale_x = cell_w / terminal::CELL_PIXEL_WIDTH as f32;
+        let scale_y = cell_h / terminal::CELL_PIXEL_HEIGHT as f32;
+        let draw_kitty = |frame: &mut Frame, above_text: bool| {
+            for placement in &self.snapshot.kitty_placements {
+                let above = placement.z >= 0;
+                if above != above_text {
+                    continue;
+                }
+                let Some(image) = images.get(&placement.image_id) else {
+                    continue;
+                };
+                let x = placement.col as f32 * cell_w + placement.x_offset as f32 * scale_x;
+                let y = placement.row as f32 * cell_h + placement.y_offset as f32 * scale_y;
+                let width = (placement.pixel_width as f32 * scale_x).max(1.0);
+                let height = (placement.pixel_height as f32 * scale_y).max(1.0);
+                // Skip placements entirely outside the viewport; the canvas
+                // layer clips partial placements at the widget edge.
+                if x + width <= 0.0 || y + height <= 0.0 || x >= bounds.width || y >= bounds.height
+                {
+                    continue;
+                }
+                frame.draw_image(
+                    iced::Rectangle {
+                        x,
+                        y,
+                        width,
+                        height,
+                    },
+                    &image.handle,
+                );
+            }
+        };
+        draw_kitty(&mut frame, false);
+
+        // Cell backgrounds.
         for y in 0..rows {
             let mut x = 0;
             while x < cols {
                 let Some(cell) = self.snapshot.cell(x, y) else {
                     break;
                 };
-                let ink = ink_of(cell.bg, self.background);
+                let (_, ink) = terminal_cell_paint(cell, self.background, self.default_ink);
                 let start = x;
                 while x < cols {
                     match self.snapshot.cell(x, y) {
-                        Some(next) if ink_of(next.bg, self.background) == ink => x += 1,
+                        Some(next)
+                            if terminal_cell_paint(next, self.background, self.default_ink).1
+                                == ink =>
+                        {
+                            x += 1
+                        }
                         _ => break,
                     }
                 }
@@ -17381,21 +17665,36 @@ impl iced::widget::canvas::Program<Message> for TerminalGrid {
                     );
                 }
             }
+        }
 
+        // Styled text runs. Bold/italic select a real face from the retained
+        // text atlas; underline is drawn as a cell-width rule below the glyph.
+        for y in 0..rows {
             let mut x = 0;
             while x < cols {
                 let Some(cell) = self.snapshot.cell(x, y) else {
                     break;
                 };
-                let ink = ink_of(cell.fg, self.default_ink);
+                let (ink, _) = terminal_cell_paint(cell, self.background, self.default_ink);
                 let start = x;
                 let mut run = String::new();
+                let run_cell = cell.clone();
                 while x < cols {
                     let Some(next) = self.snapshot.cell(x, y) else {
                         break;
                     };
-                    if ink_of(next.fg, self.default_ink) != ink {
+                    let (next_ink, _) =
+                        terminal_cell_paint(next, self.background, self.default_ink);
+                    if next_ink != ink
+                        || next.bold != cell.bold
+                        || next.italic != cell.italic
+                        || next.underline != cell.underline
+                    {
                         break;
+                    }
+                    if next.wide_tail {
+                        x += 1;
+                        continue;
                     }
                     if next.text.is_empty() {
                         run.push(' ');
@@ -17404,23 +17703,35 @@ impl iced::widget::canvas::Program<Message> for TerminalGrid {
                     }
                     x += 1;
                 }
-                if run.trim_end().is_empty() {
-                    continue;
+                if !run.trim_end().is_empty() {
+                    frame.fill_text(Text {
+                        content: run.trim_end().to_owned(),
+                        position: iced::Point::new(
+                            f32::from(start) * cell_w,
+                            f32::from(y) * cell_h,
+                        ),
+                        color: ink,
+                        size: iced::Pixels(TERMINAL_FONT_SIZE),
+                        font: terminal_cell_font(&run_cell),
+                        ..Text::default()
+                    });
                 }
-                frame.fill_text(Text {
-                    content: run.trim_end().to_owned(),
-                    position: iced::Point::new(f32::from(start) * cell_w, f32::from(y) * cell_h),
-                    color: ink,
-                    size: iced::Pixels(TERMINAL_FONT_SIZE),
-                    font: iced::Font::MONOSPACE,
-                    ..Text::default()
-                });
+                if run_cell.underline {
+                    frame.fill_rectangle(
+                        iced::Point::new(
+                            f32::from(start) * cell_w,
+                            f32::from(y) * cell_h + cell_h - 1.5,
+                        ),
+                        iced::Size::new(f32::from(x - start) * cell_w, 1.0),
+                        ink,
+                    );
+                }
             }
         }
 
-        // The cursor: a filled block with the glyph punched back out, which is
-        // how every terminal shows where typing goes. A text grid without one
-        // looks like output, not an editor.
+        draw_kitty(&mut frame, true);
+
+        // The cursor: a filled block with the glyph punched back out.
         if self.cursor_on
             && let Some((cx, cy)) = self.snapshot.cursor
         {
@@ -17436,7 +17747,7 @@ impl iced::widget::canvas::Program<Message> for TerminalGrid {
                         position,
                         color: self.cursor_ink,
                         size: iced::Pixels(TERMINAL_FONT_SIZE),
-                        font: iced::Font::MONOSPACE,
+                        font: terminal_cell_font(cell),
                         ..Text::default()
                     });
                 }

@@ -1,0 +1,1142 @@
+{
+  "schema_version": 3,
+  "definitions": {},
+  "projects": {
+    "mission-control": {
+      "schema_version": 1,
+      "id": "bbs-profile-fixture-v1",
+      "project_id": "mission-control",
+      "revision": 1,
+      "theme": {
+        "source": "project"
+      },
+      "background": {
+        "kind": "solid",
+        "color": [
+          8,
+          13,
+          20,
+          255
+        ]
+      },
+      "chrome": {
+        "title": "always",
+        "canvas_padding": 14,
+        "surface_gap": 12
+      },
+      "surfaces": [
+        {
+          "id": "bbs-mission-control",
+          "title": "BBS \u00b7 Mission Control (FIXTURE)",
+          "content": {
+            "kind": "scene",
+            "scene": {
+              "nodes": [
+                {
+                  "id": "ground",
+                  "transform": {
+                    "translation": [
+                      -4,
+                      4,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      8,
+                      8,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "rect",
+                    "opacity": 1.0,
+                    "radius": 0.0,
+                    "ink": "background",
+                    "rgb": [
+                      9,
+                      16,
+                      25
+                    ]
+                  }
+                },
+                {
+                  "id": "accent",
+                  "transform": {
+                    "translation": [
+                      -4,
+                      4,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.096,
+                      8,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "rect",
+                    "opacity": 1.0,
+                    "radius": 0.0,
+                    "rgb": [
+                      61,
+                      220,
+                      151
+                    ]
+                  }
+                },
+                {
+                  "id": "kicker",
+                  "transform": {
+                    "translation": [
+                      -3.68,
+                      3.56,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      1.7,
+                      1.7,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "BBS // MISSION CONTROL",
+                    "ink": "primary"
+                  }
+                },
+                {
+                  "id": "fixture",
+                  "transform": {
+                    "translation": [
+                      -3.68,
+                      3.08,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.9,
+                      0.9,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "FIXTURE \u00b7 declarative profile pending Hysteresis/Soil owner \u00b7 no live activation",
+                    "ink": "warning"
+                  }
+                },
+                {
+                  "id": "rule-a",
+                  "transform": {
+                    "translation": [
+                      -3.68,
+                      2.76,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      7.36,
+                      0.024,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "rect",
+                    "opacity": 1.0,
+                    "radius": 0.0,
+                    "ink": "muted"
+                  }
+                },
+                {
+                  "id": "tasks-title",
+                  "transform": {
+                    "translation": [
+                      -3.68,
+                      2.48,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      1.15,
+                      1.15,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "CANONICAL MARBLES WORK \u00b7 read-only snapshot fixture",
+                    "ink": "info"
+                  }
+                },
+                {
+                  "id": "task-1",
+                  "transform": {
+                    "translation": [
+                      -3.6,
+                      2.0,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.95,
+                      0.95,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "\u25cf dock-bcaf  Canvas BBS profile \u00b7 libghostty + Kitty proof \u00b7 isolated",
+                    "ink": "text"
+                  }
+                },
+                {
+                  "id": "task-2",
+                  "transform": {
+                    "translation": [
+                      -3.6,
+                      1.6,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.95,
+                      0.95,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "\u25cf dock-headless-canvas-harness-1214  Isolated 3-display qualification",
+                    "ink": "text"
+                  }
+                },
+                {
+                  "id": "task-3",
+                  "transform": {
+                    "translation": [
+                      -3.6,
+                      1.2000000000000002,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.95,
+                      0.95,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "\u25cf dock-records-projection-1214  Hysteresis/Soil live projection blocker",
+                    "ink": "text"
+                  }
+                },
+                {
+                  "id": "task-4",
+                  "transform": {
+                    "translation": [
+                      -3.6,
+                      0.7999999999999998,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.95,
+                      0.95,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "\u25cf dock-studio-yellow-flip-p0  P0 wallpaper/switch regression (closed)",
+                    "ink": "muted"
+                  }
+                },
+                {
+                  "id": "rule-b",
+                  "transform": {
+                    "translation": [
+                      -3.68,
+                      0.31999999999999984,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      7.36,
+                      0.024,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "rect",
+                    "opacity": 1.0,
+                    "radius": 0.0,
+                    "ink": "muted"
+                  }
+                },
+                {
+                  "id": "identity-title",
+                  "transform": {
+                    "translation": [
+                      -3.68,
+                      0.0,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      1.1,
+                      1.1,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "PRESERVED IDENTITY",
+                    "ink": "info"
+                  }
+                },
+                {
+                  "id": "identity-1",
+                  "transform": {
+                    "translation": [
+                      -3.6,
+                      -0.4800000000000004,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.95,
+                      0.95,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "Desktop   fpl",
+                    "ink": "text"
+                  }
+                },
+                {
+                  "id": "identity-2",
+                  "transform": {
+                    "translation": [
+                      -3.6,
+                      -0.8799999999999999,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.95,
+                      0.95,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "Project   mission-control",
+                    "ink": "text"
+                  }
+                },
+                {
+                  "id": "identity-3",
+                  "transform": {
+                    "translation": [
+                      -3.6,
+                      -1.2800000000000002,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.95,
+                      0.95,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "Space     bbs-main \u00b7 left / middle / portrait",
+                    "ink": "text"
+                  }
+                },
+                {
+                  "id": "identity-4",
+                  "transform": {
+                    "translation": [
+                      -3.6,
+                      -1.6799999999999997,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.95,
+                      0.95,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "Session   theseus-repl (PTY fixture)",
+                    "ink": "text"
+                  }
+                },
+                {
+                  "id": "rule-c",
+                  "transform": {
+                    "translation": [
+                      -3.68,
+                      -2.08,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      7.36,
+                      0.024,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "rect",
+                    "opacity": 1.0,
+                    "radius": 0.0,
+                    "ink": "muted"
+                  }
+                },
+                {
+                  "id": "policy-title",
+                  "transform": {
+                    "translation": [
+                      -3.68,
+                      -2.4000000000000004,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      1.1,
+                      1.1,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "BOUNDARY",
+                    "ink": "info"
+                  }
+                },
+                {
+                  "id": "policy-1",
+                  "transform": {
+                    "translation": [
+                      -3.6,
+                      -2.88,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.85,
+                      0.85,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "Pi native plumbing only \u00b7 Hysteresis/Soil owns profile + Mu TUI panels",
+                    "ink": "muted"
+                  }
+                },
+                {
+                  "id": "policy-2",
+                  "transform": {
+                    "translation": [
+                      -3.6,
+                      -3.2800000000000002,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.85,
+                      0.85,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "No osascript \u00b7 no focus capture \u00b7 no FireTV \u00b7 no live BBS activation",
+                    "ink": "muted"
+                  }
+                }
+              ]
+            }
+          },
+          "inputs": [],
+          "presentation": "standard"
+        },
+        {
+          "id": "theseus-repl",
+          "title": "Theseus / Soil REPL (FIXTURE PTY)",
+          "content": {
+            "kind": "terminal",
+            "resource_id": "theseus-repl"
+          },
+          "inputs": [],
+          "presentation": "standard"
+        },
+        {
+          "id": "unibus-marbles",
+          "title": "Unibus / Marbles (FIXTURE)",
+          "content": {
+            "kind": "scene",
+            "scene": {
+              "nodes": [
+                {
+                  "id": "ground",
+                  "transform": {
+                    "translation": [
+                      -4,
+                      4,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      8,
+                      8,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "rect",
+                    "opacity": 1.0,
+                    "radius": 0.0,
+                    "ink": "background",
+                    "rgb": [
+                      14,
+                      12,
+                      26
+                    ]
+                  }
+                },
+                {
+                  "id": "accent",
+                  "transform": {
+                    "translation": [
+                      -4,
+                      4,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.16,
+                      8,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "rect",
+                    "opacity": 1.0,
+                    "radius": 0.0,
+                    "rgb": [
+                      236,
+                      146,
+                      64
+                    ]
+                  }
+                },
+                {
+                  "id": "kicker",
+                  "transform": {
+                    "translation": [
+                      -3.52,
+                      3.52,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      1.7,
+                      1.7,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "UNIBUS // MARBLES",
+                    "ink": "primary"
+                  }
+                },
+                {
+                  "id": "fixture",
+                  "transform": {
+                    "translation": [
+                      -3.52,
+                      2.96,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.85,
+                      0.85,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "FIXTURE \u00b7 portrait panel \u00b7 read-only rail",
+                    "ink": "warning"
+                  }
+                },
+                {
+                  "id": "rule",
+                  "transform": {
+                    "translation": [
+                      -3.52,
+                      2.56,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      7.04,
+                      0.032,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "rect",
+                    "opacity": 1.0,
+                    "radius": 0.0,
+                    "ink": "muted"
+                  }
+                },
+                {
+                  "id": "board-title",
+                  "transform": {
+                    "translation": [
+                      -3.52,
+                      2.16,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      1.15,
+                      1.15,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "MARBLES BOARD",
+                    "ink": "info"
+                  }
+                },
+                {
+                  "id": "board-1",
+                  "transform": {
+                    "translation": [
+                      -3.44,
+                      1.6,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.95,
+                      0.95,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "dock-bcaf",
+                    "ink": "text"
+                  }
+                },
+                {
+                  "id": "board-2",
+                  "transform": {
+                    "translation": [
+                      -3.44,
+                      1.2000000000000002,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.85,
+                      0.85,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "  BBS profile spike",
+                    "ink": "muted"
+                  }
+                },
+                {
+                  "id": "board-3",
+                  "transform": {
+                    "translation": [
+                      -3.44,
+                      0.6400000000000001,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.85,
+                      0.85,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "dock-headless-canvas-harness-1214",
+                    "ink": "text"
+                  }
+                },
+                {
+                  "id": "board-4",
+                  "transform": {
+                    "translation": [
+                      -3.44,
+                      0.2400000000000002,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.85,
+                      0.85,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "  in_progress \u00b7 qualification gate",
+                    "ink": "muted"
+                  }
+                },
+                {
+                  "id": "board-5",
+                  "transform": {
+                    "translation": [
+                      -3.44,
+                      -0.3200000000000003,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.85,
+                      0.85,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "dock-records-projection-1214",
+                    "ink": "text"
+                  }
+                },
+                {
+                  "id": "board-6",
+                  "transform": {
+                    "translation": [
+                      -3.44,
+                      -0.7199999999999998,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.85,
+                      0.85,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "  blocker \u00b7 Hysteresis/Soil signed off",
+                    "ink": "muted"
+                  }
+                },
+                {
+                  "id": "rule2",
+                  "transform": {
+                    "translation": [
+                      -3.52,
+                      -1.2800000000000002,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      7.04,
+                      0.032,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "rect",
+                    "opacity": 1.0,
+                    "radius": 0.0,
+                    "ink": "muted"
+                  }
+                },
+                {
+                  "id": "unibus-title",
+                  "transform": {
+                    "translation": [
+                      -3.52,
+                      -1.5999999999999996,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      1.1,
+                      1.1,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "UNIBUS RAIL",
+                    "ink": "info"
+                  }
+                },
+                {
+                  "id": "unibus-1",
+                  "transform": {
+                    "translation": [
+                      -3.44,
+                      -2.08,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.85,
+                      0.85,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "session    theseus-repl",
+                    "ink": "text"
+                  }
+                },
+                {
+                  "id": "unibus-2",
+                  "transform": {
+                    "translation": [
+                      -3.44,
+                      -2.4800000000000004,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.85,
+                      0.85,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "generation 1 \u00b7 fixture",
+                    "ink": "muted"
+                  }
+                },
+                {
+                  "id": "unibus-3",
+                  "transform": {
+                    "translation": [
+                      -3.44,
+                      -2.88,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.85,
+                      0.85,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "native GPU media below",
+                    "ink": "muted"
+                  }
+                },
+                {
+                  "id": "unibus-4",
+                  "transform": {
+                    "translation": [
+                      -3.44,
+                      -3.2800000000000002,
+                      0.0
+                    ],
+                    "rotation": [
+                      0,
+                      0,
+                      0,
+                      1
+                    ],
+                    "scale": [
+                      0.85,
+                      0.85,
+                      1.0
+                    ]
+                  },
+                  "content": {
+                    "kind": "text",
+                    "text": "VFS CID pending publication",
+                    "ink": "success"
+                  }
+                }
+              ]
+            }
+          },
+          "inputs": [],
+          "presentation": "standard"
+        },
+        {
+          "id": "bbs-native-media",
+          "title": "Native GPU media (FIXTURE)",
+          "content": {
+            "kind": "live_image",
+            "source_id": "bbs-unibus-fixture",
+            "fit": "cover"
+          },
+          "inputs": [],
+          "presentation": "standard"
+        }
+      ],
+      "layout": {
+        "kind": "canvas",
+        "placements": [
+          {
+            "surface_id": "bbs-mission-control",
+            "bounds": {
+              "x": 0.006,
+              "y": 0.02,
+              "width": 0.372,
+              "height": 0.6
+            },
+            "layer": 0
+          },
+          {
+            "surface_id": "theseus-repl",
+            "bounds": {
+              "x": 0.385,
+              "y": 0.02,
+              "width": 0.374,
+              "height": 0.6
+            },
+            "layer": 1
+          },
+          {
+            "surface_id": "unibus-marbles",
+            "bounds": {
+              "x": 0.766,
+              "y": 0.02,
+              "width": 0.228,
+              "height": 0.555
+            },
+            "layer": 2
+          },
+          {
+            "surface_id": "bbs-native-media",
+            "bounds": {
+              "x": 0.766,
+              "y": 0.595,
+              "width": 0.228,
+              "height": 0.38
+            },
+            "layer": 3
+          }
+        ]
+      },
+      "pages": [],
+      "active_page": 0,
+      "bindings": [],
+      "focused_surface_id": "theseus-repl"
+    }
+  }
+}

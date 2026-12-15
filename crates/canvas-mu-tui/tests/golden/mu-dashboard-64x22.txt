@@ -1,0 +1,22 @@
+ Soil / Mu TUI · shared dashboard
+────────────────────────────────────────────────────────────────
+╭─ ▸ Fleet status ─────────────────────────────────────────────╮
+│> ● Canvas PR50 libghostty BBS · merged c78717b · isolated    │
+│  ● PR48 release owner · graphical workspace preserved        │
+│  ▲ Hysteresis/Soil Mu owner · production profile contract pen│
+│  ○ Founder live activation · not approved · not activated    │
+╰──────────────────────────────────────────────────────────────╯
+╭─   Signals · Braille chart ──────────────────────────────────╮
+│● sine  ● cosine  [0.8..5.2 ops/s]                            │
+│⣀⢀⠤⠒⠉⠉⠉⠑⠢⡀             ⢀⠤⠊⠉⠉⠑⠢⢄⡀             ⣀⠔⠒⠉⠉⠑⠢⢄         │
+│⠊⠉⠉⠑⠒⠒⠤⢄⡀⠈⠑⠤⡀        ⣠⣊⠥⠤⠔⠒⠉⠉⠉⠉⠉⠫⣉⠉⠒⠤⢄⣀   ⢀⠔⠊        ⣑⡤⡤⠒⠉⠉⠉⠉⠉│
+│        ⠈⠉⠒⠢⠬⠶⠤⣤⣤⣤⠤⠒⠋⠁            ⠑⠢⣀⣀⣀⣉⠖⠚⠣⠤⠤⢄⡠⠤⠤⠒⠒⠒⠉  ⠈⠑⠤⢄⣀⣀⠤│
+╰──────────────────────────────────────────────────────────────╯
+╭─   Canonical work ───────────────────────────────────────────╮
+│  id            │ state  │ owner  │ task                      │
+│  dock-bcaf     │ closed │ canvas │ BBS libghostty …          │
+│  dock-24up     │ active │ canvas │ Mu TUI first-cl…          │
+│  dock-7u8v     │ open   │ soil   │ Hysteresis BBS …          │
+│  dock-iirk     │ open   │ soil   │ shared WIT Kitt…          │
+╰──────────────────────────────────────────────────────────────╯
+ Tab/←→ focus · ↑↓ select · Enter act · g kitty:off · q quit · n
