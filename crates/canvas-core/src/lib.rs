@@ -23,6 +23,7 @@ pub mod hysteresis;
 pub mod layout;
 pub mod layout_tree;
 pub mod manifest_query;
+pub mod margin;
 #[cfg(unix)]
 pub mod native_control;
 #[cfg(target_os = "macos")]
