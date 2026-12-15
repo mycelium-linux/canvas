@@ -1,0 +1,69 @@
+{
+  "schema": "mycelium.mobile-hysteresis.performance.v1",
+  "captured_at": "2026-12-12T00:10:00Z",
+  "surface": "existing canvas-mobile-canary; local authenticated ACL test principal; actual tailnet URL verified for health/login/401",
+  "before": {
+    "desktop_ttfb_s": 5.843677,
+    "desktop_total_s": 5.843745,
+    "desktop_bytes": 30607,
+    "desktop_warm_ttfb_s": 5.945721,
+    "project_ttfb_s": 5.765496,
+    "project_total_s": 5.765578,
+    "project_bytes": 19843,
+    "project_warm_ttfb_s": 5.959183,
+    "helper_desktop_s": 5.04,
+    "helper_project_s": 2.94,
+    "helper_max_rss_kb": 401040,
+    "soil_desktop_s": 0.28,
+    "soil_project_s": 0.07,
+    "cause": "every request invoked the live bundle twice for the page path and performed a full 23k-record paginated scan plus Soil render; Refresh:15 reloaded the whole document"
+  },
+  "after": {
+    "warm_desktop_ttfb_s": [0.126122, 0.167875, 0.133721],
+    "warm_project_ttfb_s": [0.062426, 0.063484, 0.061861],
+    "cold_desktop_with_persisted_cache_s": 0.405691,
+    "cold_empty_cache_desktop_s": 8.330724,
+    "browser_navigation": {
+      "ttfb_ms": 231.6,
+      "domcontentloaded_ms": 293.7,
+      "load_ms": 303.5,
+      "transfer_bytes": 28282,
+      "decoded_bytes": 27982
+    },
+    "helper_scan_on_cache_miss_s": [5.04, 2.94],
+    "cache": {
+      "fresh_ttl_ms": 15000,
+      "max_entries": 64,
+      "key": "principal email | scope | project",
+      "single_flight": true,
+      "stale_while_revalidate": true,
+      "persisted_file": "~/.cache/canvas-hysteresis/mobile-cache.json mode 0600",
+      "no_cross_principal_share": true
+    },
+    "partial_navigation": {
+      "navigation_entry_count_before": 1,
+      "navigation_entry_count_after": 1,
+      "url_after": "?scope=project&project=verk-social-1",
+      "full_document_reload": false
+    },
+    "refresh": {
+      "mode": "audited /mobile-live.js fetch and #mu-live replacement",
+      "request_count_delta": 1,
+      "scroll_preserved": [500, 500],
+      "details_open_preserved": true,
+      "hidden_requests": [3, 3],
+      "resume_requests": [3, 4]
+    },
+    "viewport": {
+      "widths": [390, 360],
+      "horizontal_overflow": false,
+      "console_errors": []
+    }
+  },
+  "gaps": [
+    "True empty-cache cold request still costs a full authorized records scan (~8.3s measured); persisted cache makes the deployed canary's cold start ~0.4s after a prior successful read.",
+    "The source sometimes reports SQLite 'database is locked' under concurrent record writers; the cache serves stale data and labels it stale while retrying.",
+    "Real SSO completion remains owner-gated; authenticated screenshots use the loopback-only ACL test principal. Actual tailnet URL health/login/401 was verified.",
+    "Normal public Frontdoor/Palisade SSO cutover remains blocked by the previously documented Cloudflare/Palisade issues."
+  ]
+}

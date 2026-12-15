@@ -1,0 +1,37 @@
+{
+  "schema": "mycelium.mobile-hysteresis.session.v1",
+  "captured_at": "2026-12-12T02:05:00Z",
+  "root_cause": [
+    "The canary session store was process-memory only; any canary restart or deploy invalidated every app session.",
+    "The unauthenticated root rendered a manual sign-in page and /auth/login only rendered a link; a valid IdP session therefore still required a user interaction instead of a top-level OIDC redirect.",
+    "The callback returned a signed-in page with Set-Cookie rather than redirecting directly to the authorized app scope."
+  ],
+  "fix": [
+    "Persist sessions keyed by the random session id to ~/.cache/canvas-hysteresis/sessions.json mode 0600; store only email, subject, claims and expiry.",
+    "Prune expired sessions at startup and on lookup; persist insertion/removal/expiry.",
+    "Cookie remains host-only (no Domain), Path=/, HttpOnly, Secure, SameSite=Lax, Max-Age=existing configured 3600s.",
+    "Unauthenticated root issues a top-level 302 to /auth/login; /auth/login issues a 302 to the existing issuer authorize endpoint without prompt=login or max_age, allowing existing IdP session reuse.",
+    "Callback redirects to the requested scope after setting the durable app session cookie.",
+    "No access/refresh tokens are stored, logged, placed in URLs, or placed in localStorage."
+  ],
+  "tests": {
+    "anonymous_root": "302 -> /auth/login?scope=mission_control",
+    "auth_login": "302 -> https://sso.fpl.dev/authorize (PKCE; no prompt=login/max_age)",
+    "anonymous_api": 401,
+    "cookie_attributes": "host-only; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=3600",
+    "session_before_restart": 200,
+    "session_after_restart": 200,
+    "logout": 200,
+    "old_cookie_after_logout": "302 -> /auth/login",
+    "expired_session": "302 -> /auth/login",
+    "other_tenant_page": 403,
+    "other_tenant_api": 403,
+    "invalid_callback": 400,
+    "no_secret_logging": true
+  },
+  "not_claimed": [
+    "Actual founder SSO login/callback was not executed by this agent; that remains owner-gated.",
+    "Safari/PWA/in-app-browser cookie storage isolation was not directly instrumented; the cookie is standard host-only Secure HttpOnly Lax with no wildcard Domain.",
+    "No normal public Frontdoor/Palisade SSO cutover is claimed."
+  ]
+}

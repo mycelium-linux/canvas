@@ -1,0 +1,74 @@
+{
+  "files": [
+    {
+      "content_id": "blake3:aeaa5fd078745b65a6b75e194563e98dc02bba20bee8c38526a82b400f128b4a",
+      "path": "artifacts/hysteresis-mobile-20261211/hysteresis-mobile-before-desktop-390-20261211.png"
+    },
+    {
+      "content_id": "blake3:e872edaf1118a72c6ff9c2d2ce10ff15c1b86b5fef16db4abbab497b0fb396ed",
+      "path": "artifacts/hysteresis-mobile-20261211/hysteresis-mobile-after-desktop-390-dark-20261211.png"
+    },
+    {
+      "content_id": "blake3:5d43dbc94efd3494335d54d00841cee2f33202904b76627d7ab64da75e818efe",
+      "path": "artifacts/hysteresis-mobile-20261211/hysteresis-mobile-after-desktop-390-light-20261211.png"
+    },
+    {
+      "content_id": "blake3:c21fd77d139b1a6f39800ba750892cd06bc3c3bce66029f95744be333727a1f8",
+      "path": "artifacts/hysteresis-mobile-20261211/hysteresis-mobile-after-project-390-dark-20261211.png"
+    },
+    {
+      "content_id": "blake3:72507714a90748fc24feb49acfe428b9c10c5f88338c341522586394c1e668e7",
+      "path": "artifacts/hysteresis-mobile-20261211/hysteresis-mobile-after-project-360-light-20261211.png"
+    },
+    {
+      "content_id": "blake3:bebfdbe71453ec0a2dcaef898c445bc1679aa29572e288d8d8d164f6643bbf3d",
+      "path": "artifacts/hysteresis-mobile-20261211/hysteresis-mobile-after-selector-390-20261211.png"
+    },
+    {
+      "content_id": "blake3:bb9b64c11370a4eebb1e1ae75c8673111b42877ed3da3f308932979647bf7758",
+      "path": "artifacts/hysteresis-mobile-20261211/hysteresis-mobile-after-project-table-390-20261211.png"
+    },
+    {
+      "content_id": "blake3:aa4e933231a72da8563a11328aa13e7fadd15bc51ca9400da977bb6758fa51fe",
+      "path": "artifacts/hysteresis-mobile-20261211/mobile-hysteresis-performance-20261211.json"
+    },
+    {
+      "content_id": "blake3:cb4b5065148c8ee710dbfbb113cba9b3aa2ed299c082718375b57788e50a8c08",
+      "path": "artifacts/hysteresis-mobile-20261211/hysteresis-mobile-live-20261211.md"
+    },
+    {
+      "content_id": "blake3:1e35c3badee3bc6f0daad7cf992dab41b3c886022cf28e8088e44498cc892dc9",
+      "path": "artifacts/hysteresis-mobile-20261211/mobile-hysteresis-session-20261212.json"
+    },
+    {
+      "content_id": "blake3:3771c3b645b3089b2759e7c26d608b6ba9160e149100fba3611fa65e73b03207",
+      "path": "artifacts/hysteresis-mobile-20261211/hysteresis-mobile-live-20261211.md"
+    },
+    {
+      "content_id": "blake3:f2dcab86fe220732d3a3e6854141924cb8a1b2d6809bb0fe1555f09ed48873c1",
+      "path": "artifacts/hysteresis-mobile-20261211/frontdoor-redirect-boundary-20261212.md"
+    }
+  ],
+  "published_at": "2026-12-12T00:16:00Z",
+  "retrieval_verified": [
+    {
+      "path": "artifacts/hysteresis-mobile-20261211/hysteresis-mobile-after-desktop-390-dark-20261211.png",
+      "sha256": "db63c75cc324fc326086ce92296cc75a052722f420a7c328f5af3fb2d73cccc3"
+    },
+    {
+      "path": "artifacts/hysteresis-mobile-20261211/mobile-hysteresis-performance-20261211.json",
+      "sha256": "42a661d4d4a8ed1855d9ff80b67c7a407e420cea1d749bab126ac9614f4acd87"
+    },
+    {
+      "path": "artifacts/hysteresis-mobile-20261211/mobile-hysteresis-session-20261212.json",
+      "sha256": "ffd953119997f22aa33992f8980abf8f4baf92d929a18897d7514512aaffedba"
+    },
+    {
+      "path": "artifacts/hysteresis-mobile-20261211/frontdoor-redirect-boundary-20261212.md",
+      "sha256": "f61c2cb93d8c178a7ca6e6326f7b0801146400e05c24fb0bd74960bd06a82edb"
+    }
+  ],
+  "root": "fpl desktop VFS",
+  "schema": "mycelium.vfs-publish-receipt.v1",
+  "version": 5
+}

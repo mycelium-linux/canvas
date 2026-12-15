@@ -9,7 +9,7 @@ use ::canvas::control::{
 };
 use ::canvas::display::{
     DisplayInfo, DisplayRegion, DisplayTarget, DisplayTopology, ResolvedDisplayTarget,
-    cover_desk_crop,
+    cover_desk_crop, project_to_viewport,
 };
 use ::canvas::hud;
 use ::canvas::interaction::{
@@ -3436,6 +3436,7 @@ impl App {
                             ),
                             Err(failure) => {
                                 self.background_assets.remove(&sha256);
+                                self.background_sizes.remove(&sha256);
                                 self.fail(pending, failure);
                             }
                         }
@@ -6427,13 +6428,21 @@ impl App {
                 task
             }
             Command::Focus => {
+                // A control/MCP caller may ask Canvas to focus an already-open
+                // window. It may never wake a closed app or activate the process
+                // at the OS level: that is exactly how a background update
+                // stole focus from the person using the machine. A closed Canvas
+                // stays closed until a human launches it.
+                if !self.canvas_visible {
+                    self.fail(pending, Failure::invalid("Canvas is closed"));
+                    return Task::none();
+                }
                 if let Err(error) = platform::make_windows_shareable(self.kiosk) {
                     self.fail(pending, Failure::platform(error));
                     return Task::none();
                 }
                 self.bump();
                 self.status = "Canvas focused.".into();
-                platform::activate_for_focus();
                 self.answer(
                     pending,
                     Outcome::Ok {
@@ -6762,6 +6771,37 @@ impl App {
                         self.fail(pending, failure);
                         return Task::none();
                     }
+                    let project_ref = self
+                        .catalog
+                        .projects
+                        .iter()
+                        .find(|project| project.id == name)
+                        .map(|project| ProjectRef {
+                            id: project.id.clone(),
+                            name: project.name.clone(),
+                            desktop_id: Some(self.desktop_id.clone()),
+                        })
+                        .unwrap_or_else(|| ProjectRef {
+                            id: name.clone(),
+                            name: name.clone(),
+                            desktop_id: Some(self.desktop_id.clone()),
+                        });
+                    let plan =
+                        self.project_focus
+                            .plan_for(project_ref, Some(&self.document), &document);
+                    self.focus_hydration = Some((
+                        plan.token,
+                        plan.project.id.clone(),
+                        plan.hydrate.iter().cloned().collect(),
+                    ));
+                    self.emit_event(format!(
+                        "focus_switch token={} identity={} project={} hydrate={} park={}",
+                        plan.token,
+                        plan.project.reference(),
+                        plan.project.id,
+                        plan.hydrate.join(","),
+                        plan.park.join(",")
+                    ));
                     self.workspaces = next;
                     self.plan_project_focus(&document);
                     self.switch_timings.record("switch_plan", switch_phase.elapsed());
@@ -13751,18 +13791,10 @@ impl App {
                                 shell_bar_height,
                             )
                         };
-                        let bounds = LogicalRect {
-                            x: bounds.x - viewport_x,
-                            y: bounds.y - viewport_y,
-                            ..bounds
-                        };
-                        if bounds.right() <= 0.0
-                            || bounds.bottom() <= 0.0
-                            || bounds.x >= f64::from(viewport.width)
-                            || bounds.y >= f64::from(viewport.height)
-                        {
-                            return None;
-                        }
+                        // One tested projection decides both the window-local
+                        // transform and the monitor scissor. A surface wholly on
+                        // another display never enters this window.
+                        let bounds = project_to_viewport(bounds, viewport)?.local;
                         let widget_chrome = self.widget_chrome(&placement.surface_id);
                         let presentation = self.surface_presentation(&placement.surface_id);
                         let frameless = matches!(
@@ -14106,6 +14138,10 @@ impl App {
                         // One desk image, sliced across the wall. Re-fitting it
                         // per window restarted the picture at every monitor and
                         // read as cross-rendering/flipping at the seams.
+                        // One image spans the whole desk. On multiple displays
+                        // each window shows its own slice of that single image;
+                        // re-fitting the image to every window would restart the
+                        // photograph at each monitor and read as cross-rendering.
                         let sliced = if self.selected_display_ids.len() > 1
                             && matches!(fit, BackgroundFit::Cover)
                         {
@@ -17013,19 +17049,6 @@ mod platform {
     pub fn make_windows_shareable(_kiosk: bool) -> Result<(), String> {
         Ok(())
     }
-
-    #[cfg(target_os = "macos")]
-    // This stable API also supports older macOS deployments; the newer activate
-    // selector is macOS 14+. Both calls stay inside our own GUI process.
-    #[allow(deprecated)]
-    pub fn activate_for_focus() {
-        if let Some(marker) = objc2_foundation::MainThreadMarker::new() {
-            objc2_app_kit::NSApplication::sharedApplication(marker).activateIgnoringOtherApps(true);
-        }
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    pub fn activate_for_focus() {}
 
     #[cfg(not(target_os = "macos"))]
     pub fn displays() -> Result<Vec<DisplayInfo>, String> {
@@ -21320,6 +21343,25 @@ mod tests {
         ));
         assert!(app.snapshot().visible);
         assert_eq!(app.windows.len(), 3);
+    }
+
+    #[test]
+    fn focus_never_reopens_a_closed_canvas() {
+        let mut app = test_app();
+        let hidden = execute(&mut app, "hide", Command::SetVisibility { visible: false });
+        assert!(matches!(
+            hidden.outcome,
+            Outcome::Ok {
+                receipt: Receipt::VisibilitySet { visible: false }
+            }
+        ));
+        let focused = execute(&mut app, "focus-after-hide", Command::Focus);
+        assert!(
+            matches!(focused.outcome, Outcome::Error { .. }),
+            "focus must fail closed while Canvas is closed"
+        );
+        assert!(!app.snapshot().visible);
+        assert!(app.windows.is_empty());
     }
 
     #[cfg(target_os = "macos")]

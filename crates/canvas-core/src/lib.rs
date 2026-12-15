@@ -8,6 +8,7 @@ use std::{
 };
 
 pub use coherence_tokens;
+pub mod annotations;
 pub mod appearance;
 pub mod boot_budget;
 pub mod chunk;
@@ -20,15 +21,18 @@ pub mod external_surface;
 pub mod external_surface_ipc;
 pub mod gaming_reservation;
 pub mod global_hotkey;
+pub mod hysteresis;
 pub mod layout;
 pub mod layout_tree;
 pub mod manifest_query;
+pub mod margin;
 #[cfg(unix)]
 pub mod native_control;
 #[cfg(target_os = "macos")]
 pub mod native_surface_port;
 pub mod notification;
 pub mod part_inspector;
+pub mod session_resource;
 pub mod project_browser;
 pub mod stream_lease;
 pub mod stream_lifecycle;

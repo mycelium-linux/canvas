@@ -9,6 +9,7 @@ pub mod chart;
 pub mod compose;
 pub mod control;
 pub mod display;
+pub mod display_layout;
 #[cfg(unix)]
 pub mod external_surface_binding;
 pub mod hud;
