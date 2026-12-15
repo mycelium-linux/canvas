@@ -42,12 +42,23 @@ def selector(snap, selected):
 
 def view(scope, project):
     snap = h.snapshot()
+    agents = {"spec": h.agent_spec()} if hasattr(h, "agent_spec") else {
+        "spec": {"schema": "soil.mu.status_list.v1", "kind": "status_list",
+                 "title": "FPL · Directors and workers",
+                 "source": "soil:records agent observation",
+                 "nodes": [],
+                 "data": {"state": "no_data", "detail": "agent source unavailable"}}}
     if scope == "desktop":
         widgets = {
             "tree": {"spec": h.tree_spec(snap)},
             "projects": {"spec": h.desktop_spec(snap)},
             "activity": {"spec": h.activity_spec(snap, 14)},
+            "agents": agents,
         }
+        pages = [
+            {"id": "overview", "title": "Desktop overview", "widgets": ["tree", "projects"]},
+            {"id": "activity", "title": "Activity", "widgets": ["activity", "agents"]},
+        ]
         selected = None
     else:
         detail = h.project_detail_spec(snap, project or "verk-social-1")
@@ -55,16 +66,27 @@ def view(scope, project):
         widgets = {
             "tree": {"spec": h.tree_spec(snap)},
             "child": {"spec": detail},
+            "activity": {"spec": h.activity_spec(snap, 14)},
+            "agents": agents,
         }
+        pages = [
+            {"id": "overview", "title": "Project overview", "widgets": ["tree", "child"]},
+            {"id": "activity", "title": "Activity", "widgets": ["activity", "agents"]},
+        ]
     return {
         "schema_version": 1,
+        "schema": "fpl.hysteresis.workspace@1",
         "id": "hysteresis-%s-live" % scope,
+        "scope": scope,
+        "desktop": "fpl",
+        "space": "project" if scope == "project" else "desktop",
         "revision": snap.get("revision"),
         "selected_project": selected,
         "selector": selector(snap, selected),
         "freshness": snap.get("freshness"),
         "refresh_ms": 15000,
         "refresh_label": "15s refresh",
+        "pages": pages,
         "widgets": widgets,
     }
 

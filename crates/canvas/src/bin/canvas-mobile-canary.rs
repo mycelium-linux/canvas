@@ -458,8 +458,12 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
                 );
             }
             let project = query.get("project").map(String::as_str);
+            let page = query
+                .get("page")
+                .cloned()
+                .unwrap_or_else(|| "overview".into());
             let bundle = authorized_bundle(&state, &session, project, Some(&scope));
-            match render_soil(&state, &scope, &bundle) {
+            match render_soil(&state, &scope, &page, &bundle) {
                 Ok(html) => respond_html(&mut stream, 200, html),
                 Err(error) => {
                     respond_html(&mut stream, 500, error_page("Soil render failed", &error))
@@ -866,6 +870,7 @@ fn collect_claim_strings(value: &Value, out: &mut Vec<String>) {
 fn render_soil(
     state: &State,
     scope: &str,
+    page: &str,
     bundle: &BTreeMap<String, Value>,
 ) -> Result<String, String> {
     if !state.soil_lang.is_file() {
@@ -877,20 +882,27 @@ fn render_soil(
     let prelude = state.soil_root.join("core/prelude.soil");
     let ui = state.soil_root.join("core/ui.soil");
     let cli = state.soil_root.join("std/bindings/wasi-cli.soil");
+    let hysteresis = state.soil_root.join("lib/hysteresis.soil");
     for path in [&prelude, &ui, &cli, &state.template] {
         if !path.is_file() {
             return Err(format!("Soil input missing: {}", path.display()));
         }
     }
     let payload = json!({"views": bundle}).to_string();
-    let output = Command::new(&state.soil_lang)
+    let mut command = Command::new(&state.soil_lang);
+    command
         .arg("--prelude")
         .arg(&prelude)
         .arg(&ui)
-        .arg(&cli)
+        .arg(&cli);
+    if hysteresis.is_file() {
+        command.arg(&hysteresis);
+    }
+    let output = command
         .arg(&state.template)
         .arg("--")
         .arg(scope)
+        .arg(page)
         .arg(payload)
         .output()
         .map_err(|error| format!("cannot run soil-lang: {error}"))?;

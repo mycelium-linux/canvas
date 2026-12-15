@@ -25,7 +25,9 @@ class HysteresisMobileBundleTest(unittest.TestCase):
     def test_desktop_live_projection(self):
         view = run("desktop")
         self.assertEqual(view["id"], "hysteresis-desktop-live")
-        self.assertEqual(set(view["widgets"]), {"tree", "projects", "activity"})
+        self.assertEqual(set(view["widgets"]), {"tree", "projects", "activity", "agents"})
+        self.assertEqual([page["id"] for page in view["pages"]], ["overview", "activity"])
+        self.assertEqual(view["pages"][1]["widgets"], ["activity", "agents"])
         self.assertTrue(any(item["id"] == "verk-social-1" for item in view["selector"]))
         tree = view["widgets"]["tree"]["spec"]
         self.assertEqual(tree["title"], "FPL → Verk → Social-1")
@@ -37,6 +39,8 @@ class HysteresisMobileBundleTest(unittest.TestCase):
     def test_project_exact_child_and_fixture_status(self):
         view = run("project", "verk-social-1")
         self.assertEqual(view["selected_project"], "verk-social-1")
+        self.assertEqual([page["id"] for page in view["pages"]], ["overview", "activity"])
+        self.assertEqual(view["pages"][0]["widgets"], ["tree", "child"])
         child = view["widgets"]["child"]["spec"]
         self.assertIn("selected child dashboard", child["title"])
         rows = {row["label"]: row for row in child["table"]}

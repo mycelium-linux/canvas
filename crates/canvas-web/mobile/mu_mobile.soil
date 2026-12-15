@@ -256,14 +256,20 @@
   (if (member? id '("presence-route" "exceptions" "outcomes" "milestones"
                     "logs" "decisions" "kpis" "dependencies" "diffs"
                     "resources" "notes" "scope-summary" "tree" "projects"
-                    "activity" "child"))
+                    "activity" "child" "agents"))
       id
       nil))
+
+(defun mu/widget-at (widgets id)
+  (el "section" (list (attr :id (str "surface-" id))
+                      (attr :class "mu-surface")
+                      (attr :data-surface id))
+    (list (mu/widget (mu/get widgets id)))))
 
 (defun mu/widget-forms (widgets ids)
   (if (nil? ids)
       nil
-      (cons (mu/widget (mu/get widgets (first ids)))
+      (cons (mu/widget-at widgets (first ids))
             (mu/widget-forms widgets (rest ids)))))
 
 (defun mu/widget-ids (widgets ids)
@@ -400,11 +406,26 @@ body { margin:0 auto; max-width:720px; min-height:100dvh; padding:14px max(16px,
 .mu-project-links a { min-height:44px; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; border-radius:9px; color:var(--text); text-decoration:none; overflow-wrap:anywhere; }
 .mu-project-links a.active { background:#5ce1c21a; color:#d8fff6; }
 .mu-back { color:var(--accent); text-decoration:none; font-size:12px; font-weight:600; }
+.mu-polybar { position:sticky; top:0; z-index:9; margin:-14px -16px 12px; padding:10px max(16px,env(safe-area-inset-right)) 8px max(16px,env(safe-area-inset-left)); background:#0b0d10e8; border-bottom:1px solid var(--line); backdrop-filter:blur(16px); }
+.mu-polybar-row { display:flex; align-items:center; gap:10px; }
+.mu-breadcrumb { flex:1; min-width:0; font-size:12px; color:var(--muted); overflow-wrap:anywhere; }
+.mu-breadcrumb .mu-scope { display:inline; }
+.mu-page-tabs { display:flex; gap:4px; margin-top:8px; overflow-x:auto; padding-bottom:1px; }
+.mu-page-tabs a { min-height:36px; display:inline-flex; align-items:center; padding:0 12px; border-radius:999px; color:var(--muted); text-decoration:none; font-size:12px; font-weight:600; white-space:nowrap; border:1px solid transparent; }
+.mu-page-tabs a.active { color:var(--text); background:#ffffff0b; border-color:var(--line); }
+.mu-surfaces { display:grid; grid-template-columns:1fr; gap:14px; }
+.mu-surface { min-width:0; }
+@media (min-width:900px) {
+  body { max-width:1180px; }
+  .mu-surfaces { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
+  .mu-surface:has(.ui-card h2) { min-height:0; }
+}
 @media (prefers-color-scheme: light) {
 :root { color-scheme: light; --bg:#f6f6f3; --panel:#ffffff; --line:#d9d9d2; --text:#1b1b1f; --muted:#60656d; --accent:#0f766e; }
 body { background:radial-gradient(110% 55% at 15% 0%,#eef4ef 0%,transparent 58%),var(--bg); }
 .ui-card { background:var(--panel); }
 .mu-nav { background:#f6f6f3f2; }
+.mu-polybar { background:#f6f6f3e8; }
 .mu-sheet { background:var(--panel); }
 .mu-sheet-head strong { color:var(--text); }
 .mu-sheet-trigger { background:#e7f4f0; color:#0f5f58; border-color:#0f766e55; }
@@ -416,7 +437,73 @@ body { background:radial-gradient(110% 55% at 15% 0%,#eef4ef 0%,transparent 58%)
 @media (prefers-reduced-motion:reduce) { * { scroll-behavior:auto; } }
 ")
 
-(defun mu/view (scope bundle)
+(defun mu/find-page (pages page-id)
+  (find-with (lambda (page id) (= (mu/str (field page :id)) id)) page-id pages))
+
+(defun mu/active-page (view page)
+  (let ((pages (mu/or (field view :pages) (list)))
+        (wanted (mu/or page "overview")))
+    (let ((found (mu/find-page pages wanted)))
+      (if (nil? found)
+          (if (nil? pages) nil (first pages))
+          found))))
+
+(defun mu/page-href (scope project page-id)
+  (if (= scope "project")
+      (str "?scope=project&project=" (mu/str project) "&page=" (mu/str page-id))
+      (str "?scope=" scope "&page=" (mu/str page-id))))
+
+(defun mu/page-identity (scope project space view page-id)
+  (let ((desktop (mu/str (mu/or (field view :desktop) "fpl")))
+        (project-id (if (= scope "project") (mu/str project) ""))
+        (space-id (mu/str (mu/or (field view :space) space)))
+        (page (mu/str page-id)))
+    (hysteresis/page-key desktop project-id space-id page)))
+
+(defun mu/page-link (scope project space view page current)
+  (let ((id (mu/str (field page :id)))
+        (title (mu/str (field page :title)))
+        (key (mu/page-identity scope project space view id)))
+    (el "a" (list (attr :href (mu/page-href scope project id))
+                  (attr :class (if (= id current) "active" ""))
+                  (attr :data-page-key key)
+                  (attr :title key)
+                  (attr :aria-current (if (= id current) "page" #f)))
+      (list (txt title)))))
+
+(defun mu/page-tabs (scope project space view pages current)
+  (if (nil? pages)
+      nil
+      (el "nav" (list (attr :class "mu-page-tabs") (attr :aria-label "Hysteresis pages"))
+        (map-with
+          (lambda (page current-id)
+            (mu/page-link scope project space view page current-id))
+          current pages))))
+
+(defun mu/polybar (scope project view active-page)
+  (let ((desktop (mu/str (mu/or (field view :desktop) "fpl")))
+        (space (mu/str (mu/or (field view :space) (if (= scope "project") "project" "desktop"))))
+        (project-name (if (nil? project) "Mission Control" (mu/str project)))
+        (pages (mu/or (field view :pages) (list)))
+        (active-id (if (nil? active-page) (mu/str (field (mu/or (field view :active_page) "overview"))) (mu/str (field active-page :id)))))
+    (el "header" (list (attr :class "mu-polybar"))
+      (list
+        (el "div" (list (attr :class "mu-polybar-row"))
+          (list
+            (el "div" (list (attr :class "mu-brand"))
+              (list (el "span" (list (attr :class "mu-mark") (attr :aria-hidden "true")) nil)
+                    (txt "Hysteresis")))
+            (el "div" (list (attr :class "mu-breadcrumb") (attr :aria-label "Scope"))
+              (list
+                (txt (str desktop " / " space " / " project-name))
+                (el "span" (list (attr :class "mu-scope"))
+                  (list (txt (str " · " (mu/scope-label scope) " · "
+                                  (mu/str (mu/or (field view :refresh_label) ""))))))))
+            (el "a" (list (attr :class "mu-sheet-trigger") (attr :href "#mu-sheet"))
+              (list (txt "Margin · Agent · Share")))))
+        (mu/page-tabs scope project space view pages active-id)))))
+
+(defun mu/view (scope page bundle)
   (let ((views (field bundle :views))
         (missing (field bundle :missing)))
     (if (not (nil? missing))
@@ -427,27 +514,27 @@ body { background:radial-gradient(110% 55% at 15% 0%,#eef4ef 0%,transparent 58%)
               (ui/empty "No verified scope"
                         "The requested scope is not authorized for this principal.")
               (let ((widgets (field view :widgets))
-                    (ids (mu/widget-ids widgets (list "tree" "projects" "activity" "child" "presence-route" "exceptions" "outcomes" "milestones" "logs" "decisions" "kpis" "dependencies" "diffs" "resources" "notes" "scope-summary"))))
+                    (project (mu/str (mu/or (field view :selected_project) "verk-social-1")))
+                    (active (mu/active-page view page))
+                    (fallback-ids (list "tree" "projects" "activity" "child" "agents" "presence-route" "exceptions" "outcomes" "milestones" "logs" "decisions" "kpis" "dependencies" "diffs" "resources" "notes" "scope-summary"))
+                    (ids (if (nil? active)
+                             (mu/widget-ids widgets fallback-ids)
+                             (mu/widget-ids widgets (mu/or (field active :widgets) fallback-ids)))))
                 (list
                   (el "div" (list (attr :id "mu-live"))
                     (list
-                      (el "header" (list (attr :class "mu-head"))
-                        (list
-                          (el "div" (list (attr :class "mu-brand"))
-                            (list (el "span" (list (attr :class "mu-mark") (attr :aria-hidden "true")) nil)
-                                  (txt "Canvas")))
-                          (el "div" (list (attr :class "mu-head-actions"))
-                            (list
-                              (mu/back-link scope)
-                              (el "div" (list (attr :class "mu-scope"))
-                                (list (txt (str (mu/scope-label scope) " · "
-                                                (mu/str (mu/or (field view :refresh_label) ""))))))
-                              (el "a" (list (attr :class "mu-sheet-trigger") (attr :href "#mu-sheet"))
-                                (list (txt "Margin · Agent · Share")))))))
+                      (mu/polybar scope (if (= scope "project") project nil) view active)
                       (ui/stack
                         (append
                           (list (mu/project-selector (field view :selector) (mu/str (field view :selected_project))))
-                          (mu/widget-forms widgets ids)
+                          (list (el "div" (list (attr :class "mu-surfaces")
+                                                (attr :data-page (if (nil? active) "default" (mu/str (field active :id))))
+                                                (attr :data-page-key
+                                                  (mu/page-identity scope project
+                                                    (mu/str (mu/or (field view :space) (if (= scope "project") "project" "desktop")))
+                                                    view
+                                                    (if (nil? active) "default" (mu/str (field active :id))))))
+                                  (mu/widget-forms widgets ids)))
                           (list (mu/sheet widgets))))))
                   (mu/nav scope)
                   (el "script" (list (attr :src "/mobile-live.js") (attr :defer #t)) nil))))))))
@@ -455,10 +542,11 @@ body { background:radial-gradient(110% 55% at 15% 0%,#eef4ef 0%,transparent 58%)
 (defun main ()
   (let ((args (cli-args)))
     (let ((scope (first args))
-          (json (nth 1 args)))
+          (page (nth 1 args))
+          (json (nth 2 args)))
       (let ((bundle (json-decode json)))
         (println
           (render-page
-            "Canvas · Hysteresis"
+            "Hysteresis · FPL"
             (str (ui/base-css) (mu/mobile-css))
-            (mu/view scope bundle)))))))
+            (mu/view scope page bundle)))))))

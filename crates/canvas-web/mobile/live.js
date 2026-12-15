@@ -27,6 +27,9 @@
       const nextNav = doc.querySelector('.mu-nav');
       const currentNav = document.querySelector('.mu-nav');
       if (nextNav && currentNav) currentNav.outerHTML = nextNav.outerHTML;
+      const nextPolybar = doc.querySelector('.mu-polybar');
+      const currentPolybar = document.querySelector('.mu-polybar');
+      if (nextPolybar && currentPolybar) currentPolybar.outerHTML = nextPolybar.outerHTML;
       document.title = doc.title;
       if (push) history.pushState({}, '', url);
       else window.scrollTo(0, y);
