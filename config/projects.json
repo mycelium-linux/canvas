@@ -157,7 +157,15 @@
         "mode": "dark",
         "accent": "info"
       },
-      "resources": []
+      "resources": [
+        {
+          "id": "theseus-repl",
+          "title": "Theseus / Soil REPL (fixture)",
+          "host": "mac",
+          "kind": "terminal_session",
+          "target": "theseus-repl"
+        }
+      ]
     }
   ]
 }

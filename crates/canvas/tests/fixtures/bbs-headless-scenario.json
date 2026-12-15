@@ -1,0 +1,37 @@
+{
+  "steps": [
+    {
+      "label": "bbs-cold-pty",
+      "settle_ms": 1800,
+      "capture_ms": 1800,
+      "interval_ms": 180,
+      "hold_ms": 600,
+      "stitch": true
+    },
+    {
+      "label": "bbs-settled",
+      "settle_ms": 400,
+      "capture_ms": 500,
+      "interval_ms": 180,
+      "hold_ms": 400,
+      "stitch": true
+    },
+    {
+      "label": "bbs-switch-away",
+      "cmd": "ws-switch eval",
+      "settle_ms": 200,
+      "capture_ms": 400,
+      "interval_ms": 80,
+      "hold_ms": 300
+    },
+    {
+      "label": "bbs-switch-back",
+      "cmd": "ws-switch mission-control",
+      "settle_ms": 1500,
+      "capture_ms": 1500,
+      "interval_ms": 180,
+      "hold_ms": 500,
+      "stitch": true
+    }
+  ]
+}
