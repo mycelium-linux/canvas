@@ -517,7 +517,7 @@ mod tests {
                         "endpoint": "https://pris.myc",
                         "epoch": 1,
                         "granted_at": 900,
-                        "expires_at": 1_400,
+                        "expires_at": 1_600,
                         "provider": null,
                         "migratable": true,
                         "state": "active"
@@ -531,7 +531,7 @@ mod tests {
                         "priority": "critical",
                         "reason": "gaming relief",
                         "granted_at": 950,
-                        "expires_at": 1_300
+                        "expires_at": 1_500
                     }
                 },
                 "providers": {}
@@ -601,13 +601,13 @@ mod tests {
     #[test]
     fn expiring_and_expired_reservations_are_flagged_without_mutating() {
         let status = parse_status(&sample_status()).unwrap();
-        let soon = evaluate(&status, None, 1_300_000 - 1_000);
+        let soon = evaluate(&status, None, 1_500_000 - 1_000);
         assert!(
             soon.entries
                 .iter()
                 .any(|entry| entry.level == "warning" && entry.timestamp == "1s left")
         );
-        let expired = evaluate(&status, None, 1_300_001);
+        let expired = evaluate(&status, None, 1_500_001);
         assert_eq!(
             expired.detail,
             "Reservation expired; Pulse reconcile is required"
@@ -729,7 +729,7 @@ mod tests {
     #[test]
     fn warning_and_critical_overall_states_are_reported() {
         let status = parse_status(&sample_status()).unwrap();
-        let warning = evaluate(&status, None, 1_299_000);
+        let warning = evaluate(&status, None, 1_499_000);
         assert_eq!(warning.state, "warning");
         let failed = PulseRun {
             pulse_id: PULSE_ID.into(),
