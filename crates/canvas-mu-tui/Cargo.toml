@@ -1,0 +1,16 @@
+[package]
+name = "canvas-mu-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+canvas-widgets = { path = "../canvas-widgets" }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+libc = "0.2"
+
+[[bin]]
+name = "canvas-mu-tui"
+path = "src/main.rs"

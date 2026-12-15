@@ -1,0 +1,14 @@
+ Soil / Mu TUI · shared dashboard
+──────────────────────────────────────
+╭─ ▸ Fleet status ───────────────────╮
+│> ● Canvas PR50 libghostty BBS · mer│
+│  ● PR48 release owner · graphical w│
+│  ▲ Hysteresis/Soil Mu owner · produ│
+│  ○ Founder live activation · not ap│
+╰────────────────────────────────────╯
+╭─   Signals · Braille chart ────────╮
+│● sine  ● cosine  [0.8..5.2 ops/s]  │
+│⡀⡠⠊⠉⠑⢄       ⢀⠔⠉⠑⠤⡀       ⡠⠊⠉⠒⡄     │
+│⠊⠉⠒⠢⢄ ⠣⡀    ⣠⡪⠤⠊⠉⠉⠙⢍⠒⢄⡀ ⢀⠜    ⢈⣢⠒⠉⠉⠉│
+│     ⠉⠢⠼⠤⣤⡤⠒⠁      ⠈⠢⣀⣈⠖⠣⠤⣀⠤⠔⠒⠁ ⠑⢄⣀⠤│
+ Tab/←→ focus · ↑↓ select · Enter act

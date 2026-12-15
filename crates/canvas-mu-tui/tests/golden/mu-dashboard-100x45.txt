@@ -1,0 +1,45 @@
+ Soil / Mu TUI · shared dashboard                                    FIXTURE · soil.mu.dashboard.v1
+────────────────────────────────────────────────────────────────────────────────────────────────────
+╭─ ▸ Fleet status ─────────────────────────────────────────────────────────────────────────────────╮
+│> ● Canvas PR50 libghostty BBS · merged c78717b · isolated                                        │
+│  ● PR48 release owner · graphical workspace preserved                                            │
+│  ▲ Hysteresis/Soil Mu owner · production profile contract pending                                │
+│  ○ Founder live activation · not approved · not activated                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─   Signals · Braille chart ──────────────────────────────────────────────────────────────────────╮
+│● sine  ● cosine  [0.8..5.2 ops/s]                                                                │
+│⣀⢀⣀⠤⠔⠊⠉⠉⠉⠉⠉⠑⠒⠤⣀                      ⣀⠤⠒⠊⠉⠉⠉⠑⠒⠢⠤⢄⡀                     ⣀⠤⠔⠒⠒⠉⠉⠉⠉⠒⠢⢄⡀              │
+│⠊⠉⠉⠉⠉⠒⠒⠒⠒⠢⠤⢄⣀⡀ ⠉⠒⠤⣀             ⢀⣀⢤⣒⡩⠤⠤⠤⠔⠒⠊⠉⠉⠉⠉⠉⠉⠉⠙⠫⢍⡉⠉⠒⠒⠤⠤⣀⣀      ⣀⠤⠒⠉            ⠈⣑⣢⢤⡤⠒⠒⠊⠉⠉⠉⠉⠉⠉⠉│
+│             ⠈⠉⠑⠒⠢⠤⠭⠶⠶⠤⠤⣤⣤⣤⣤⠤⠤⠒⠚⠉⠉⠁                  ⠈⠑⠢⠤⣀⣀⣀⣀⣉⣉⠵⠒⠚⠛⠢⠤⠤⠤⢄⣀⡠⠤⠤⠤⠤⠒⠒⠒⠒⠉⠉   ⠈⠑⠒⠢⠤⢄⣀⣀⣀⡠⠤│
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─   Canonical work ───────────────────────────────────────────────────────────────────────────────╮
+│  id            │ state  │ owner  │ task                                                          │
+│  dock-bcaf     │ closed │ canvas │ BBS libghostty …                                              │
+│  dock-24up     │ active │ canvas │ Mu TUI first-cl…                                              │
+│  dock-7u8v     │ open   │ soil   │ Hysteresis BBS …                                              │
+│  dock-iirk     │ open   │ soil   │ shared WIT Kitt…                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─   Work graph · tree ────────────────────────────────────────────────────────────────────────────╮
+│  Canvas BBS + Mu TUI [100]                                                                       │
+│  ├─ Canvas / Pi plumbing [45]                                                                    │
+│    └─ libghostty terminal [25]                                                                   │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─   Opt-in BBS profile form ──────────────────────────────────────────────────────────────────────╮
+│Stage the reversible Mu TUI BBS profile without touching the graphical workspace.                 │
+│• desktop: fpl                                                                                    │
+│• project: mission-control                                                                        │
+│  [ Approve:approve ]  [ Deny:deny ]                                                              │
+│pending · FIXTURE · sample form                                                                   │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─   Event log ────────────────────────────────────────────────────────────────────────────────────╮
+│  19:00:00 ○ isolated worktree seeded from PR50 c78717b                                           │
+│  19:00:02 ● libghostty cell grid attached; separate from widget policy                           │
+│  19:00:04 ● soil-dashboard fixture loaded by graphical and TUI                                   │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─   Soil rich media ──────────────────────────────────────────────────────────────────────────────╮
+│[image: soil-rich] Journals Kitty fixture                                                         │
+│Mu TUI rich graphics                                                                              │
+│source: FIXTURE · ANSI-only fallback                                                              │
+│kitty disabled / not requested                                                                    │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Tab/←→ focus · ↑↓ select · Enter act · g kitty:off · q quit · no per-frame agent calls

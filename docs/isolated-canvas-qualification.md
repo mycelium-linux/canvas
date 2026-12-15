@@ -121,3 +121,23 @@ A candidate is eligible for live Studio only when:
 The installed candidate is **not** a qualified candidate under this gate. Its
 receipt is in `/Users/ajmwagar/artifacts/dock-zhny-1214/`; the P0 Studio receipt
 is tracked in `dock-studio-yellow-flip-p0`.
+
+
+## BBS presentation profile arm
+
+`scripts/canvas-qualify-bbs.sh` reuses the same private-root headless harness
+with the exact Studio three-display topology to qualify the labelled BBS
+profile fixture: real PTY + libghostty cell state on the middle monitor,
+actual Soil/Journals `kitten icat` stream placement, native GPU media on the
+portrait monitor, and a scripted workspace-switch regression. See
+`docs/bbs-libghostty-spike.md` and `docs/receipts/bbs-profile-20261215.md`.
+
+
+## Mu TUI arm
+
+`scripts/canvas-qualify-mu-tui.sh` qualifies the Mu TUI first-class backend on
+the same private-root exact three-display harness: one shared
+`config/mu/soil-dashboard.json` renders as graphical widgets on the left and as
+a cell-grid Mu TUI on a real PTY/libghostty terminal in the middle, with a
+Kitty rich-media placement through the Journals `kitten icat` adapter and a
+native GPU media panel on the portrait display. See `docs/bbs-mu-tui.md`.
