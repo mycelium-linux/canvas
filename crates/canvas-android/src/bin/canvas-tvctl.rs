@@ -1,5 +1,6 @@
 //! Explicit, ADB-authorized transport to the TV's presentation endpoint.
 use canvas_workspace::endpoint::{Command as PresentationCommand, MAX_FRAME, Request};
+use canvas_workspace::{Layout, PatchOperation, WorkspacePatch};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
@@ -124,6 +125,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let text_mode = !raw.trim_start().starts_with('{');
+    if text_mode && handle_extended_text(&serial, &raw)? {
+        return Ok(());
+    }
     let mut request: Request = if text_mode {
         let words: Vec<&str> = raw.split_whitespace().collect();
         let command =
@@ -188,6 +192,121 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("TV rejected presentation request".into());
     }
     Ok(())
+}
+
+/// Hysteresis-friendly control commands that already map to the installed
+/// endpoint's revision-bound `ApplyPatch` / `SurfaceNavigate` contract. These
+/// are host-side translations only; the APK and its authorization stay intact.
+fn handle_extended_text(serial: &str, raw: &str) -> Result<bool, Box<dyn std::error::Error>> {
+    let words: Vec<&str> = raw.split_whitespace().collect();
+    let supported = matches!(
+        words.as_slice(),
+        ["patch", _] | ["layout", _] | ["focus", _] | ["nav", _, _] | ["input", _, _]
+    );
+    if !supported {
+        return Ok(false);
+    }
+    let (port, token, guard) = connect(serial)?;
+    let observed = exchange(
+        port,
+        &token,
+        &Request {
+            schema_version: 1,
+            request_id: "tvctl-observe".into(),
+            expected_revision: None,
+            command: PresentationCommand::Inspect,
+        },
+    )?;
+    if observed["ok"] != true {
+        return Err(format!("TV inspect failed: {}", observed["error"]).into());
+    }
+    let revision = observed["revision"]
+        .as_u64()
+        .ok_or("TV inspect returned no revision")?;
+    let document = &observed["data"]["document"];
+    let workspace_id = document["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or("TV has no active workspace document")?
+        .to_owned();
+    let document_revision = document["revision"]
+        .as_u64()
+        .ok_or("TV document has no revision")?;
+
+    let command = match words.as_slice() {
+        ["patch", path] => {
+            let mut patch: WorkspacePatch = serde_json::from_str(&read_control_file(path)?)?;
+            patch.schema_version = 1;
+            patch.workspace_id = workspace_id;
+            patch.base_revision = document_revision;
+            patch.revision = document_revision + 1;
+            PresentationCommand::ApplyPatch { patch }
+        }
+        ["layout", path] => {
+            let layout: Layout = serde_json::from_str(&read_control_file(path)?)?;
+            PresentationCommand::ApplyPatch {
+                patch: WorkspacePatch {
+                    schema_version: 1,
+                    workspace_id,
+                    base_revision: document_revision,
+                    revision: document_revision + 1,
+                    operations: vec![PatchOperation::SetLayout { layout }],
+                },
+            }
+        }
+        ["focus", surface_id] => {
+            let surface_id = (*surface_id != "none").then(|| (*surface_id).to_owned());
+            if let Some(id) = &surface_id
+                && !document["surfaces"].as_array().is_some_and(|surfaces| {
+                    surfaces
+                        .iter()
+                        .any(|surface| surface["id"].as_str() == Some(id.as_str()))
+                })
+            {
+                return Err(format!("unknown TV surface: {id}").into());
+            }
+            PresentationCommand::ApplyPatch {
+                patch: WorkspacePatch {
+                    schema_version: 1,
+                    workspace_id,
+                    base_revision: document_revision,
+                    revision: document_revision + 1,
+                    operations: vec![PatchOperation::SetFocus { surface_id }],
+                },
+            }
+        }
+        ["nav" | "input", surface_id, action] => PresentationCommand::SurfaceNavigate {
+            surface_id: (*surface_id).to_owned(),
+            action: serde_json::from_value(serde_json::json!(action))?,
+        },
+        _ => unreachable!(),
+    };
+    let receipt = exchange(
+        port,
+        &token,
+        &Request {
+            schema_version: 1,
+            request_id: "tvctl-control".into(),
+            expected_revision: Some(revision),
+            command,
+        },
+    )?;
+    println!("{}", serde_json::to_string(&receipt)?);
+    drop(guard);
+    if receipt["ok"] != true {
+        return Err(format!("TV rejected control request: {}", receipt["error"]).into());
+    }
+    Ok(true)
+}
+
+fn read_control_file(path: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let file = std::fs::File::open(path)?;
+    let mut input = String::new();
+    file.take(MAX_FRAME as u64 + 1).read_to_string(&mut input)?;
+    if input.len() > MAX_FRAME {
+        return Err("Control file exceeds limit".into());
+    }
+    Ok(input)
 }
 
 /// One authenticated connection/forward per feed, not one ADB process per note.

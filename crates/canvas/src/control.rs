@@ -1767,7 +1767,7 @@ pub mod text {
                     surface_id: tokens[1].clone(),
                 })
             }
-            "nav" | "go" => {
+            "nav" | "go" | "input" => {
                 req(tokens, 3, "nav <surface_id> <next|prev|page N>")?;
                 if !identifier(&tokens[1]) {
                     return Err("invalid surface id".into());
