@@ -55,3 +55,21 @@ touch this module.
   FPL Sites vertical slice (DOM element select, comment, Theseus edit reuse,
   diff/mobile, explicit owner deploy/rollback) with the same contract.
 - No foreground Studio, Neo/FireTV or game work was touched.
+
+
+## Shared renderer and Sites integration (2026-12-15)
+
+The renderer-neutral contract is now rendered by a canonical shared ESM renderer:
+`crates/canvas-web/chrome/margin-chrome.mjs` (sha256
+`6b4a5d0667341a34cbf80c2c6e37a6f2ec7a8286c13ac381dde86dad550de65c`).
+It renders the Margin/Agent/Share panel shell, share state, revisions/deploy
+history with `allowed_actions` gating plus explicit approval, docked-rail CSS
+and the desktop/mobile preview shell from `fpl.margin.chrome-context@1`; it
+creates no grants and no publish authority. Tests: `node --test
+scripts/margin-chrome-renderer.test.mjs` (3/3 pass).
+
+The FPL Sites worktree branch `feat/canvas-chrome-sites-integration-1215`
+consumes the byte-identical renderer in `deploy/canvas-margin-chrome-renderer.mjs`.
+Headless Chromium proof and real scoped Theseus canary proof are recorded in
+`website-factory/docs/receipts/canvas-chrome-sites-1215/` and exported through
+the authorized fpl desktop VFS with readback verification.
