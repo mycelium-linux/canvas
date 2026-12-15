@@ -17,6 +17,7 @@ pub mod display_watch;
 pub mod external_surface;
 #[cfg(unix)]
 pub mod external_surface_ipc;
+pub mod gaming_reservation;
 pub mod global_hotkey;
 pub mod layout;
 pub mod layout_tree;
@@ -52,6 +53,7 @@ pub const DECLARED_CONTRACTS: &[&str] = &[
     "canvas.agent.activity.v1",
     "canvas.agent.attention.v1",
     "canvas.briefing.beat.v1",
+    "canvas.gaming.reservation.v1",
     "canvas.stream.chunk.v1",
     "canvas.image.rgba.v1",
     "canvas.music.nowplaying.v1",
