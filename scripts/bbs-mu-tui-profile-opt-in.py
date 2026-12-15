@@ -73,6 +73,9 @@ def main() -> int:
     store.parent.mkdir(parents=True, exist_ok=True)
     tmp = store.with_name(store.name + ".tmp")
     tmp.write_text(json.dumps(merged, indent=2) + "\n")
+    # Canvas refuses any workspace store with group/other permissions; match
+    # the owner-only mode the live app writes instead of inheriting umask 022.
+    tmp.chmod(0o600)
     tmp.replace(store)
     report.update({
         "backup": str(backup) if backup.exists() else None,
