@@ -148,8 +148,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     serde_json::from_str::<Request>(&input)?.command
                 }
+                ["session", "inspect"] | ["session", "list"] => {
+                    PresentationCommand::SessionInspect
+                }
+                ["session", "launch", path] => {
+                    let input = read_bounded(path)?;
+                    PresentationCommand::SessionLaunch {
+                        request: serde_json::from_str(&input)?,
+                    }
+                }
+                ["session", "attach", path] => {
+                    let input = read_bounded(path)?;
+                    PresentationCommand::SessionAttach {
+                        request: serde_json::from_str(&input)?,
+                    }
+                }
+                ["session", "detach", path] => {
+                    let input = read_bounded(path)?;
+                    PresentationCommand::SessionDetach {
+                        request: serde_json::from_str(&input)?,
+                    }
+                }
                 _ => return Err(
-                    "Use inspect, doc, workspace list/read/switch/install, or presentation JSON"
+                    "Use inspect, doc, workspace list/read/switch/install, session list/launch/attach/detach, or presentation JSON"
                         .into(),
                 ),
             };
@@ -166,7 +187,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if text_mode
         && matches!(
             request.command,
-            PresentationCommand::Install { .. } | PresentationCommand::WorkspaceSwitch { .. }
+            PresentationCommand::Install { .. }
+                | PresentationCommand::WorkspaceSwitch { .. }
+                | PresentationCommand::SessionLaunch { .. }
+                | PresentationCommand::SessionAttach { .. }
+                | PresentationCommand::SessionDetach { .. }
         )
     {
         let observed = exchange(
@@ -188,6 +213,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("TV rejected presentation request".into());
     }
     Ok(())
+}
+
+fn read_bounded(path: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let file = std::fs::File::open(path)?;
+    let mut input = String::new();
+    file.take(MAX_FRAME as u64 + 1).read_to_string(&mut input)?;
+    if input.len() > MAX_FRAME {
+        return Err("Session request file exceeds limit".into());
+    }
+    Ok(input)
 }
 
 /// One authenticated connection/forward per feed, not one ADB process per note.

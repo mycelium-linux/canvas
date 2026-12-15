@@ -8,10 +8,10 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MU_TEMPLATE: &str = include_str!("../../../canvas-web/mobile/mu_mobile.soil");
+const LIVE_JS: &str = include_str!("../../../canvas-web/mobile/live.js");
 const VIEW_FILES: &[(&str, &str)] = &[
     ("mission_control", "mission-control.json"),
     ("desktop", "desktop.json"),
@@ -62,7 +63,7 @@ fn default_ttl() -> u64 {
     3600
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Session {
     email: String,
     subject: String,
@@ -77,13 +78,28 @@ struct Pending {
     created_at: u64,
 }
 
+const CACHE_FRESH_MS: u64 = 15_000;
+const CACHE_MAX_ENTRIES: usize = 64;
+
+#[derive(Clone, Serialize, Deserialize)]
+struct CacheEntry {
+    value: Value,
+    fetched_at_ms: u64,
+}
+
 struct State {
     config: Config,
     views: PathBuf,
     soil_root: PathBuf,
     soil_lang: PathBuf,
     template: PathBuf,
+    bundle_cmd: Option<PathBuf>,
+    cache: Mutex<HashMap<String, CacheEntry>>,
+    cache_path: PathBuf,
+    inflight: Mutex<HashSet<String>>,
+    refresh_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     sessions: Mutex<HashMap<String, Session>>,
+    sessions_path: PathBuf,
     pending: Mutex<HashMap<String, Pending>>,
     allow_test_session: bool,
 }
@@ -104,6 +120,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             PathBuf::from("/home/ajmwagar/src/fungOS/soil/target/release/soil-lang")
         });
     let mut allow_test_session = false;
+    let mut bundle_cmd: Option<PathBuf> = std::env::var_os("HYSTERESIS_BUNDLE_CMD").map(PathBuf::from);
 
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let mut index = 0;
@@ -129,6 +146,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 index += 1;
                 soil_lang = PathBuf::from(args.get(index).ok_or("--soil-lang requires a path")?);
             }
+            "--bundle-cmd" => {
+                index += 1;
+                bundle_cmd = Some(PathBuf::from(args.get(index).ok_or("--bundle-cmd requires a path")?));
+            }
             "--allow-test-session" => allow_test_session = true,
             other => return Err(format!("unknown argument {other}").into()),
         }
@@ -150,13 +171,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::temp_dir().join(format!("canvas-hysteresis-mu-{}.soil", std::process::id()));
     fs::write(&template, MU_TEMPLATE)?;
 
+    let cache_path = home.join(".cache/canvas-hysteresis/mobile-cache.json");
+    if let Some(parent) = cache_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let initial_cache: HashMap<String, CacheEntry> = fs::read_to_string(&cache_path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    let sessions_path = home.join(".cache/canvas-hysteresis/sessions.json");
+    let initial_sessions: HashMap<String, Session> = fs::read_to_string(&sessions_path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    let now_ms = now_secs();
+    let initial_sessions: HashMap<String, Session> = initial_sessions
+        .into_iter()
+        .filter(|(_, session)| session.expires_at > now_ms)
+        .collect();
     let state = Arc::new(State {
         config,
         views,
         soil_root,
         soil_lang,
         template,
-        sessions: Mutex::new(HashMap::new()),
+        bundle_cmd,
+        cache: Mutex::new(initial_cache),
+        cache_path,
+        inflight: Mutex::new(HashSet::new()),
+        refresh_locks: Mutex::new(HashMap::new()),
+        sessions: Mutex::new(initial_sessions),
+        sessions_path,
         pending: Mutex::new(HashMap::new()),
         allow_test_session,
     });
@@ -225,6 +270,7 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
             let body = json!({"ok": true, "auth": "FPL SSO", "issuer": state.config.issuer});
             respond_json(&mut stream, 200, &body)
         }
+        "/mobile-live.js" => respond(&mut stream, 200, "application/javascript; charset=utf-8", LIVE_JS.as_bytes(), &[]),
         "/auth/login" => {
             let scope = query
                 .get("scope")
@@ -237,7 +283,8 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
                     error_page("Unknown scope", "The requested scope is not configured."),
                 );
             }
-            respond_html(&mut stream, 200, login_page(&state, &scope, now))
+            let authorize = authorize_url(&state, &scope, now);
+            redirect_with_cookie(&mut stream, &authorize, "")
         }
         "/auth/callback" => {
             let Some(code) = query.get("code") else {
@@ -289,21 +336,21 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
                     expires_at: now + state.config.session_ttl_secs,
                 },
             );
+            persist_sessions(&state);
             let cookie = format!(
                 "{}={sid}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={}",
                 state.config.cookie_name, state.config.session_ttl_secs
             );
-            respond(
+            redirect_with_cookie(
                 &mut stream,
-                200,
-                "text/html; charset=utf-8",
-                signed_in_page(&pending.scope).as_bytes(),
-                &[format!("Set-Cookie: {cookie}")],
+                &format!("/?scope={}", urlencode(&pending.scope)),
+                &cookie,
             )
         }
         "/logout" => {
             if let Some(sid) = cookies.get(&state.config.cookie_name) {
                 state.sessions.lock().unwrap().remove(sid);
+                persist_sessions(&state);
             }
             respond(
                 &mut stream,
@@ -335,7 +382,8 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
             let Some(session) = session else {
                 return respond_json(&mut stream, 401, &json!({"error":"unauthorized"}));
             };
-            let bundle = authorized_bundle(&state, &session);
+            let project = query.get("project").map(String::as_str);
+            let bundle = authorized_bundle(&state, &session, project, None);
             if bundle.is_empty() {
                 return respond_json(
                     &mut stream,
@@ -374,6 +422,7 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
                     expires_at: now + state.config.session_ttl_secs,
                 },
             );
+            persist_sessions(&state);
             let cookie = format!(
                 "{}={sid}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={}",
                 state.config.cookie_name, state.config.session_ttl_secs
@@ -390,7 +439,11 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
                 .cloned()
                 .unwrap_or_else(|| "mission_control".into());
             let Some(session) = session else {
-                return respond_html(&mut stream, 200, login_page(&state, &scope, now));
+                return redirect_with_cookie(
+                    &mut stream,
+                    &format!("/auth/login?scope={}", urlencode(&scope)),
+                    "",
+                );
             };
             if !state.config.scopes.contains_key(&scope)
                 || !session_allowed(&state, &session, &scope)
@@ -404,8 +457,13 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
                     ),
                 );
             }
-            let bundle = authorized_bundle(&state, &session);
-            match render_soil(&state, &scope, &bundle) {
+            let project = query.get("project").map(String::as_str);
+            let page = query
+                .get("page")
+                .cloned()
+                .unwrap_or_else(|| "overview".into());
+            let bundle = authorized_bundle(&state, &session, project, Some(&scope));
+            match render_soil(&state, &scope, &page, &bundle) {
                 Ok(html) => respond_html(&mut stream, 200, html),
                 Err(error) => {
                     respond_html(&mut stream, 500, error_page("Soil render failed", &error))
@@ -416,7 +474,7 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
     }
 }
 
-fn login_page(state: &State, scope: &str, now: u64) -> String {
+fn authorize_url(state: &State, scope: &str, now: u64) -> String {
     let state_param = random_token(24);
     let verifier = random_token(48);
     let challenge = pkce_challenge(&verifier);
@@ -428,7 +486,7 @@ fn login_page(state: &State, scope: &str, now: u64) -> String {
             created_at: now,
         },
     );
-    let authorize = format!(
+    format!(
         "{}/authorize?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}&code_challenge={}&code_challenge_method=S256",
         state.config.issuer.trim_end_matches('/'),
         urlencode(&state.config.client_id),
@@ -436,18 +494,6 @@ fn login_page(state: &State, scope: &str, now: u64) -> String {
         urlencode("openid email profile"),
         urlencode(&state_param),
         urlencode(&challenge),
-    );
-    format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"><title>Canvas · Sign in</title><style>body{{margin:0;min-height:100dvh;display:grid;place-items:center;background:#0b0d10;color:#eef2f5;font:16px -apple-system,BlinkMacSystemFont,system-ui;padding:24px}}main{{width:min(420px,100%)}}h1{{font-size:26px;margin:0 0 10px}}p{{color:#8f9aa6;line-height:1.5}}a{{display:inline-block;margin-top:16px;padding:13px 16px;border-radius:12px;background:#5ce1c2;color:#06110e;text-decoration:none;font-weight:700}}.scope{{display:inline-block;padding:4px 9px;border:1px solid #2a323c;border-radius:999px;color:#8f9aa6;font-size:12px}}</style></head><body><main><h1>Canvas · Hysteresis</h1><p>This mobile canary requires an authorized FPL principal. Anonymous requests cannot read mission, desktop, project or resource data.</p><p><span class=\"scope\">{scope}</span></p><a href=\"{authorize}\">Sign in with FPL SSO</a></main></body></html>",
-        scope = scope,
-        authorize = authorize,
-    )
-}
-
-fn signed_in_page(scope: &str) -> String {
-    format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"><title>Canvas · Signed in</title><style>body{{margin:0;min-height:100dvh;display:grid;place-items:center;background:#0b0d10;color:#eef2f5;font:16px -apple-system,BlinkMacSystemFont,system-ui;padding:24px}}main{{width:min(420px,100%)}}p{{color:#8f9aa6}}a{{display:inline-block;margin-top:16px;padding:13px 16px;border-radius:12px;background:#5ce1c2;color:#06110e;text-decoration:none;font-weight:700}}</style></head><body><main><h1>Signed in</h1><p>The FPL SSO session is established. Continue to the authorized {scope} scope.</p><a href=\"/?scope={scope}\">Open {scope}</a></main></body></html>",
-        scope = scope,
     )
 }
 
@@ -592,10 +638,176 @@ fn curl_stdin(config: &str) -> Result<String, String> {
     String::from_utf8(output.stdout).map_err(|error| format!("curl output is not UTF-8: {error}"))
 }
 
-fn authorized_bundle(state: &State, session: &Session) -> BTreeMap<String, Value> {
+fn cache_key(session: &Session, scope: &str, project: Option<&str>) -> String {
+    format!("{}|{}|{}", session.email, scope, project.unwrap_or(""))
+}
+
+fn cache_lock(state: &State, key: &str) -> Arc<Mutex<()>> {
+    let mut locks = state.refresh_locks.lock().unwrap();
+    locks.entry(key.to_string()).or_insert_with(|| Arc::new(Mutex::new(()))).clone()
+}
+
+fn cached_value(state: &State, key: &str) -> Option<(Value, u64)> {
+    let cache = state.cache.lock().unwrap();
+    cache.get(key).map(|entry| (entry.value.clone(), entry.fetched_at_ms))
+}
+
+fn persist_cache(state: &State) {
+    let cache = state.cache.lock().unwrap();
+    if let Ok(text) = serde_json::to_string(&*cache) {
+        let temporary = state.cache_path.with_extension("tmp");
+        if fs::write(&temporary, text).is_ok() {
+            let _ = fs::set_permissions(&temporary, std::os::unix::fs::PermissionsExt::from_mode(0o600));
+            let _ = fs::rename(&temporary, &state.cache_path);
+        }
+    }
+}
+
+fn persist_sessions(state: &State) {
+    let sessions = state.sessions.lock().unwrap();
+    if let Ok(text) = serde_json::to_string(&*sessions) {
+        let temporary = state.sessions_path.with_extension("tmp");
+        if fs::write(&temporary, text).is_ok() {
+            let _ = fs::set_permissions(&temporary, std::os::unix::fs::PermissionsExt::from_mode(0o600));
+            let _ = fs::rename(&temporary, &state.sessions_path);
+        }
+    }
+}
+
+fn store_cache(state: &State, key: &str, value: Value, fetched_at_ms: u64) {
+    {
+        let mut cache = state.cache.lock().unwrap();
+        if cache.len() >= CACHE_MAX_ENTRIES && !cache.contains_key(key) {
+            if let Some(oldest) = cache.iter().min_by_key(|(_, entry)| entry.fetched_at_ms).map(|(key, _)| key.clone()) {
+                cache.remove(&oldest);
+            }
+        }
+        cache.insert(key.to_string(), CacheEntry { value, fetched_at_ms });
+    }
+    persist_cache(state);
+}
+
+fn with_cache_meta(mut value: Value, state: &str, fetched_at_ms: u64, age_ms: u64) -> Value {
+    if let Some(object) = value.as_object_mut() {
+        object.insert("cache".into(), json!({
+            "state": state,
+            "fetched_at_ms": fetched_at_ms,
+            "age_ms": age_ms,
+        }));
+        object.insert("refresh_label".into(), json!(if state == "stale" {
+            "stale · refreshing"
+        } else {
+            "live · 15s refresh"
+        }));
+    }
+    value
+}
+
+fn spawn_refresh(state: Arc<State>, key: String, scope: String, project: Option<String>) {
+    std::thread::spawn(move || {
+        let lock = cache_lock(&state, &key);
+        let _guard = lock.lock().unwrap();
+        match run_bundle(&state, &scope, project.as_deref()) {
+            Ok(value) => store_cache(&state, &key, value, now_secs() * 1000),
+            Err(error) => eprintln!("background bundle {scope}: {error}"),
+        }
+        state.inflight.lock().unwrap().remove(&key);
+    });
+}
+
+fn maybe_prewarm_project(state: &Arc<State>, session: &Session, scope: &str) {
+    if scope != "desktop" {
+        return;
+    }
+    let project_key = cache_key(session, "project", Some("verk-social-1"));
+    if cached_value(state, &project_key).is_some() {
+        return;
+    }
+    let mut inflight = state.inflight.lock().unwrap();
+    if inflight.insert(project_key.clone()) {
+        drop(inflight);
+        spawn_refresh(state.clone(), project_key, "project".to_string(), Some("verk-social-1".to_string()));
+    }
+}
+
+fn dynamic_view(state: &Arc<State>, session: &Session, scope: &str, project: Option<&str>) -> Result<Value, String> {
+    let key = cache_key(session, scope, project);
+    let now = now_secs() * 1000;
+    if let Some((value, fetched_at)) = cached_value(state, &key) {
+        let age = now.saturating_sub(fetched_at);
+        if age <= CACHE_FRESH_MS {
+            maybe_prewarm_project(state, session, scope);
+            return Ok(with_cache_meta(value, "fresh", fetched_at, age));
+        }
+        let mut inflight = state.inflight.lock().unwrap();
+        if inflight.insert(key.clone()) {
+            drop(inflight);
+            spawn_refresh(state.clone(), key, scope.to_string(), project.map(ToOwned::to_owned));
+        }
+        return Ok(with_cache_meta(value, "stale", fetched_at, age));
+    }
+    // Cold miss: one caller builds the key; other callers wait for the same key.
+    let lock = cache_lock(state, &key);
+    let _guard = lock.lock().unwrap();
+    if let Some((value, fetched_at)) = cached_value(state, &key) {
+        let age = now.saturating_sub(fetched_at);
+        return Ok(with_cache_meta(value, if age <= CACHE_FRESH_MS { "fresh" } else { "stale" }, fetched_at, age));
+    }
+    let value = run_bundle(state, scope, project)?;
+    let fetched_at = now_secs() * 1000;
+    store_cache(state, &key, value.clone(), fetched_at);
+    maybe_prewarm_project(state, session, scope);
+    Ok(with_cache_meta(value, "fresh", fetched_at, 0))
+}
+
+fn run_bundle(state: &State, scope: &str, project: Option<&str>) -> Result<Value, String> {
+    let Some(command) = state.bundle_cmd.as_ref() else {
+        return Err("no bundle command configured".into());
+    };
+    let child = Command::new(command)
+        .arg("--scope")
+        .arg(scope)
+        .arg("--project")
+        .arg(project.unwrap_or("verk-social-1"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("start Hysteresis bundle: {error}"))?;
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("wait for Hysteresis bundle: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "Hysteresis bundle failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("invalid Hysteresis bundle JSON: {error}"))
+}
+
+fn authorized_bundle(
+    state: &Arc<State>,
+    session: &Session,
+    project: Option<&str>,
+    only: Option<&str>,
+) -> BTreeMap<String, Value> {
     let mut out = BTreeMap::new();
     for (key, file) in VIEW_FILES {
+        if only.is_some_and(|requested| requested != *key) {
+            continue;
+        }
         if !session_allowed(state, session, key) {
+            continue;
+        }
+        if state.bundle_cmd.is_some() && matches!(*key, "desktop" | "project") {
+            match dynamic_view(state, session, key, project) {
+                Ok(value) => {
+                    out.insert((*key).to_string(), value);
+                }
+                Err(error) => eprintln!("live bundle {key}: {error}"),
+            }
             continue;
         }
         match fs::read_to_string(state.views.join(file)) {
@@ -658,6 +870,7 @@ fn collect_claim_strings(value: &Value, out: &mut Vec<String>) {
 fn render_soil(
     state: &State,
     scope: &str,
+    page: &str,
     bundle: &BTreeMap<String, Value>,
 ) -> Result<String, String> {
     if !state.soil_lang.is_file() {
@@ -669,20 +882,27 @@ fn render_soil(
     let prelude = state.soil_root.join("core/prelude.soil");
     let ui = state.soil_root.join("core/ui.soil");
     let cli = state.soil_root.join("std/bindings/wasi-cli.soil");
+    let hysteresis = state.soil_root.join("lib/hysteresis.soil");
     for path in [&prelude, &ui, &cli, &state.template] {
         if !path.is_file() {
             return Err(format!("Soil input missing: {}", path.display()));
         }
     }
     let payload = json!({"views": bundle}).to_string();
-    let output = Command::new(&state.soil_lang)
+    let mut command = Command::new(&state.soil_lang);
+    command
         .arg("--prelude")
         .arg(&prelude)
         .arg(&ui)
-        .arg(&cli)
+        .arg(&cli);
+    if hysteresis.is_file() {
+        command.arg(&hysteresis);
+    }
+    let output = command
         .arg(&state.template)
         .arg("--")
         .arg(scope)
+        .arg(page)
         .arg(payload)
         .output()
         .map_err(|error| format!("cannot run soil-lang: {error}"))?;
@@ -696,14 +916,20 @@ fn render_soil(
 }
 
 fn get_session(state: &State, sid: &str) -> Option<Session> {
-    let mut sessions = state.sessions.lock().unwrap();
-    let session = sessions.get(sid)?.clone();
-    if session.expires_at <= now_secs() {
-        sessions.remove(sid);
-        None
-    } else {
-        Some(session)
+    let (session, expired) = {
+        let mut sessions = state.sessions.lock().unwrap();
+        let session = sessions.get(sid)?.clone();
+        if session.expires_at <= now_secs() {
+            sessions.remove(sid);
+            (None, true)
+        } else {
+            (Some(session), false)
+        }
+    };
+    if expired {
+        persist_sessions(state);
     }
+    session
 }
 
 fn split_target(target: &str) -> (String, HashMap<String, String>) {
@@ -864,7 +1090,7 @@ fn respond(
          Cache-Control: no-store\r\n\
          X-Content-Type-Options: nosniff\r\n\
          Referrer-Policy: no-referrer\r\n\
-         Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'none'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'\r\n\
+         Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'\r\n\
          Connection: close\r\n",
         body.len()
     );

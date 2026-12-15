@@ -30,6 +30,7 @@ pub mod native_control;
 pub mod native_surface_port;
 pub mod notification;
 pub mod part_inspector;
+pub mod session_resource;
 pub mod project_browser;
 pub mod stream_lease;
 pub mod task;
