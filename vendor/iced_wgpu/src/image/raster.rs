@@ -75,8 +75,26 @@ impl Cache {
         self.map.contains_key(&handle.id())
     }
 
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = image::Id> + '_ {
+        self.map.keys().copied()
+    }
+
     pub fn trim(
         &mut self,
+        atlas: &mut Atlas,
+        on_drop: impl Fn(Arc<wgpu::BindGroup>),
+    ) {
+        let hits = self.hits.clone();
+        self.trim_with(|id, active| active || hits.contains(&id), atlas, on_drop);
+    }
+
+    pub fn trim_with(
+        &mut self,
+        mut retain: impl FnMut(image::Id, bool) -> bool,
         atlas: &mut Atlas,
         on_drop: impl Fn(Arc<wgpu::BindGroup>),
     ) {
@@ -85,19 +103,16 @@ impl Cache {
             return;
         }
 
-        let hits = &self.hits;
-
         self.map.retain(|id, memory| {
             // Retain active allocations
-            if let Memory::Device { allocation, .. } = memory
-                && allocation
-                    .as_ref()
-                    .is_some_and(|allocation| allocation.strong_count() > 0)
-            {
-                return true;
-            }
-
-            let retain = hits.contains(id);
+            let active = matches!(
+                memory,
+                Memory::Device { allocation, .. }
+                    if allocation
+                        .as_ref()
+                        .is_some_and(|allocation| allocation.strong_count() > 0)
+            );
+            let retain = retain(*id, active);
 
             if !retain {
                 log::debug!("Dropping image allocation: {id:?}");

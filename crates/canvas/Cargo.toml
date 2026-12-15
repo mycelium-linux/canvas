@@ -11,9 +11,16 @@ lua-scenes = ["dep:mlua", "dep:unibus-sdk"]
 # sites compiled behind this off-by-default feature instead of deleting them;
 # the default build has no voice popup (see the cfg'd no-op call sites).
 voice-popup = []
-mcp = ["dep:rmcp", "dep:schemars", "dep:tokio", "dep:axum", "dep:reqwest", "canvas-widgets/schema", "canvas-workspace/schema"]
+mcp = ["dep:rmcp", "dep:schemars", "dep:axum", "dep:reqwest", "canvas-widgets/schema", "canvas-workspace/schema"]
 
 [dependencies]
+# The terminal emulator lives in Soil, so a Spore can run a program without the
+# compositor; Canvas borrows it to draw a terminal surface. One emulator, two
+# hosts, one opinion about what an escape sequence means.
+soil-vt = { path = "../../../soil/crates/soil-vt" }
+soil-scene = { path = "../../../soil/crates/soil-scene" }
+soil-input = { path = "../../../soil/crates/soil-input" }
+portable-pty = "0.9"
 fpl-gfx.workspace = true
 canvas-workspace = { path = "../canvas-workspace" }
 base64 = "0.22"
@@ -29,6 +36,7 @@ canvas-model-viewer = { path = "../canvas-model-viewer" }
 anyhow.workspace = true
 canvas-core.workspace = true
 iced = { version = "0.14", default-features = false, features = ["wgpu", "tokio", "canvas", "image-without-codecs", "x11", "wayland", "markdown", "highlighter"] }
+iced_runtime = "0.14"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 libc = "0.2"
 mlua = { version = "0.12.1", features = ["luau", "serialize"], optional = true }
@@ -39,13 +47,14 @@ sha2 = "0.10"
 schemars = { version = "1", optional = true }
 sysinfo = "0.36"
 unibus.workspace = true
+soil-layout.workspace = true
 unibus-device = { path = "../../../unibus/crates/unibus-device" }
 unibus-sdk = { path = "../../../unibus/crates/unibus-sdk", optional = true }
 stream-descriptors.workspace = true
 unibus-media = { path = "../../../unibus/crates/unibus-media" }
 wgpu = "27"
 rmcp = { version = "3.2", default-features = false, features = ["server", "transport-io", "transport-streamable-http-server"], optional = true }
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "net", "signal"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "net", "signal"] }
 axum = { version = "0.8", optional = true }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream"], optional = true }
 subtle = "2.6"
@@ -68,6 +77,7 @@ required-features = ["lua-scenes"]
 [[bin]]
 name = "canvas"
 path = "src/main.rs"
+required-features = ["lua-scenes"]
 
 [[bin]]
 name = "canvas-edge"

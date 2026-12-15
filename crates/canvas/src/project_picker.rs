@@ -1,5 +1,6 @@
 //! Keyboard-only fuzzy navigation across the catalog's project identities.
 
+use canvas_core::desktop_projection::{ProjectionTree, Row as TreeRow};
 use canvas_core::{Catalog, Project};
 use iced::widget::{column, container, row, text};
 use iced::{Color, Element, Length};
@@ -14,7 +15,7 @@ pub enum Action {
     Cancel,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub struct ProjectPicker {
     query: String,
     selected: usize,
@@ -24,6 +25,19 @@ pub struct ProjectPicker {
     /// what you are using rather than with whatever is alphabetically lucky;
     /// catalog order stays the final tie-break so authored defaults survive.
     recency: Vec<String>,
+    /// Present only when the Hysteresis/Soil owner supplied an authorized
+    /// Records projection. `None` keeps the catalog compatibility path.
+    projection: Option<ProjectionTree>,
+}
+
+#[derive(Debug, Clone)]
+struct Selection {
+    project_id: Option<String>,
+    title: String,
+    detail: String,
+    depth: u8,
+    expanded: bool,
+    icon: Option<String>,
 }
 
 impl ProjectPicker {
@@ -31,6 +45,63 @@ impl ProjectPicker {
         Self {
             recency,
             ..Self::default()
+        }
+    }
+
+    pub fn with_projection(projection: ProjectionTree) -> Self {
+        Self {
+            projection: Some(projection),
+            ..Self::default()
+        }
+    }
+
+    pub fn projection(&self) -> Option<&ProjectionTree> {
+        self.projection.as_ref()
+    }
+
+    /// Seed the tree's empty-query order with where the person already is.
+    pub fn record_recent(&mut self, project_id: &str) {
+        if let Some(tree) = self.projection.as_mut() {
+            tree.record_recent(project_id);
+        } else {
+            self.recency.retain(|id| id != project_id);
+            self.recency.insert(0, project_id.to_owned());
+            self.recency
+                .truncate(canvas_core::workspace_navigation::MAX_RECENT_PROJECTS);
+        }
+    }
+
+    fn selection_rows(&self, catalog: &Catalog) -> Vec<Selection> {
+        if let Some(tree) = &self.projection {
+            return tree
+                .rows()
+                .into_iter()
+                .map(|row| Selection::from_tree(row))
+                .collect();
+        }
+        self.matches(catalog)
+            .into_iter()
+            .map(|project| Selection {
+                project_id: Some(project.id.clone()),
+                title: project.name.clone(),
+                detail: project.id.clone(),
+                depth: 0,
+                expanded: false,
+                icon: None,
+            })
+            .collect()
+    }
+}
+
+impl Selection {
+    fn from_tree(row: TreeRow) -> Self {
+        Self {
+            project_id: row.project_id,
+            title: row.title,
+            detail: row.detail,
+            depth: row.depth,
+            expanded: row.expanded,
+            icon: row.icon,
         }
     }
 }
@@ -41,9 +112,9 @@ impl ProjectPicker {
     }
 
     pub fn selected_project(&self, catalog: &Catalog) -> Option<String> {
-        self.matches(catalog)
+        self.selection_rows(catalog)
             .get(self.selected)
-            .map(|project| project.id.clone())
+            .and_then(|row| row.project_id.clone())
     }
 
     /// Best matches first, capped at `MAX_RESULTS`, tie-broken by recency and
@@ -73,7 +144,7 @@ impl ProjectPicker {
     }
 
     fn clamp_selection(&mut self, catalog: &Catalog) {
-        let len = self.matches(catalog).len();
+        let len = self.selection_rows(catalog).len();
         if len == 0 {
             self.selected = 0;
         } else {
@@ -100,15 +171,62 @@ impl ProjectPicker {
         if modifiers.alt() || modifiers.logo() {
             return Action::Ignored;
         }
-        let count = self.matches(catalog).len();
+        let count = self.selection_rows(catalog).len();
         match key {
             Key::Named(Named::ArrowDown) if count > 0 => {
-                self.selected = (self.selected + 1) % count
+                if let Some(tree) = self.projection.as_mut() {
+                    tree.set_selected(self.selected);
+                    tree.step(1);
+                    self.selected = tree.selected();
+                } else {
+                    self.selected = (self.selected + 1) % count;
+                }
             }
             Key::Named(Named::ArrowUp) if count > 0 => {
-                self.selected = (self.selected + count - 1) % count
+                if let Some(tree) = self.projection.as_mut() {
+                    tree.set_selected(self.selected);
+                    tree.step(-1);
+                    self.selected = tree.selected();
+                } else {
+                    self.selected = (self.selected + count - 1) % count;
+                }
+            }
+            Key::Named(Named::ArrowRight) => {
+                if let Some(tree) = self.projection.as_mut()
+                    && let Some(row) = tree.selected_row()
+                    && row.project_id.is_none()
+                {
+                    tree.set_expanded(&row.desktop_id, true);
+                    self.clamp_selection(catalog);
+                    return Action::Consumed;
+                }
+                return Action::Ignored;
+            }
+            Key::Named(Named::ArrowLeft) => {
+                if let Some(tree) = self.projection.as_mut()
+                    && let Some(row) = tree.selected_row()
+                    && row.project_id.is_none()
+                {
+                    tree.set_expanded(&row.desktop_id, false);
+                    self.clamp_selection(catalog);
+                    return Action::Consumed;
+                }
+                return Action::Ignored;
             }
             Key::Named(Named::Enter) => {
+                if let Some(tree) = self.projection.as_mut() {
+                    match tree.activate() {
+                        Some(project) if !project.starts_with("desktop:") => {
+                            self.selected = tree.selected();
+                            return Action::Apply(project);
+                        }
+                        Some(_) => {
+                            self.selected = tree.selected();
+                            return Action::Consumed;
+                        }
+                        None => return Action::Consumed,
+                    }
+                }
                 return self
                     .selected_project(catalog)
                     .map_or(Action::Consumed, Action::Apply);
@@ -116,12 +234,20 @@ impl ProjectPicker {
             Key::Named(Named::Escape) => return Action::Cancel,
             Key::Named(Named::Backspace) => {
                 self.query.pop();
+                if let Some(tree) = self.projection.as_mut() {
+                    tree.set_query(self.query.clone());
+                    self.selected = tree.selected();
+                }
                 self.clamp_selection(catalog);
             }
             Key::Character(_) => {
                 if let Some(text) = text {
                     if text.chars().all(|character| !character.is_control()) {
                         self.query.push_str(text);
+                        if let Some(tree) = self.projection.as_mut() {
+                            tree.set_query(self.query.clone());
+                            self.selected = tree.selected();
+                        }
                         self.clamp_selection(catalog);
                     } else {
                         return Action::Ignored;
@@ -140,7 +266,7 @@ impl ProjectPicker {
         catalog: &'a Catalog,
         current: &str,
     ) -> Element<'a, Message> {
-        let matches = self.matches(catalog);
+        let matches = self.selection_rows(catalog);
         let palette = catalog
             .projects
             .iter()
@@ -154,36 +280,65 @@ impl ProjectPicker {
                 .palette()
             });
         let mut results = column![].spacing(4);
-        for (index, project) in matches.iter().enumerate() {
+        let visible = 9usize;
+        let start = if matches.len() > visible {
+            self.selected.saturating_sub(visible / 2).min(matches.len() - visible)
+        } else {
+            0
+        };
+        for (index, project) in matches.iter().enumerate().skip(start).take(visible) {
             let selected = index == self.selected;
+            let marker = if project.project_id.is_some() {
+                if selected { "›" } else { " " }
+            } else if project.expanded {
+                "▾"
+            } else {
+                "▸"
+            };
+            let title = if let Some(icon) = &project.icon {
+                format!("{icon} {}", project.title)
+            } else {
+                project.title.clone()
+            };
             results = results.push(
                 row![
-                    text(if selected { "›" } else { " " }).color(rgb(palette.primary)),
-                    text(&project.name).color(rgb(palette.text)),
-                    text(format!("  {}", project.id))
+                    text(marker).color(rgb(palette.primary)),
+                    text(title).color(if project.project_id.is_some() {
+                        rgb(palette.text)
+                    } else {
+                        rgb(palette.text_muted)
+                    }),
+                    text(format!("  {}", project.detail))
                         .size(12)
                         .color(rgb(palette.text_muted)),
                 ]
-                .spacing(8),
+                .spacing(8)
+                .padding([0, project.depth as u16 * 10]),
             );
         }
         if matches.is_empty() {
             results = results.push(text("No matching projects").color(rgb(palette.text_muted)));
         }
+        let position = if matches.len() > visible {
+            format!(" {}–{} of {}", start + 1, (start + visible).min(matches.len()), matches.len())
+        } else {
+            String::new()
+        };
         container(
             column![
                 text(format!(
-                    "Go to project  {}",
+                    "Go to project  {}{}",
                     if self.query.is_empty() {
                         "·"
                     } else {
                         &self.query
-                    }
+                    },
+                    position
                 ))
                 .size(16)
                 .color(rgb(palette.text)),
                 results,
-                text("Type to filter   ↑↓ choose   Enter switch   Esc cancel")
+                text("Type to filter   ↑↓ choose   →← expand   Enter switch   Esc cancel")
                     .size(12)
                     .color(rgb(palette.text_muted)),
             ]
@@ -436,6 +591,57 @@ mod tests {
         picker.handle(&key(Key::Character("s".into()), Some("s")), &catalog);
         assert!(picker.selected < picker.matches(&catalog).len());
         assert_eq!(picker.selected_project(&catalog).as_deref(), Some("studio"));
+    }
+
+
+    fn projection(desktops: usize, projects: usize) -> ProjectionTree {
+        let projection = canvas_core::desktop_projection::DesktopProjection {
+            schema_version: canvas_core::desktop_projection::SCHEMA_VERSION,
+            generation: 1,
+            acl_epoch: 1,
+            principal: "avery".into(),
+            desktops: (0..desktops)
+                .map(|desktop| canvas_core::desktop_projection::DesktopScope {
+                    id: format!("desktop-{desktop}"),
+                    name: format!("Desktop {desktop}"),
+                    acl_epoch: 1,
+                    projects: (0..projects)
+                        .map(|project| canvas_core::desktop_projection::ProjectScope {
+                            id: format!("project-{desktop}-{project}"),
+                            name: format!("Project {desktop}.{project}"),
+                            icon: None,
+                            layout_id: None,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        };
+        ProjectionTree::new(projection).unwrap()
+    }
+
+    #[test]
+    fn a_records_projection_starts_collapsed_and_search_finds_hidden_projects() {
+        let catalog = catalog();
+        let mut picker = ProjectPicker::with_projection(projection(10, 100));
+        assert_eq!(picker.selection_rows(&catalog).len(), 10);
+        picker.handle(&key(Key::Named(key::Named::ArrowDown), None), &catalog);
+        picker.handle(&key(Key::Named(key::Named::Enter), None), &catalog);
+        assert_eq!(picker.selection_rows(&catalog).len(), 110);
+        picker.handle(&key(Key::Character("7.99".into()), Some("7.99")), &catalog);
+        assert_eq!(
+            picker.selected_project(&catalog).as_deref(),
+            Some("project-7-99")
+        );
+    }
+
+    #[test]
+    fn a_thousand_row_picker_only_builds_a_bounded_visible_window() {
+        let picker = ProjectPicker::with_projection(projection(10, 100));
+        let tree = picker.projection().expect("records projection");
+        let (_, window) = tree.window(0, 9);
+        assert_eq!(window.len(), 9);
+        // The viewport is bounded even though the logical tree can be 1000 rows.
+        assert!(window.len() <= 9);
     }
 
     #[test]

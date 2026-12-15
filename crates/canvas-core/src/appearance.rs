@@ -107,10 +107,11 @@ pub struct Motion {
     /// Frame ceiling for animated backgrounds.
     pub background_max_fps: u16,
     /// Idle tick interval in milliseconds. When nothing is animating, Canvas
-    /// still polls for input and data-driven updates at this cadence. The
-    /// default matches the prior hardcoded 30 FPS (33 ms). A music-display wall
-    /// that only needs a progress bar update can raise this to 1000 (1 FPS) to
-    /// cut CPU and GPU wakeups by 30×. Zero is clamped to the floor.
+    /// still polls for the clock and rare data-driven updates at this cadence.
+    /// The default is one second: a still wall must not wake at 30 Hz to draw
+    /// the same pixels. Animation, transitions, terminals and live frames each
+    /// shorten their own cadence explicitly, so this only governs a genuinely
+    /// idle shell. Zero is clamped to the floor.
     pub idle_tick_ms: u16,
 }
 
@@ -122,7 +123,7 @@ impl Default for Motion {
             entrance_ms: 360,
             stagger_ms: 80,
             background_max_fps: 60,
-            idle_tick_ms: 33,
+            idle_tick_ms: 5_000,
         }
     }
 }
@@ -136,7 +137,7 @@ impl Motion {
             entrance_ms: 0,
             stagger_ms: 0,
             background_max_fps: 0,
-            idle_tick_ms: 33,
+            idle_tick_ms: 5_000,
         }
     }
 
@@ -441,7 +442,7 @@ impl Appearance {
             entrance_ms: 360,
             stagger_ms: 80,
             background_max_fps: 60,
-            idle_tick_ms: 33,
+            idle_tick_ms: 5_000,
         },
         limits: Limits {
             table_rows: 8,

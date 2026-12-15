@@ -11,7 +11,8 @@ use canvas::control::{
 };
 use canvas::{
     Axis, Background, Layout, NormalizedRect, Placement, SCHEMA_VERSION, Surface, SurfaceChrome,
-    SurfaceContent, SurfaceTitleMode, ThemeRef, WorkspaceDocument, WorkspacePatch,
+    SurfaceContent, SurfacePresentation, SurfaceTitleMode, ThemeRef, WorkspaceDocument,
+    WorkspacePatch,
     compose::{self, LayoutMode},
     layout_tree::{self, SplitSide},
 };
@@ -113,6 +114,9 @@ fn handle_line(line: &str) -> Result<(), String> {
     }
     if tokens[0] == "titles" {
         return handle_titles(&tokens);
+    }
+    if tokens[0] == "presentation" {
+        return handle_presentation(&tokens);
     }
     if tokens[0] == "spacing" {
         return handle_spacing(&tokens);
@@ -248,6 +252,13 @@ fn handle_surfaces(tokens: &[String]) -> Result<(), String> {
         if document.focused_surface_id.as_deref() == Some(surface.id.as_str()) {
             state.push("focused");
         }
+        if surface.presentation != SurfacePresentation::Standard {
+            state.push(match surface.presentation {
+                SurfacePresentation::Standard => "standard",
+                SurfacePresentation::Chromeless => "chromeless",
+                SurfacePresentation::Immersive => "immersive",
+            });
+        }
         if snapshot.minimized_surface_ids.contains(&surface.id) {
             state.push("minimized");
         }
@@ -275,7 +286,7 @@ fn surface_source(content: &SurfaceContent) -> String {
     match content {
         SurfaceContent::ProjectResource { resource_id }
         | SurfaceContent::Terminal { resource_id } => resource_id.clone(),
-        SurfaceContent::LiveImage { source_id }
+        SurfaceContent::LiveImage { source_id, .. }
         | SurfaceContent::LiveVideo { source_id, .. }
         | SurfaceContent::ExternalSurface { source_id } => source_id.clone(),
         SurfaceContent::Stream { url, .. } => url.clone(),
@@ -406,6 +417,7 @@ fn catalog_document(directory: &str, page: usize) -> Result<WorkspaceDocument, S
             id: spec.id.clone(),
             title: spec.id.clone(),
             content: SurfaceContent::Widget { spec },
+            presentation: SurfacePresentation::Standard,
             inputs: Vec::new(),
         });
     }
@@ -470,6 +482,39 @@ fn handle_titles(tokens: &[String]) -> Result<(), String> {
     let request = ControlRequest {
         schema_version: CONTROL_VERSION,
         request_id: format!("titles-{}", id()),
+        expected_revision: Some(state.runtime_revision),
+        actor: None,
+        command: Command::ApplyPatch { patch },
+    };
+    let reply = send_with_retry(&request)?;
+    println!("{}", text::format_reply(&reply));
+    Ok(())
+}
+
+fn handle_presentation(tokens: &[String]) -> Result<(), String> {
+    if tokens.len() != 3 {
+        return Err("usage: presentation <surface_id> <standard|chromeless|immersive>".into());
+    }
+    let presentation = match tokens[2].as_str() {
+        "standard" => SurfacePresentation::Standard,
+        "chromeless" => SurfacePresentation::Chromeless,
+        "immersive" => SurfacePresentation::Immersive,
+        value => return Err(format!("unknown presentation mode: {value}")),
+    };
+    let state = read_document_state()?;
+    let patch = WorkspacePatch {
+        schema_version: SCHEMA_VERSION,
+        workspace_id: state.workspace_id,
+        base_revision: state.doc_revision,
+        revision: state.doc_revision + 1,
+        operations: vec![canvas::PatchOperation::SetSurfacePresentation {
+            surface_id: tokens[1].clone(),
+            presentation,
+        }],
+    };
+    let request = ControlRequest {
+        schema_version: CONTROL_VERSION,
+        request_id: format!("presentation-{}", id()),
         expected_revision: Some(state.runtime_revision),
         actor: None,
         command: Command::ApplyPatch { patch },

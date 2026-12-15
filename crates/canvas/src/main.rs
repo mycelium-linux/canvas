@@ -9,6 +9,7 @@ use ::canvas::control::{
 };
 use ::canvas::display::{
     DisplayInfo, DisplayRegion, DisplayTarget, DisplayTopology, ResolvedDisplayTarget,
+    cover_desk_crop,
 };
 use ::canvas::hud;
 use ::canvas::interaction::{
@@ -24,22 +25,25 @@ use ::canvas::view::{
     VisualSourceKind, VisualSourceRef,
 };
 use ::canvas::workspace_store::{self, WorkspaceStore};
+use ::canvas_workspace::focus::{ProjectFocus, ProjectRef};
 use ::canvas::{
     AssetRef, Axis, Background, BackgroundFit, DataBinding, DataSource, GradientStop, InputPort,
     InputTarget, Layout, NodeContent, NormalizedRect, PatchOperation, Placement, SCHEMA_VERSION,
-    Scene, SceneNode, SemanticInk, Surface, SurfaceChrome, SurfaceContent, SurfaceTitleMode,
-    ThemeRef, WorkspaceDocument, WorkspacePatch,
+    Scene, SceneNode, SemanticInk, Surface, SurfaceChrome, SurfaceContent, SurfaceFit,
+    SurfacePresentation, SurfaceTitleMode, ThemeRef, WorkspaceDocument, WorkspacePatch,
 };
 use base64::Engine as _;
 use canvas_core::display_watch::{DisplayWatch, WatchStatus};
 use canvas_core::global_hotkey::{GlobalHotkey, HotkeySpec};
 use canvas_core::notification::Notification;
+use canvas_core::stream_lifecycle::{StreamLifecycle, StreamPhase};
 use canvas_core::{Catalog, ThemePalette, VisualTheme, desktop::WallpaperRequest, layout::Rect};
+use iced::advanced::widget::Widget as _;
 use iced::mouse;
-use iced::widget::canvas::Canvas;
+use iced::widget::canvas::{self, Canvas, Frame, Geometry, Path as CanvasPath, Stroke};
 use iced::widget::{
-    button, column, container, image as image_widget, markdown, mouse_area, row, scrollable, space,
-    stack, text, tooltip,
+    button, canvas as canvas_widget, column, container, image as image_widget, markdown,
+    mouse_area, row, scrollable, space, stack, text, tooltip,
 };
 use iced::{Color, ContentFit, Element, Length, Point, Rectangle, Size, Subscription, Task, Theme};
 use image::{ImageReader, Limits};
@@ -62,6 +66,7 @@ use std::time::{Duration, Instant};
 use unibus_media::CameraDetections;
 
 mod default_background;
+mod headless_qualify;
 mod hid_output;
 #[cfg(feature = "voice-popup")]
 mod indicator;
@@ -71,6 +76,8 @@ mod presence;
 use ::canvas::screensaver;
 use ::canvas::stream_contract::{STREAM_FIRST_EVENT_TIMEOUT, STREAM_STALE_AFTER};
 use keyboard_input::*;
+mod spore_present;
+mod spore_socket;
 mod terminal;
 mod transition;
 mod visual_overlays;
@@ -100,12 +107,22 @@ struct TransientNotification {
 }
 const SURFACE_CONTROL_HIT_SIZE: f64 = 18.0;
 const SURFACE_CONTROL_INSET: f64 = 4.0;
-// Generous on purpose: an edge you have to hit exactly is an edge people give up
-// on. The visual border stays thin; only the target grew.
+// Generous on purpose: an edge you have to hit exactly is an edge people give
+// up on. The visual border stays thin; only the target grew.
 const SURFACE_RESIZE_HANDLE_SIZE: f64 = 14.0;
+
+/// Terminal cell metrics. These are the numbers the grid is *sized* by, so they
+/// have to agree with what the renderer draws with — a mismatch shows up as
+/// wrapped lines and an empty half-screen.
+const TERMINAL_FONT_SIZE: f32 = 13.0;
+const TERMINAL_CELL_WIDTH: f32 = 7.8;
+const TERMINAL_LINE_HEIGHT: f32 = 15.6;
+const TERMINAL_PADDING: f32 = 8.0;
 const CANVAS_TOGGLE_KEYS: &str = "Ctrl-Option-C";
 const SNAP_LAYOUT_KEYS: &str = "Ctrl-Option-L";
 const FIT_LAYOUT_KEYS: &str = "Ctrl-Option-F";
+const SPAN_ALL_KEYS: &str = "Ctrl-Option-S";
+const MAXIMIZE_SURFACE_KEYS: &str = "Ctrl-Option-M";
 const JARVIS_TOGGLE_KEYS: &str = "Ctrl-Option-J";
 const JARVIS_TEXT_KEYS: &str = "Ctrl-Option-T";
 const JUMP_BACK_KEYS: &str = "Ctrl-O";
@@ -250,6 +267,28 @@ impl ModuleSurface {
 }
 
 #[derive(Debug, Clone)]
+/// One GPU lease frame after the host copied it into a Canvas-owned image.
+struct GpuFrame {
+    revision: u64,
+    handle: iced::widget::image::Handle,
+}
+
+#[derive(Debug, Clone)]
+/// What a Spore last presented, plus the decoded image when it gave pixels.
+struct PresentedSurface {
+    present: soil_scene::Present,
+    handle: Option<iced::widget::image::Handle>,
+    /// Digest of the payload, so an unchanged frame is not re-composited.
+    signature: u64,
+    last_seen: Option<std::time::Instant>,
+    /// Pacing counters, reported when tracing: intervals and handler cost.
+    frames: u64,
+    interval_us: u64,
+    handler_us: u64,
+    last_at: Option<std::time::Instant>,
+}
+
+#[derive(Debug, Clone)]
 enum ContentSource {
     Image {
         _path: PathBuf,
@@ -265,13 +304,14 @@ enum ContentSource {
         items: Vec<markdown::Item>,
     },
     Terminal {
-        #[allow(dead_code)]
-        master_fd: i32,
-        stdin_fd: i32,
-        #[allow(dead_code)]
-        pid: u32,
-        buffer: String,
+        /// The real terminal: bytes, size, and the signal that goes with it.
+        pty: std::sync::Arc<terminal::Pty>,
+        /// The emulator, on its own thread. A string buffer is not a terminal:
+        /// it has no cells, no attributes, and no idea what a cursor is.
+        host: soil_vt::Host,
     },
+    /// A Spore-owned surface: the payload this producer last presented.
+    Spore,
     Scene {
         scene: Scene,
     },
@@ -287,6 +327,8 @@ enum ContentSource {
     LiveImage {
         source_id: String,
         path: PathBuf,
+        fit: SurfaceFit,
+        corner_radius: Option<f32>,
         seen: Option<(std::time::SystemTime, u64)>,
     },
     /// A fixed-size RGBA frame produced by the transport-specific media edge.
@@ -298,6 +340,8 @@ enum ContentSource {
         height: u32,
         orbitable: bool,
         timeline: bool,
+        fit: SurfaceFit,
+        corner_radius: Option<f32>,
         seen: Option<(std::time::SystemTime, u64)>,
     },
     ExternalSurface {
@@ -326,6 +370,63 @@ enum ContentSource {
         tasks: Vec<LocalTask>,
         active_task: Option<u64>,
     },
+}
+
+/// The two runtime backends a surface can have.
+///
+/// The document may still carry older, more specific content kinds; this is the
+/// boundary new code should use. Application state and composition belong to a
+/// Spore. Devices, transports and privileged renderers belong to the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SurfaceBackend {
+    Spore,
+    Native(NativeSurface),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NativeSurface {
+    Terminal,
+    Media(MediaSurface),
+    External,
+    Document,
+    Shell,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MediaSurface {
+    LiveImage,
+    LiveVideo,
+    Stream,
+}
+
+impl ContentSource {
+    /// Classify a runtime source at the migration boundary.
+    ///
+    /// This does not remove the legacy `ContentSource` variants yet. It makes
+    /// their long-term owner explicit, so new rendering and input code can stop
+    /// growing a union of one-off application kinds.
+    fn backend(&self) -> SurfaceBackend {
+        match self {
+            Self::Spore | Self::Scene { .. } | Self::DataViz { .. } => SurfaceBackend::Spore,
+            Self::Terminal { .. } => SurfaceBackend::Native(NativeSurface::Terminal),
+            Self::LiveImage { .. } => {
+                SurfaceBackend::Native(NativeSurface::Media(MediaSurface::LiveImage))
+            }
+            Self::LiveVideo { .. } => {
+                SurfaceBackend::Native(NativeSurface::Media(MediaSurface::LiveVideo))
+            }
+            Self::Stream { .. } => {
+                SurfaceBackend::Native(NativeSurface::Media(MediaSurface::Stream))
+            }
+            Self::ExternalSurface { .. } => SurfaceBackend::Native(NativeSurface::External),
+            Self::Image { .. } | Self::Pdf { .. } | Self::Markdown { .. } => {
+                SurfaceBackend::Native(NativeSurface::Document)
+            }
+            Self::Widget { .. } | Self::Prompt { .. } => {
+                SurfaceBackend::Native(NativeSurface::Shell)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -398,6 +499,175 @@ type PageLoadResult = Result<(iced::widget::image::Handle, [u32; 2], MediaPlan),
 struct LoadedBackground {
     asset: AssetRef,
     handle: iced::widget::image::Handle,
+    source_px: [u32; 2],
+}
+
+/// Positions a fixed-size child at arbitrary (including negative/overflowing)
+/// window-local coordinates without letting the parent viewport clamp its
+/// layout. A surface spanning a display seam must render its full desk-wide
+/// geometry in each host window and let the window clip it, not be squeezed to
+/// the window width (which drew a false border at the seam).
+struct Detached<'a> {
+    content: Element<'a, Message>,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+}
+
+impl<'a> Detached<'a> {
+    fn new(content: impl Into<Element<'a, Message>>, x: f64, y: f64, width: f64, height: f64) -> Self {
+        Self {
+            content: content.into(),
+            x: x as f32,
+            y: y as f32,
+            width: width as f32,
+            height: height as f32,
+        }
+    }
+}
+
+impl<'a> iced::advanced::widget::Widget<Message, Theme, iced::Renderer> for Detached<'a> {
+    fn tag(&self) -> iced::advanced::widget::tree::Tag {
+        self.content.as_widget().tag()
+    }
+
+    fn state(&self) -> iced::advanced::widget::tree::State {
+        self.content.as_widget().state()
+    }
+
+    fn children(&self) -> Vec<iced::advanced::widget::Tree> {
+        self.content.as_widget().children()
+    }
+
+    fn diff(&self, tree: &mut iced::advanced::widget::Tree) {
+        self.content.as_widget().diff(tree);
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut iced::advanced::widget::Tree,
+        renderer: &iced::Renderer,
+        limits: &iced::advanced::layout::Limits,
+    ) -> iced::advanced::layout::Node {
+        let max = limits.max();
+        let child_limits = iced::advanced::layout::Limits::new(
+            Size::ZERO,
+            Size::new(self.width.max(1.0), self.height.max(1.0)),
+        );
+        let child = self
+            .content
+            .as_widget_mut()
+            .layout(tree, renderer, &child_limits)
+            .move_to(Point::new(self.x, self.y));
+        iced::advanced::layout::Node::with_children(max, vec![child])
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut iced::advanced::widget::Tree,
+        layout: iced::advanced::Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn iced::advanced::widget::Operation,
+    ) {
+        self.content.as_widget_mut().operate(
+            tree,
+            layout.children().next().unwrap(),
+            renderer,
+            operation,
+        );
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut iced::advanced::widget::Tree,
+        event: &iced::Event,
+        layout: iced::advanced::Layout<'_>,
+        cursor: iced::mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn iced::advanced::Clipboard,
+        shell: &mut iced::advanced::Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        self.content.as_widget_mut().update(
+            tree,
+            event,
+            layout.children().next().unwrap(),
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &iced::advanced::widget::Tree,
+        layout: iced::advanced::Layout<'_>,
+        cursor: iced::mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+    ) -> iced::mouse::Interaction {
+        self.content.as_widget().mouse_interaction(
+            tree,
+            layout.children().next().unwrap(),
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+
+    fn draw(
+        &self,
+        tree: &iced::advanced::widget::Tree,
+        renderer: &mut iced::Renderer,
+        theme: &Theme,
+        style: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        cursor: iced::mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        if let Some(clipped_viewport) = bounds.intersection(viewport) {
+            self.content.as_widget().draw(
+                tree,
+                renderer,
+                theme,
+                style,
+                layout.children().next().unwrap(),
+                cursor,
+                &clipped_viewport,
+            );
+        }
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut iced::advanced::widget::Tree,
+        layout: iced::advanced::Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: iced::Vector,
+    ) -> Option<iced::advanced::overlay::Element<'b, Message, Theme, iced::Renderer>> {
+        self.content.as_widget_mut().overlay(
+            tree,
+            layout.children().next().unwrap(),
+            renderer,
+            viewport,
+            translation,
+        )
+    }
+}
+
+impl<'a> From<Detached<'a>> for Element<'a, Message> {
+    fn from(widget: Detached<'a>) -> Self {
+        Element::new(widget)
+    }
 }
 
 /// The view change a key press asks for, if any.
@@ -426,6 +696,35 @@ fn orbit_action(event: &iced::keyboard::Event) -> Option<canvas_model_viewer::Or
         _ => text.as_ref().map(|text| text.as_str())?,
     };
     canvas_model_viewer::action_for_key(name)
+}
+
+/// A key press a focused GPU-lease Spore may use for chart navigation.
+///
+/// Canvas still owns the key map: this is only reached after global shortcuts,
+/// pickers, prompt input and model orbit have had their chance. Named keys use
+/// lowercase names (`arrowleft`, `home`) so producers do not need iced types.
+fn spore_key_event(event: &iced::keyboard::Event) -> Option<soil_input::InputEvent> {
+    use iced::keyboard::{Event, Key};
+    let Event::KeyPressed { key, modifiers, .. } = event else {
+        return None;
+    };
+    let key = match key {
+        Key::Character(character) => soil_input::Key::Character(character.to_string()),
+        Key::Named(named) => soil_input::Key::named(&format!("{named:?}").to_lowercase()),
+        _ => return None,
+    };
+    Some(soil_input::InputEvent::Key(soil_input::KeyEvent {
+        key,
+        text: None,
+        repeat: false,
+        modifiers: soil_input::Modifiers {
+            shift: modifiers.shift(),
+            control: modifiers.control(),
+            alt: modifiers.alt(),
+            meta: modifiers.logo(),
+        },
+        at_ms: Some(unix_ms()),
+    }))
 }
 
 fn hid_escape_requested(event: &iced::keyboard::Event) -> bool {
@@ -485,6 +784,11 @@ type TimelineAction = canvas_model_viewer::view::TimelineAction;
 
 #[derive(Debug, Clone)]
 enum Message {
+    /// Bytes that arrived from a terminal's pty. Delivered by a subscription, so
+    /// the emulator sees output as it happens rather than on the next tick.
+    TerminalChunk(String, Vec<u8>),
+    SporeEvent(crate::spore_socket::SporeEvent),
+    TerminalBlink,
     LauncherReply {
         generation: u64,
         target_id: String,
@@ -492,12 +796,31 @@ enum Message {
         result: Result<Receipt, String>,
     },
     Tick,
+    /// The control socket accepted a request. This is event-driven so an idle
+    /// shell polls neither its socket nor its renderer to answer a command.
+    ControlWake,
+    /// A registered global hotkey was pressed. The native callback is already
+    /// event-driven; this only wakes the event loop without a render timer.
+    HotkeyWake,
     #[cfg(all(unix, feature = "lua-scenes"))]
     NativeSwitcherTick,
     #[cfg(feature = "lua-scenes")]
     ModuleActivate {
         surface_id: String,
         target_id: String,
+    },
+    /// A press or release inside a module view, delivered by the view's own
+    /// mouse area rather than guessed at by the compositor.
+    #[cfg(feature = "lua-scenes")]
+    ModulePointer {
+        surface_id: String,
+        phase: ::canvas::lua_module::PointerPhase,
+    },
+    /// A window control was clicked. The chrome draws these itself, so the
+    /// widget has to name the action it drew.
+    ChromeAction {
+        surface_id: String,
+        action: WindowAction,
     },
     ShellBack,
     ShellForward,
@@ -657,6 +980,8 @@ enum WindowAction {
     Close,
     Minimize,
     Maximize,
+    /// Deliberately distinct from Maximize: fill every display Canvas is on.
+    SpanAll,
 }
 
 /// Hover/pressed treatment for a menu row, from the same palette as everything
@@ -711,6 +1036,7 @@ fn window_action_label(action: WindowAction, maximized: bool) -> &'static str {
         WindowAction::Minimize => "Minimize",
         WindowAction::Maximize if maximized => "Restore",
         WindowAction::Maximize => "Maximize",
+        WindowAction::SpanAll => "Span all displays",
     }
 }
 
@@ -803,8 +1129,77 @@ fn surface_title_visible(mode: SurfaceTitleMode, focused: bool) -> bool {
     }
 }
 
+/// Sides-and-bottom focus accent. The top edge is deliberately absent: the
+/// titlebar is chrome, not content, and a top accent made the window read as a
+/// detached card. Canvas draws this as vector geometry at backing resolution.
+#[derive(Debug, Clone, Copy)]
+struct FocusAccent {
+    color: Color,
+    width: f32,
+    radius: f32,
+    top: f32,
+}
+
+impl<Message> canvas::Program<Message> for FocusAccent {
+    type State = ();
+
+    fn draw(
+        &self,
+        _: &(),
+        renderer: &iced::Renderer,
+        _: &Theme,
+        bounds: Rectangle,
+        _: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        if self.color.a <= 0.0 || self.width <= 0.0 {
+            return vec![frame.into_geometry()];
+        }
+        let inset = self.width * 0.5;
+        let left = inset;
+        let right = (bounds.width - inset).max(left + 1.0);
+        let bottom = (bounds.height - inset).max(inset + 1.0);
+        let radius = self.radius.min((right - left).min(bottom) * 0.5).max(0.0);
+        let top = self.top.clamp(0.0, (bottom - radius).max(0.0));
+        let path = CanvasPath::new(|builder| {
+            builder.move_to(Point::new(left, top));
+            builder.line_to(Point::new(left, bottom - radius));
+            builder.quadratic_curve_to(Point::new(left, bottom), Point::new(left + radius, bottom));
+            builder.line_to(Point::new(right - radius, bottom));
+            builder.quadratic_curve_to(
+                Point::new(right, bottom),
+                Point::new(right, bottom - radius),
+            );
+            builder.line_to(Point::new(right, top));
+        });
+        frame.stroke(
+            &path,
+            Stroke::default()
+                .with_width(self.width)
+                .with_color(self.color),
+        );
+        vec![frame.into_geometry()]
+    }
+}
+
 struct App {
     catalog: Catalog,
+    /// How a terminal behaves in this Spore: cursor blink, and what a bell does.
+    /// Read from Lua, because how loud a bell is, or whether it exists at all, is
+    /// a property of the application rather than of the compositor.
+    terminal_config: TerminalConfig,
+    /// Bells already acted on per surface, so a redraw is not a second ring.
+    terminal_bells: BTreeMap<String, u64>,
+    /// What each module view has chosen for itself. Not application state: it
+    /// is the view's own memory of a click, and it dies with the window.
+    module_views: BTreeMap<String, ::canvas::lua_module::ModuleView>,
+    /// The last payload each Spore presented, and the decoded frame when it gave
+    /// pixels rather than a scene.
+    spores: BTreeMap<String, PresentedSurface>,
+    /// GPU lease frames by `source_id`. A lease is metadata; the pixels arrive
+    /// separately and are retained here so a repaint does not need the producer.
+    gpu_frames: BTreeMap<String, GpuFrame>,
+    cursor_on: bool,
     document: WorkspaceDocument,
     runtime_revision: u64,
     /// Last list written, so an unchanged set costs nothing.
@@ -851,6 +1246,13 @@ struct App {
     theme_picker: Option<::canvas::theme_picker::ThemePicker>,
     project_picker: Option<::canvas::project_picker::ProjectPicker>,
     project_switcher: Option<::canvas::shell_launcher::Launcher>,
+    /// Authorized Desktop/Project tree supplied by the Hysteresis/Soil owner,
+    /// or the catalog compatibility projection when none was published.
+    switcher_projection: canvas_core::desktop_projection::ProjectionTree,
+    layout_cache: canvas_core::desktop_projection::LayoutCache,
+    project_focus: ProjectFocus,
+    focus_hydration: Option<(u64, String, BTreeSet<String>)>,
+    desktop_id: String,
     window_cycle: ::canvas::window_cycle::WindowCycle,
     window_cycle_workspace: Option<String>,
     dock_pins: ::canvas::shell_dock::Pins,
@@ -863,12 +1265,19 @@ struct App {
             Vec<(String, Result<Option<iced::widget::image::Handle>, String>)>,
         )>,
     >,
+    /// One retained bar/dock scene per distinct host-window width. A wall is
+    /// several native windows, not one stretched surface, so a scene composed
+    /// for 5040 px must not be drawn into a 1200 px portrait window.
     #[cfg(feature = "lua-scenes")]
-    desktop_bar: ::canvas::shell_presentation::Presentation,
+    desktop_bar: BTreeMap<u32, ::canvas::shell_presentation::Presentation>,
     #[cfg(all(unix, feature = "lua-scenes"))]
     native_switcher: Option<::canvas::native_switcher::Host>,
     #[cfg(feature = "lua-scenes")]
-    desktop_dock: ::canvas::shell_presentation::Presentation,
+    desktop_dock: BTreeMap<u32, ::canvas::shell_presentation::Presentation>,
+    /// One retained Lua titlebar per window. The scene is presentation; close,
+    /// minimize, maximize and drag remain host actions.
+    #[cfg(feature = "lua-scenes")]
+    window_chrome: BTreeMap<String, ::canvas::shell_presentation::Presentation>,
     jarvis_visible: bool,
     hud_visible: bool,
     scale_factor: f64,
@@ -878,8 +1287,13 @@ struct App {
     _external_surface_socket:
         Option<::canvas::external_surface_binding::ExternalSurfaceSocketGuard>,
     external_surface_pointer: Option<ExternalPointerCapture>,
+    /// A pointer gesture currently belongs to a GPU-lease Spore producer, so
+    /// the compositor must not also start a window drag or orbit.
+    spore_pointer_down: bool,
+    keyboard_modifiers: iced::keyboard::Modifiers,
     hid_output: hid_output::HidOutput,
     update_timings: ::canvas::performance::UpdateTimings,
+    switch_timings: ::canvas::performance::PhaseTimings,
     #[cfg(feature = "lua-scenes")]
     stream_inbox: ::canvas::stream_binding::StreamInbox,
     #[cfg(feature = "lua-scenes")]
@@ -902,6 +1316,10 @@ struct App {
     live_frame_cache: BTreeMap<String, ((std::time::SystemTime, u64), PreparedFrame)>,
     camera_detections: BTreeMap<String, CameraDetections>,
     camera_detection_stamps: BTreeMap<String, (std::time::SystemTime, u64)>,
+    /// Source-first lifecycle for live video/desktop streams. This never
+    /// claims an application exited; it only says whether the source is still
+    /// speaking.
+    stream_lifecycle: BTreeMap<String, StreamLifecycle>,
     /// This screen's position in the retained stream log. Held rather than
     /// implied by consumption, so a gap can be named instead of looking like a
     /// quiet producer.
@@ -956,17 +1374,32 @@ struct App {
     cursor_window: Option<iced::window::Id>,
     desktop_focused: bool,
     hovered_surface_id: Option<String>,
+    /// Last module hit target the pointer entered. Hover moves are dispatched
+    /// only when this changes, never per mouse event.
+    #[cfg(feature = "lua-scenes")]
+    hovered_module_target: Option<(String, Option<String>)>,
     focus_emphasis_started: Option<Instant>,
     primary_pointer_down: bool,
     desktop_press: Option<(Instant, LogicalPoint)>,
     kiosk: bool,
     minimized_surfaces: BTreeSet<String>,
+    /// Reader threads hand terminal output here; a subscription turns it into
+    /// messages, so a program's output wakes the app instead of being polled for.
+    terminal_chunks: tokio::sync::mpsc::UnboundedSender<(String, Vec<u8>)>,
+
     maximized_surfaces: BTreeSet<String>,
+    /// The normalized target each maximized surface was pinned to. A surface
+    /// maximize is local to one physical display; span-all is this map's
+    /// explicit `0,0,1,1` entry, never an implicit fallback.
+    maximized_bounds: BTreeMap<String, NormalizedRect>,
     transition: Option<transition::Transition>,
     workspaces: WorkspaceStore,
     workspace_store_path: PathBuf,
     active_project_workspace: Option<String>,
     background_assets: BTreeMap<String, iced::widget::image::Handle>,
+    /// Source-pixel dimensions of each loaded background, so a multi-display
+    /// desk can slice one desk-wide image instead of re-fitting it per window.
+    background_sizes: BTreeMap<String, [u32; 2]>,
     events: Vec<String>,
     screensaver_settings: ScreensaverSettings,
     screensaver_clock: screensaver::FrameClock,
@@ -1027,6 +1460,8 @@ impl App {
         // not just the 2 bundled ones. New projects get a default Coherence theme;
         // bundled projects keep their configured theme.
         Self::merge_alfalfa_projects(&mut catalog);
+        let desktop_id = desktop_identity();
+        let switcher_projection = load_switcher_projection(&catalog, &desktop_id);
         let mut project_id = std::env::var("CANVAS_BOOT_PROJECT")
             .ok()
             .filter(|id| !id.is_empty())
@@ -1074,7 +1509,17 @@ impl App {
         let mut shortcut_errors = Vec::new();
         // One owner of the display inventory: the watch takes the first one and
         // every settled one after it, so nothing else enumerates and drifts.
-        let display_watch = DisplayWatch::start(platform::displays);
+        let display_watch = if std::env::var_os("CANVAS_VIRTUAL_DISPLAYS").is_some() {
+            // The deterministic qualification topology must not register a
+            // CoreGraphics reconfiguration observer on the live session.
+            DisplayWatch::with_parts(
+                canvas_core::display_watch::MonotonicClock::default(),
+                Err("virtual display topology".into()),
+                platform::displays,
+            )
+        } else {
+            DisplayWatch::start(platform::displays)
+        };
         if let Some(error) = display_watch.last_error() {
             shortcut_errors.push(format!("display inventory unavailable: {error}"));
         }
@@ -1232,6 +1677,45 @@ impl App {
                 None
             }
         };
+        // Carbon records a press in an atomic but Canvas otherwise had to poll
+        // it from the render tick. Now one background watcher wakes the event
+        // loop on the rising edge, so the idle render cadence can be seconds.
+        let hotkey_flags = [
+            &visibility_hotkey,
+            &snap_hotkey,
+            &fit_hotkey,
+            &shortcuts_hotkey,
+            &jarvis_hotkey,
+            &jarvis_text_hotkey,
+            &jump_back_hotkey,
+            &jump_forward_hotkey,
+        ]
+        .into_iter()
+        .filter_map(|hotkey| hotkey.as_ref().map(GlobalHotkey::pressed_flag))
+        .collect::<Vec<_>>();
+        let (hotkey_sender, hotkey_receiver) = tokio::sync::mpsc::unbounded_channel();
+        if !hotkey_flags.is_empty() {
+            if let Ok(mut slot) = HOTKEY_WAKE.lock() {
+                *slot = Some(hotkey_receiver);
+            }
+            std::thread::Builder::new()
+                .name("canvas-hotkey-wake".into())
+                .spawn(move || {
+                    let mut was_pressed = false;
+                    loop {
+                        let pressed = hotkey_flags
+                            .iter()
+                            .any(|flag| flag.load(std::sync::atomic::Ordering::Acquire));
+                        if pressed && !was_pressed && hotkey_sender.send(()).is_err() {
+                            break;
+                        }
+                        was_pressed = pressed;
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                })
+                .map_err(|error| format!("hotkey wake thread: {error}"))?;
+        }
+
         let (theme_packs, theme_notes) = ::canvas::theme_pack::load();
         for note in theme_notes {
             store_notes.push(format!("theme pack unusable: {note}"));
@@ -1264,8 +1748,19 @@ impl App {
             .and_then(|view_id| ::canvas::operational_views::load(view_id).ok())
             .map(|view| view.layout_policy)
             .unwrap_or_default();
-        let titlebar_height =
-            theme_chrome_for(&theme_packs, &theme_pack_ids, &document.project_id).titlebar_height;
+        let titlebar_height = theme_chrome_for(&theme_packs, &theme_pack_ids, &document.project_id)
+            .titlebar_height
+            .clamp(30.0, 34.0);
+        let (terminal_sender, terminal_receiver) = tokio::sync::mpsc::unbounded_channel();
+        let _ = TERMINAL_SENDER.set(terminal_sender.clone());
+        if let Some(receiver) = crate::spore_socket::start()
+            && let Ok(mut slot) = SPORE_EVENTS.lock()
+        {
+            *slot = Some(receiver);
+        }
+        if let Ok(mut slot) = TERMINAL_CHUNKS.lock() {
+            *slot = Some(terminal_receiver);
+        }
         let interaction = interaction_engine(desktop_frame, document.chrome, titlebar_height);
         let mut app = Self {
             catalog,
@@ -1300,6 +1795,11 @@ impl App {
             theme_picker: None,
             project_picker: None,
             project_switcher: None,
+            switcher_projection,
+            layout_cache: canvas_core::desktop_projection::LayoutCache::default(),
+            project_focus: ProjectFocus::new(),
+            focus_hydration: None,
+            desktop_id,
             window_cycle: Default::default(),
             window_cycle_workspace: None,
             dock_pins: ::canvas::shell_dock::Pins::load().map_err(|e| format!("Dock pins: {e}"))?,
@@ -1313,6 +1813,8 @@ impl App {
             native_switcher: ::canvas::native_switcher::Host::from_environment(),
             #[cfg(feature = "lua-scenes")]
             desktop_dock: Default::default(),
+            #[cfg(feature = "lua-scenes")]
+            window_chrome: BTreeMap::new(),
             jarvis_visible: true,
             hud_visible: false,
             scale_factor: 1.0,
@@ -1321,8 +1823,11 @@ impl App {
             external_surfaces,
             _external_surface_socket: external_surface_socket,
             external_surface_pointer: None,
+            spore_pointer_down: false,
+            keyboard_modifiers: iced::keyboard::Modifiers::default(),
             hid_output: hid_output::HidOutput::default(),
             update_timings: ::canvas::performance::UpdateTimings::default(),
+            switch_timings: ::canvas::performance::PhaseTimings::default(),
             #[cfg(feature = "lua-scenes")]
             stream_inbox,
             #[cfg(feature = "lua-scenes")]
@@ -1341,6 +1846,7 @@ impl App {
             live_frame_cache: BTreeMap::new(),
             camera_detections: BTreeMap::new(),
             camera_detection_stamps: BTreeMap::new(),
+            stream_lifecycle: BTreeMap::new(),
             #[cfg(feature = "lua-scenes")]
             stream_position: 0,
             windows: BTreeMap::new(),
@@ -1358,6 +1864,12 @@ impl App {
             presence: None,
             presence_received: None,
             presence_preview: None,
+            terminal_config: TerminalConfig::load(),
+            terminal_bells: BTreeMap::new(),
+            module_views: BTreeMap::new(),
+            spores: BTreeMap::new(),
+            gpu_frames: BTreeMap::new(),
+            cursor_on: true,
             visible_indicator_id: None,
             indicator_started: Instant::now(),
             indicator_dismissing: None,
@@ -1395,18 +1907,23 @@ impl App {
             cursor_window: None,
             desktop_focused: false,
             hovered_surface_id: None,
+            #[cfg(feature = "lua-scenes")]
+            hovered_module_target: None,
             focus_emphasis_started: None,
             primary_pointer_down: false,
             desktop_press: None,
             kiosk,
             minimized_surfaces: BTreeSet::new(),
+            terminal_chunks: terminal_sender,
             maximized_surfaces: BTreeSet::new(),
+            maximized_bounds: BTreeMap::new(),
             transition: None,
             workspaces,
             workspace_store_path,
             active_project_workspace,
             events: store_notes,
             background_assets: BTreeMap::new(),
+            background_sizes: BTreeMap::new(),
             screensaver_settings: ScreensaverSettings::default(),
             screensaver_clock: screensaver::FrameClock::new(
                 ScreensaverSettings::default().max_fps,
@@ -1457,16 +1974,9 @@ impl App {
             Layout::Canvas { placements } => placements
                 .iter()
                 .map(|placement| {
-                    let bounds = if self.maximized_surfaces.contains(&placement.surface_id) {
-                        NormalizedRect {
-                            x: 0.0,
-                            y: 0.0,
-                            width: 1.0,
-                            height: 1.0,
-                        }
-                    } else {
-                        placement.bounds
-                    };
+                    let bounds = self
+                        .maximized_bounds_for(&placement.surface_id)
+                        .unwrap_or(placement.bounds);
                     (
                         placement.surface_id.clone(),
                         [bounds.x, bounds.y, bounds.width, bounds.height],
@@ -1481,6 +1991,7 @@ impl App {
             curve,
             from_placements,
             self.project_palette(),
+            self.document.background.clone(),
         ));
     }
 
@@ -1816,6 +2327,44 @@ impl App {
 
     fn update_inner(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::TerminalChunk(surface_id, bytes) => {
+                let mut ring = false;
+                if let Some(surface) = self.decoded.get_mut(&surface_id)
+                    && let ContentSource::Terminal { host, pty, .. } = &mut surface.source
+                {
+                    host.write(&bytes);
+                    // Some of what the program sends is a question — a device
+                    // status report, a mode query. libghostty-vt answers it, and
+                    // the answer has to go back down the pty or the program waits
+                    // for a reply that never comes.
+                    let answers = host.drain_responses();
+                    if !answers.is_empty() {
+                        pty.write(&answers);
+                    }
+                    let bells = host.snapshot().bells;
+                    let seen = self.terminal_bells.entry(surface_id.clone()).or_insert(0);
+                    if bells > *seen {
+                        *seen = bells;
+                        ring = true;
+                    }
+                    self.bump();
+                }
+                if ring {
+                    self.terminal_config.bell.ring();
+                }
+                Task::none()
+            }
+            Message::SporeEvent(event) => {
+                self.handle_spore_event(event);
+                Task::none()
+            }
+            Message::TerminalBlink => {
+                self.cursor_on = !self.cursor_on;
+                if self.has_terminal() {
+                    self.bump();
+                }
+                Task::none()
+            }
             #[cfg(all(unix, feature = "lua-scenes"))]
             Message::NativeSwitcherTick => {
                 let visual = self.presented_visual_theme();
@@ -1890,6 +2439,17 @@ impl App {
                 target_id,
             } => {
                 self.activate_module(&surface_id, &target_id);
+                Task::none()
+            }
+            #[cfg(feature = "lua-scenes")]
+            Message::ModulePointer { surface_id, phase } => {
+                if let Some(position) = self.cursor {
+                    self.module_pointer_in(&surface_id, position, phase);
+                }
+                Task::none()
+            }
+            Message::ChromeAction { surface_id, action } => {
+                self.apply_window_action(&surface_id, action);
                 Task::none()
             }
             Message::ShellBack => {
@@ -2057,6 +2617,8 @@ impl App {
             Message::PdfNavigate { surface_id, target } => {
                 self.navigate_pdf(surface_id, target, None)
             }
+            Message::ControlWake => self.drain_commands(),
+            Message::HotkeyWake => return self.update_inner(Message::Tick),
             Message::Tick => {
                 if self.expire_voice_indicator(Instant::now()) {
                     self.bump();
@@ -2194,8 +2756,8 @@ impl App {
                     self.presence_preview = None;
                     self.bump();
                 }
-                self.refresh_terminal();
                 self.refresh_camera_detections();
+                self.reconcile_stream_lifecycle(now_unix_ms());
                 self.reconcile_external_stream_visibility();
                 #[cfg(feature = "lua-scenes")]
                 {
@@ -2352,6 +2914,8 @@ impl App {
                         );
                     }
                     self.replan_rasters();
+                    #[cfg(feature = "lua-scenes")]
+                    self.refresh_desktop_bar(false);
                 }
                 Task::none()
             }
@@ -2508,6 +3072,9 @@ impl App {
                 Task::none()
             }
             Message::TerminalInput(kbd_event) => {
+                if let iced::keyboard::Event::ModifiersChanged(modifiers) = &kbd_event {
+                    self.keyboard_modifiers = *modifiers;
+                }
                 if self.handle_window_cycle(&kbd_event) {
                     return Task::none();
                 }
@@ -2610,8 +3177,29 @@ impl App {
                         }
                     }
                 }
+                if launcher_requested(&kbd_event) {
+                    return self.toggle_shell_launcher(::canvas::shell_launcher::Scope::Canvas);
+                }
                 if snap_layout_requested(&kbd_event) {
                     self.toggle_snapped_layout();
+                    return Task::none();
+                }
+                if maximize_surface_requested(&kbd_event) {
+                    if let Some(surface_id) = self.document.focused_surface_id.clone() {
+                        self.apply_window_action(&surface_id, WindowAction::Maximize);
+                    } else {
+                        self.status = "Focus a surface before maximizing it.".into();
+                        self.bump();
+                    }
+                    return Task::none();
+                }
+                if span_all_requested(&kbd_event) {
+                    if let Some(surface_id) = self.document.focused_surface_id.clone() {
+                        self.apply_window_action(&surface_id, WindowAction::SpanAll);
+                    } else {
+                        self.status = "Focus a surface before spanning all displays.".into();
+                        self.bump();
+                    }
                     return Task::none();
                 }
                 if let Some(direction) = widget_catalog_page_direction(&kbd_event)
@@ -2626,7 +3214,7 @@ impl App {
                     return self.toggle_theme_picker();
                 }
                 if project_picker_requested(&kbd_event) {
-                    return self.toggle_project_switcher();
+                    return self.toggle_project_picker();
                 }
                 if switcher_requested(&kbd_event) {
                     return self.toggle_project_switcher();
@@ -2689,6 +3277,19 @@ impl App {
                         return self.handle_prompt_key(&id, kbd_event);
                     }
                 }
+                if let Some(surface_id) = self.document.focused_surface_id.clone()
+                    && self.spores.get(&surface_id).is_some_and(|presented| {
+                        matches!(presented.present, soil_scene::Present::GpuLease(_))
+                    })
+                    && let Some(event) = spore_key_event(&kbd_event)
+                {
+                    let message = serde_json::to_value(event)
+                        .unwrap_or_else(|_| serde_json::json!({"kind": "key"}));
+                    if let Err(error) = crate::spore_socket::send_input(&surface_id, message) {
+                        self.status = format!("Canvas spore key failed: {error}");
+                    }
+                    return Task::none();
+                }
                 if let Some(target_id) = self.focused_hid_target() {
                     if hid_escape_requested(&kbd_event) {
                         if let Err(error) = self.hid_output.release(&target_id) {
@@ -2715,10 +3316,10 @@ impl App {
                     .clone()
                     .and_then(|id| self.decoded.get_mut(&id))
                 {
-                    if let ContentSource::Terminal { stdin_fd, .. } = &mut surface.source {
+                    if let ContentSource::Terminal { pty, .. } = &mut surface.source {
                         let bytes = key_to_bytes(&kbd_event);
                         if !bytes.is_empty() {
-                            let _ = terminal::write_fd(*stdin_fd, &bytes);
+                            pty.write(&bytes);
                         }
                     }
                 }
@@ -2745,6 +3346,7 @@ impl App {
                             content: SurfaceContent::Asset {
                                 asset: loaded.asset,
                             },
+                            presentation: SurfacePresentation::Standard,
                             inputs: Vec::new(),
                         };
                         if let Some(existing) = self
@@ -2814,6 +3416,8 @@ impl App {
                     Ok(loaded) => {
                         let sha256 = loaded.asset.sha256.clone();
                         self.background_assets.insert(sha256.clone(), loaded.handle);
+                        self.background_sizes
+                            .insert(sha256.clone(), loaded.source_px);
                         let background = Background::Image {
                             asset: loaded.asset,
                             fit: BackgroundFit::Cover,
@@ -3450,7 +4054,16 @@ impl App {
             .selected_display_ids
             .iter()
             .filter_map(|id| self.displays.iter().find(|display| display.id == *id))
-            .map(|display| display.frame)
+            .map(|display| {
+                if self.kiosk {
+                    display.frame
+                } else {
+                    // Host windows live inside the platform's usable frame, so
+                    // their initial width already matches the bar/dock scene
+                    // they will show after the compositor maximizes them.
+                    display.usable_frame()
+                }
+            })
             .collect::<Vec<_>>();
         if frames.is_empty() {
             vec![self.frame]
@@ -3901,7 +4514,10 @@ impl App {
         self.publish_wanted_video();
         self.bump();
         self.emit_event(format!("page_switched {index}"));
-        Task::none()
+        // The idle tick is seconds long, so a newly revealed live image must
+        // claim its decode now rather than showing a blank tile until the next
+        // tick. Parked sources are still skipped by reload_live_images.
+        self.reload_live_images()
     }
 
     /// Open a task receipt wherever its owning prompt surface currently lives.
@@ -3978,7 +4594,102 @@ impl App {
         self.switch_project(projects[next].clone())
     }
 
+    /// A Records-authorized Project may not be in the Alfalfa catalog yet.
+    /// Add its presentation identity before the store validates, so a
+    /// projection switch is not refused as an unknown catalog project.
+    fn ensure_switcher_project(&mut self, name: &str) -> Result<(), String> {
+        if self.catalog.project(name).is_ok() {
+            return Ok(());
+        }
+        let found = self
+            .switcher_projection
+            .projection()
+            .desktops
+            .iter()
+            .flat_map(|desktop| {
+                desktop
+                    .projects
+                    .iter()
+                    .map(move |project| (desktop, project))
+            })
+            .find(|(_, project)| project.id == name)
+            .map(|(desktop, project)| (desktop.clone(), project.clone()));
+        let Some((desktop, project)) = found else {
+            return Err(format!("Unknown project: {name}"));
+        };
+        self.catalog.projects.push(canvas_core::Project {
+            id: project.id,
+            name: project.name,
+            theme: canvas_core::ThemeSelection::Coherence {
+                mode: canvas_core::ThemeMode::Dark,
+                accent: canvas_core::Accent::Info,
+            },
+            resources: Vec::new(),
+        });
+        self.catalog
+            .validate()
+            .map_err(|error| format!("projection desktop {} rejected: {error}", desktop.id))
+    }
+
+    /// Plan a focus switch before the incoming document is installed. The plan
+    /// carries the visible-first hydration set and a monotonic token, so a
+    /// late decode from the project just left cannot paint into this one.
+    fn plan_project_focus(&mut self, target: &WorkspaceDocument) {
+        let reference = self
+            .catalog
+            .projects
+            .iter()
+            .find(|project| project.id == target.project_id)
+            .map(|project| ProjectRef {
+                id: project.id.clone(),
+                name: project.name.clone(),
+                desktop_id: Some(self.desktop_id.clone()),
+            })
+            .unwrap_or_else(|| ProjectRef {
+                id: target.project_id.clone(),
+                name: target.project_id.clone(),
+                desktop_id: Some(self.desktop_id.clone()),
+            });
+        let plan = self
+            .project_focus
+            .plan_for(reference, Some(&self.document), target);
+        // Retain the outgoing layout under the exact principal/Desktop/Project
+        // scope. The bounded cache is not a source of truth; it only avoids a
+        // cold re-read for the next switch under the same ACL epoch.
+        if let Some(previous) = plan.previous_project_id.as_deref()
+            && let Ok(payload) = serde_json::to_vec(&plan.layout)
+        {
+            let _ = self.layout_cache.insert(
+                canvas_core::desktop_projection::LayoutKey {
+                    principal: projection_principal(),
+                    desktop_id: self.desktop_id.clone(),
+                    project_id: previous.to_owned(),
+                },
+                self.switcher_projection.acl_epoch(),
+                payload,
+            );
+        }
+        self.focus_hydration = Some((
+            plan.token,
+            plan.project.id.clone(),
+            plan.hydrate.iter().cloned().collect(),
+        ));
+        self.emit_event(format!(
+            "focus_switch token={} identity={} project={} hydrate={} park={}",
+            plan.token,
+            plan.project.reference(),
+            plan.project.id,
+            plan.hydrate.join(","),
+            plan.park.join(",")
+        ));
+    }
+
     fn switch_project(&mut self, project: String) -> Task<Message> {
+        if let Err(error) = self.ensure_switcher_project(&project) {
+            self.status = error;
+            self.bump();
+            return Task::none();
+        }
         // If a saved workspace exists for this project, switch to it.
         // If not (e.g. a newly discovered Alfalfa project), create a new
         // workspace document with that project's theme and apply it.
@@ -4035,6 +4746,7 @@ impl App {
                             data: canvas_widgets::WidgetData::default(),
                         },
                     },
+                    presentation: SurfacePresentation::Standard,
                     inputs: vec![InputPort {
                         id: "repos".into(),
                         contract: "canvas.widget.snapshot.v1".into(),
@@ -4189,6 +4901,44 @@ impl App {
         self.toggle_shell_launcher(::canvas::shell_launcher::Scope::Workspaces)
     }
 
+    /// Ctrl-P is the project picker, not the application launcher. It is the
+    /// only surface that reads the authorized Desktop/Project tree, so opening
+    /// it is what makes lazy expansion and local search reachable.
+    fn toggle_project_picker(&mut self) -> Task<Message> {
+        self.window_cycle.cancel();
+        self.project_switcher = None;
+        self.background_picker = None;
+        self.theme_picker = None;
+        let open = self.project_picker.is_none();
+        if open {
+            let mut picker = ::canvas::project_picker::ProjectPicker::with_projection(
+                self.switcher_projection.clone(),
+            );
+            // The current project is the first recent answer even before the
+            // picker has ever switched anything.
+            picker.record_recent(&self.document.project_id);
+            self.project_picker = Some(picker);
+        } else {
+            self.project_picker = None;
+        }
+        self.desktop_focused = open;
+        self.status = if open {
+            "Projects · type to filter, ↑↓ choose, →← expand, Enter switch.".into()
+        } else {
+            "Kept the current project.".into()
+        };
+        self.bump();
+        self.emit_event(format!(
+            "project_picker {}",
+            if open { "shown" } else { "hidden" }
+        ));
+        if open && !self.canvas_visible {
+            self.set_canvas_visible(true)
+        } else {
+            Task::none()
+        }
+    }
+
     fn toggle_shell_launcher(&mut self, scope: ::canvas::shell_launcher::Scope) -> Task<Message> {
         // An explicit shell choice cancels an Alt-Tab preview, not its destination.
         self.window_cycle.cancel();
@@ -4238,6 +4988,17 @@ impl App {
         let action = picker.action(now_unix_ms());
         let generation = picker.generation;
         picker.busy = action.is_some();
+        // Choosing is the end of the launcher, not the middle of it: Spotlight
+        // closes on Enter, and a launcher still on screen after it launched
+        // something reads as if the launch failed.
+        if action.is_some() {
+            self.project_switcher = None;
+            self.desktop_focused = false;
+            self.bump();
+            return action
+                .map(|(target, command)| launcher_task(target, command, generation, true))
+                .unwrap_or_else(Task::none);
+        }
         picker.status = if action.is_some() {
             "Opening on selected screen…"
         } else {
@@ -4268,11 +5029,34 @@ impl App {
                     [self.frame.width as f32, self.frame.height as f32],
                 );
                 if let Err(error) = launcher.render(theme, now_unix_ms()) {
+                    eprintln!("Canvas launcher presentation: {error}");
                     launcher.status = format!("Launcher Lua error: {error}");
                     self.status = launcher.status.clone();
                 }
             }
         }
+    }
+
+    #[cfg(feature = "lua-scenes")]
+    fn shell_widths(&self) -> BTreeSet<u32> {
+        let mut widths = self
+            .windows
+            .values()
+            .map(|frame| frame.width.max(1))
+            .collect::<BTreeSet<_>>();
+        // A maximized host window follows the display's usable width, which can
+        // be narrower than the display frame (menu bar/Dock insets). Compose
+        // that width too: otherwise the right edge of the bar is clipped by
+        // exactly the inset on macOS.
+        for display in self
+            .selected_display_ids
+            .iter()
+            .filter_map(|id| self.displays.iter().find(|display| display.id == *id))
+        {
+            widths.insert(display.usable_frame().width.max(1));
+        }
+        widths.insert(self.frame.width.max(1));
+        widths
     }
 
     #[cfg(feature = "lua-scenes")]
@@ -4290,75 +5074,77 @@ impl App {
             .filter(|s| matches!(s.source, ContentSource::LiveVideo { .. }))
             .count();
         let creator = self.decoded.values().any(|s| matches!(&s.source, ContentSource::Prompt { task_kinds, .. } if !task_kinds.is_empty()));
-        let values = BTreeMap::from([
-            (
-                "width".into(),
-                Value::Number(f64::from(self.frame.width.max(1))),
-            ),
-            (
-                "height".into(),
-                Value::Number(f64::from(::canvas::DESKTOP_BAR_HEIGHT)),
-            ),
-            (
-                "padding".into(),
-                Value::Number(f64::from(fpl_gfx::chrome::BAR_PADDING)),
-            ),
-            (
-                "labelsize".into(),
-                Value::Number(f64::from(fpl_gfx::chrome::BAR_TEXT_SIZE)),
-            ),
-            (
-                "workspace".into(),
-                Value::Text(
-                    workspace_identity_name(&self.catalog, &self.document.project_id)
-                        .chars()
-                        .take(24)
-                        .collect::<String>(),
-                ),
-            ),
-            (
-                "page".into(),
-                Value::Text(
-                    self.document
-                        .active_page_name()
-                        .chars()
-                        .take(20)
-                        .collect::<String>(),
-                ),
-            ),
-            (
-                "clock".into(),
-                Value::Text(format!(
-                    "{:02}:{:02}:{:02}",
-                    now.hour, now.minute, now.second
-                )),
-            ),
-            ("sources".into(), Value::Number(sources as f64)),
-            (
-                "back".into(),
-                Value::Boolean(self.jump_history.can_go_back()),
-            ),
-            (
-                "forward".into(),
-                Value::Boolean(self.jump_history.can_go_forward()),
-            ),
-            ("create".into(), Value::Boolean(creator)),
-        ]);
-        let snapshot = ModuleInputSnapshot {
-            revision: 1,
-            now_ms: (now_unix_ms() / 1000 * 1000).max(1),
-            values,
-        };
         let theme = ModuleThemeTokens::from_visual(&visual, accent);
         let artifact = ::canvas::shell_presentation::DESKTOP_BAR;
-        let result = if poll_files {
-            self.desktop_bar.refresh_files(artifact, snapshot, theme)
-        } else {
-            self.desktop_bar.refresh_current(artifact, snapshot, theme)
-        };
-        if let Err(error) = result {
-            self.status = format!("Desktop bar Lua error (last good retained): {error}");
+        let widths = self.shell_widths();
+        for width in &widths {
+            let values = BTreeMap::from([
+                ("width".into(), Value::Number(f64::from(*width))),
+                (
+                    "height".into(),
+                    Value::Number(f64::from(::canvas::DESKTOP_BAR_HEIGHT)),
+                ),
+                (
+                    "padding".into(),
+                    Value::Number(f64::from(fpl_gfx::chrome::BAR_PADDING)),
+                ),
+                (
+                    "labelsize".into(),
+                    Value::Number(f64::from(fpl_gfx::chrome::BAR_TEXT_SIZE)),
+                ),
+                (
+                    "workspace".into(),
+                    Value::Text(
+                        workspace_identity_name(&self.catalog, &self.document.project_id)
+                            .chars()
+                            .take(24)
+                            .collect::<String>(),
+                    ),
+                ),
+                (
+                    "page".into(),
+                    Value::Text(
+                        self.document
+                            .active_page_name()
+                            .chars()
+                            .take(20)
+                            .collect::<String>(),
+                    ),
+                ),
+                (
+                    "clock".into(),
+                    Value::Text(format!(
+                        "{:02}:{:02}:{:02}",
+                        now.hour, now.minute, now.second
+                    )),
+                ),
+                ("sources".into(), Value::Number(sources as f64)),
+                (
+                    "back".into(),
+                    Value::Boolean(self.jump_history.can_go_back()),
+                ),
+                (
+                    "forward".into(),
+                    Value::Boolean(self.jump_history.can_go_forward()),
+                ),
+                ("create".into(), Value::Boolean(creator)),
+            ]);
+            let snapshot = ModuleInputSnapshot {
+                revision: 1,
+                now_ms: (now_unix_ms() / 1000 * 1000).max(1),
+                values,
+            };
+            let presentation = self.desktop_bar.entry(*width).or_default();
+            let result = if poll_files {
+                presentation.refresh_files(artifact, snapshot, theme.clone())
+            } else {
+                presentation.refresh_current(artifact, snapshot, theme.clone())
+            };
+            if let Err(error) = result {
+                self.status = format!("Desktop bar Lua error (last good retained): {error}");
+            }
         }
+        self.desktop_bar.retain(|width, _| widths.contains(width));
         self.refresh_desktop_dock(poll_files);
     }
 
@@ -4368,11 +5154,7 @@ impl App {
             ModuleInputSnapshot, ModuleInputValue as Value, ModuleThemeTokens,
         };
         let entries = self.dock_entries();
-        let mut values = BTreeMap::from([
-            (
-                "width".into(),
-                Value::Number(f64::from(self.frame.width.max(1))),
-            ),
+        let mut base = BTreeMap::from([
             (
                 "height".into(),
                 Value::Number(f64::from(::canvas::shell_geometry::DOCK_HEIGHT)),
@@ -4382,12 +5164,12 @@ impl App {
         for (n, entry) in entries.iter().take(6).enumerate() {
             let key = format!("item{n}");
             let surface_id = entry.id.strip_prefix("surface:");
-            values.insert(format!("{key}-id"), Value::Text(entry.id.clone()));
-            values.insert(
+            base.insert(format!("{key}-id"), Value::Text(entry.id.clone()));
+            base.insert(
                 format!("{key}-title"),
                 Value::Text(entry.title.chars().take(16).collect()),
             );
-            values.insert(
+            base.insert(
                 format!("{key}-focused"),
                 Value::Boolean(
                     !self.desktop_focused
@@ -4396,30 +5178,99 @@ impl App {
                         }),
                 ),
             );
-            values.insert(
+            base.insert(
                 format!("{key}-minimized"),
                 Value::Boolean(surface_id.is_some_and(|id| self.minimized_surfaces.contains(id))),
             );
-            values.insert(format!("{key}-available"), Value::Boolean(entry.available));
-            values.insert(format!("{key}-open"), Value::Boolean(surface_id.is_some()));
+            base.insert(format!("{key}-available"), Value::Boolean(entry.available));
+            base.insert(format!("{key}-open"), Value::Boolean(surface_id.is_some()));
         }
         let visual = self.presented_visual_theme();
         let theme =
             ModuleThemeTokens::from_visual(&visual, self.effective_theme(&self.document).accent());
-        let snapshot = ModuleInputSnapshot {
-            revision: 1,
-            now_ms: 1,
-            values,
-        };
         let artifact = ::canvas::shell_presentation::DESKTOP_DOCK;
-        let result = if poll_files {
-            self.desktop_dock.refresh_files(artifact, snapshot, theme)
-        } else {
-            self.desktop_dock.refresh_current(artifact, snapshot, theme)
-        };
-        if let Err(error) = result {
-            self.status = format!("Desktop dock Lua error (last good retained): {error}");
+        let widths = self.shell_widths();
+        for width in &widths {
+            let mut values = base.clone();
+            values.insert("width".into(), Value::Number(f64::from(*width)));
+            let snapshot = ModuleInputSnapshot {
+                revision: 1,
+                now_ms: 1,
+                values,
+            };
+            let presentation = self.desktop_dock.entry(*width).or_default();
+            let result = if poll_files {
+                presentation.refresh_files(artifact, snapshot, theme.clone())
+            } else {
+                presentation.refresh_current(artifact, snapshot, theme.clone())
+            };
+            if let Err(error) = result {
+                self.status = format!("Desktop dock Lua error (last good retained): {error}");
+            }
         }
+        self.desktop_dock.retain(|width, _| widths.contains(width));
+    }
+
+    #[cfg(feature = "lua-scenes")]
+    fn refresh_window_chrome(&mut self, poll_files: bool) {
+        use ::canvas::lua_module::{
+            ModuleInputSnapshot, ModuleInputValue as Value, ModuleThemeTokens,
+        };
+        let height = f64::from(self.window_chrome().titlebar_height).max(1.0);
+        let mut windows = Vec::new();
+        for surface in &self.document.surfaces {
+            let width = match self.document.active_layout() {
+                Layout::Canvas { placements } => placements
+                    .iter()
+                    .find(|placement| placement.surface_id == surface.id)
+                    .map(|placement| placement.bounds.width as f64 * self.frame.width as f64)
+                    .unwrap_or_else(|| self.frame.width as f64),
+                Layout::Surface { surface_id } if surface_id == &surface.id => {
+                    self.frame.width as f64
+                }
+                _ => self.frame.width as f64,
+            }
+            .max(160.0);
+            windows.push((
+                surface.id.clone(),
+                surface.title.clone(),
+                width,
+                self.document.focused_surface_id.as_deref() == Some(surface.id.as_str()),
+                self.maximized_surfaces.contains(&surface.id),
+            ));
+        }
+        let visual = self.presented_visual_theme();
+        let theme =
+            ModuleThemeTokens::from_visual(&visual, self.effective_theme(&self.document).accent());
+        let live: BTreeSet<String> = windows.iter().map(|(id, ..)| id.clone()).collect();
+        for (id, title, width, focused, maximized) in windows {
+            let values = BTreeMap::from([
+                ("width".into(), Value::Number(width)),
+                ("height".into(), Value::Number(height)),
+                ("title".into(), Value::Text(title)),
+                ("focused".into(), Value::Boolean(focused)),
+                ("maximized".into(), Value::Boolean(maximized)),
+                ("close".into(), Value::Boolean(true)),
+                ("minimize".into(), Value::Boolean(true)),
+                ("maximize".into(), Value::Boolean(true)),
+            ]);
+            let snapshot = ModuleInputSnapshot {
+                revision: 1,
+                now_ms: 1,
+                values,
+            };
+            let presentation = self.window_chrome.entry(id).or_default();
+            let artifact = ::canvas::shell_presentation::DESKTOP_WINDOW;
+            let result = if poll_files {
+                presentation.refresh_files(artifact, snapshot, theme)
+            } else {
+                presentation.refresh_current(artifact, snapshot, theme)
+            };
+            if let Err(error) = result {
+                self.status = format!("Window chrome Lua error (last good retained): {error}");
+            }
+        }
+        self.window_chrome.retain(|id, _| live.contains(id));
     }
 
     fn cache_dock_icons(&mut self) {
@@ -4518,12 +5369,14 @@ impl App {
         // Native pins remain saved and available in the explicit native launcher.
         // The Canvas dock represents Canvas windows, not host applications.
         ::canvas::shell_launcher::dock_surfaces(&self.document)
-            .map(|s| Entry {
-                id: format!("surface:{}", s.id),
-                title: s.title.clone(),
-                detail: "WINDOW".into(),
-                available: self.decoded.contains_key(&s.id),
-                choice: Choice::Surface { id: s.id.clone() },
+            .map(|s| {
+                Entry::new(
+                    format!("surface:{}", s.id),
+                    s.title.clone(),
+                    "WINDOW",
+                    self.decoded.contains_key(&s.id),
+                    Choice::Surface { id: s.id.clone() },
+                )
             })
             .collect()
     }
@@ -4611,13 +5464,13 @@ impl App {
                             .surfaces
                             .iter()
                             .find(|surface| &surface.id == id)?;
-                        Some(::canvas::shell_launcher::Entry {
-                            id: format!("surface:{id}"),
-                            title: surface.title.clone(),
-                            detail: "WINDOW · recent".into(),
-                            available: true,
-                            choice: ::canvas::shell_launcher::Choice::Surface { id: id.clone() },
-                        })
+                        Some(::canvas::shell_launcher::Entry::new(
+                            format!("surface:{id}"),
+                            surface.title.clone(),
+                            "WINDOW · recent",
+                            true,
+                            ::canvas::shell_launcher::Choice::Surface { id: id.clone() },
+                        ))
                     })
                     .collect();
                 launcher.window_cycle = true;
@@ -4982,6 +5835,52 @@ impl App {
                         self.focus_shell_surface(&id);
                         Task::none()
                     }
+                    Choice::Terminal { shell } => {
+                        let surface_id = self.free_surface_id("term");
+                        let request = ControlRequest {
+                            schema_version: pending.request.schema_version,
+                            request_id: pending.request.request_id.clone(),
+                            expected_revision: pending.request.expected_revision,
+                            actor: pending.request.actor.clone(),
+                            command: ::canvas::control::Command::OpenFile {
+                                surface_id,
+                                path: format!("tty://{shell}"),
+                                title: Some("Terminal".into()),
+                            },
+                        };
+                        return self.execute(Pending {
+                            request,
+                            reply: pending.reply,
+                        });
+                    }
+                    Choice::Spore { module } => {
+                        let surface_id = format!("spore-{module}");
+                        let spec_path = match write_spore_spec(&surface_id, &module) {
+                            Ok(path) => path,
+                            Err(message) => {
+                                self.fail(pending, Failure::invalid(message));
+                                return Task::none();
+                            }
+                        };
+                        // Re-enter the widget path instead of copying it: a
+                        // launcher launch and an explicit open_widget must produce
+                        // the same surface, or the launcher becomes a second
+                        // renderer with its own half of the rules.
+                        let request = ControlRequest {
+                            schema_version: pending.request.schema_version,
+                            request_id: pending.request.request_id.clone(),
+                            expected_revision: pending.request.expected_revision,
+                            actor: pending.request.actor.clone(),
+                            command: ::canvas::control::Command::OpenWidget {
+                                surface_id,
+                                spec_path: spec_path.into(),
+                            },
+                        };
+                        return self.execute(Pending {
+                            request,
+                            reply: pending.reply,
+                        });
+                    }
                     Choice::Application { path } => {
                         let (send, receive) = iced::futures::channel::oneshot::channel();
                         std::thread::spawn(move || {
@@ -5021,6 +5920,46 @@ impl App {
                 );
                 Task::none()
             }
+            Command::OpenProjectPicker => {
+                let was_open = self.project_picker.is_some();
+                let task = self.toggle_project_picker();
+                self.answer(
+                    pending,
+                    Outcome::Ok {
+                        receipt: Receipt::ProjectPickerShown { open: !was_open },
+                    },
+                );
+                task
+            }
+            Command::OpenLauncher { scope } => {
+                let scope = match scope {
+                    Some(::canvas::control::LauncherScope::Workspaces) => {
+                        ::canvas::shell_launcher::Scope::Workspaces
+                    }
+                    Some(::canvas::control::LauncherScope::Native) => {
+                        ::canvas::shell_launcher::Scope::Native
+                    }
+                    _ => ::canvas::shell_launcher::Scope::Canvas,
+                };
+                let task = self.toggle_shell_launcher(scope);
+                self.answer(
+                    pending,
+                    Outcome::Ok {
+                        receipt: Receipt::LauncherOpened {
+                            scope: match scope {
+                                ::canvas::shell_launcher::Scope::Workspaces => {
+                                    ::canvas::control::LauncherScope::Workspaces
+                                }
+                                ::canvas::shell_launcher::Scope::Native => {
+                                    ::canvas::control::LauncherScope::Native
+                                }
+                                _ => ::canvas::control::LauncherScope::Canvas,
+                            },
+                        },
+                    },
+                );
+                task
+            }
             Command::Inspect => {
                 let snapshot = self.snapshot();
                 self.answer(
@@ -5034,6 +5973,21 @@ impl App {
             Command::Performance => {
                 let mut metrics = self.update_timings.snapshot();
                 metrics["pending_raster_decodes"] = serde_json::json!(self.live_pending.len());
+                metrics["switch_phases"] = self.switch_timings.snapshot();
+                // A producer asking "is it lagging" deserves numbers, not an
+                // opinion: frames handled, the interval they arrived at, and what
+                // the host spent on each.
+                metrics["spore_pacing"] = serde_json::json!(
+                    self.spore_pacing()
+                        .into_iter()
+                        .map(|(id, frames, interval_ms, handler_ms)| serde_json::json!({
+                            "surface_id": id,
+                            "frames": frames,
+                            "interval_ms": (interval_ms * 100.0).round() / 100.0,
+                            "handler_ms": (handler_ms * 1000.0).round() / 1000.0,
+                        }))
+                        .collect::<Vec<_>>()
+                );
                 metrics["video_sources"] = serde_json::json!(self.decoded.values().filter_map(|surface| {
                     let ContentSource::LiveVideo { source_id, path, width, height, .. } = &surface.source else { return None; };
                     let age = std::fs::metadata(path).ok()
@@ -5764,6 +6718,18 @@ impl App {
                 Task::none()
             }
             Command::WorkspaceSwitch { name } => {
+                let switch_started = Instant::now();
+                let mut switch_phase = switch_started;
+                if let Err(error) = self.ensure_switcher_project(&name) {
+                    self.fail(
+                        pending,
+                        Failure {
+                            code: ErrorCode::NotFound,
+                            message: error,
+                        },
+                    );
+                    return Task::none();
+                }
                 if self.workspaces.get(&name).is_some() {
                     let mut next = self.workspaces.clone();
                     if self.active_project_workspace.as_deref()
@@ -5787,11 +6753,16 @@ impl App {
                         .get(&name)
                         .cloned()
                         .expect("validated project workspace disappeared");
+                    self.switch_timings.record("switch_store", switch_phase.elapsed());
+                    switch_phase = Instant::now();
                     if let Err(failure) = self.ensure_background_available(&document) {
                         self.fail(pending, failure);
                         return Task::none();
                     }
                     self.workspaces = next;
+                    self.plan_project_focus(&document);
+                    self.switch_timings.record("switch_plan", switch_phase.elapsed());
+                    switch_phase = Instant::now();
                     self.start_transition();
                     self.document = document;
                     self.snapped_view = inferred_snapped_view(&self.document);
@@ -5807,16 +6778,20 @@ impl App {
                     self.publish_web_themes();
                     self.reset_workspace_runtime();
                     self.ensure_scene_decoded();
+                    self.switch_timings.record("switch_runtime", switch_phase.elapsed());
+                    switch_phase = Instant::now();
                     self.reset_background_animation();
                     self.bump();
+                    self.switch_timings.record("switch_total", switch_started.elapsed());
                     self.status = format!("Switched to workspace '{name}'.");
+                    let media_task = self.reload_live_images();
                     self.answer(
                         pending,
                         Outcome::Ok {
                             receipt: Receipt::WorkspaceSwitched { name },
                         },
                     );
-                    Task::none()
+                    media_task
                 } else {
                     // Provision a new workspace with a repo-status table so the
                     // user sees live data immediately instead of an empty screen.
@@ -5857,6 +6832,7 @@ impl App {
                                     data: canvas_widgets::WidgetData::default(),
                                 },
                             },
+                            presentation: SurfacePresentation::Standard,
                             inputs: vec![InputPort {
                                 id: "repos".into(),
                                 contract: "canvas.widget.snapshot.v1".into(),
@@ -5902,6 +6878,7 @@ impl App {
                         self.fail(pending, Failure::platform(error.to_string()));
                         return Task::none();
                     }
+                    self.plan_project_focus(&document);
                     self.start_transition();
                     self.document = document;
                     self.snapped_view = inferred_snapped_view(&self.document);
@@ -5912,17 +6889,19 @@ impl App {
                     self.reset_workspace_runtime();
                     self.ensure_scene_decoded();
                     self.bump();
+                    self.switch_timings.record("switch_total", switch_started.elapsed());
                     self.status =
                         format!("Provisioned workspace '{name}' with a repo-status table.");
                     self.emit_event(format!("workspace_provisioned {name}"));
                     Self::merge_alfalfa_projects(&mut self.catalog);
+                    let media_task = self.reload_live_images();
                     self.answer(
                         pending,
                         Outcome::Ok {
                             receipt: Receipt::WorkspaceSwitched { name },
                         },
                     );
-                    Task::none()
+                    media_task
                 }
             }
             Command::WorkspaceRead { name } => {
@@ -6175,6 +7154,8 @@ impl App {
                     height,
                     orbitable: false,
                     timeline: false,
+                    fit: SurfaceFit::Cover,
+                    corner_radius: None,
                 };
                 let Some(path) = canvas_core::video_frame_file(&source_id) else {
                     self.fail(pending, Failure::invalid("Invalid live video source id"));
@@ -6184,6 +7165,7 @@ impl App {
                     id: surface_id.clone(),
                     title: source_id.clone(),
                     content,
+                    presentation: SurfacePresentation::Standard,
                     inputs: Vec::new(),
                 };
                 if let Some(existing) = self
@@ -6234,6 +7216,7 @@ impl App {
                     content: SurfaceContent::ExternalSurface {
                         source_id: source_id.clone(),
                     },
+                    presentation: SurfacePresentation::Standard,
                     inputs: Vec::new(),
                 };
                 if let Some(existing) = self
@@ -6360,6 +7343,7 @@ impl App {
                                 id: surface_id.clone(),
                                 title,
                                 content: SurfaceContent::Widget { spec: spec.clone() },
+                                presentation: SurfacePresentation::Standard,
                                 inputs: if matches!(
                                     &spec.kind,
                                     canvas_widgets::WidgetKind::Quant { .. }
@@ -6552,6 +7536,7 @@ impl App {
                                 content: SurfaceContent::Chart {
                                     chart: chart_content,
                                 },
+                                presentation: SurfacePresentation::Standard,
                                 inputs: Vec::new(),
                             });
                         }
@@ -6654,6 +7639,97 @@ impl App {
                 }
                 Task::none()
             }
+            Command::SurfaceScene { surface_id } => {
+                let Some(surface) = self.decoded.get(&surface_id) else {
+                    self.fail(
+                        pending,
+                        Failure {
+                            code: ErrorCode::NotFound,
+                            message: format!("unknown Canvas surface: {surface_id}"),
+                        },
+                    );
+                    return Task::none();
+                };
+                let mut scene = Scene { nodes: Vec::new() };
+                let mut buttons = Vec::new();
+                #[cfg(feature = "lua-scenes")]
+                if let Some(ModuleSurface::Rendered {
+                    scene: retained,
+                    buttons: retained_buttons,
+                    ..
+                }) = self.modules.get(&surface_id)
+                {
+                    scene = retained.clone();
+                    buttons = retained_buttons.clone();
+                }
+                if scene.nodes.is_empty()
+                    && let ContentSource::Scene { scene: retained } = &surface.source
+                {
+                    scene = retained.clone();
+                }
+                let visual = self.presented_visual_theme();
+                let theme = ::canvas::lua_module::ModuleThemeTokens::from_visual(
+                    &visual,
+                    self.effective_theme(&self.document).accent(),
+                );
+                let viewport = surface
+                    .snapshot
+                    .display_logical
+                    .map(|[width, height]| [width, height])
+                    .or_else(|| {
+                        surface
+                            .snapshot
+                            .source_pixels
+                            .map(|[width, height]| [f64::from(width), f64::from(height)])
+                    })
+                    .unwrap_or([1200.0, 1800.0]);
+                self.answer(
+                    pending,
+                    Outcome::Ok {
+                        receipt: Receipt::SurfaceScene {
+                            surface_id,
+                            title: surface.snapshot.title.clone(),
+                            scene: serde_json::to_value(scene).unwrap_or_default(),
+                            buttons: serde_json::to_value(buttons).unwrap_or_default(),
+                            theme: serde_json::to_value(theme).unwrap_or_default(),
+                            viewport,
+                        },
+                    },
+                );
+                Task::none()
+            }
+            Command::ReloadModule { surface_id } => {
+                #[cfg(feature = "lua-scenes")]
+                {
+                    self.modules.remove(&surface_id);
+                    self.refresh_modules();
+                    self.bump();
+                }
+                self.answer(
+                    pending,
+                    Outcome::Ok {
+                        receipt: Receipt::ModuleReloaded { surface_id },
+                    },
+                );
+                Task::none()
+            }
+            Command::SurfaceActivate {
+                surface_id,
+                target_id,
+            } => {
+                #[cfg(feature = "lua-scenes")]
+                self.activate_module(&surface_id, &target_id);
+                self.answer(
+                    pending,
+                    Outcome::Ok {
+                        receipt: Receipt::SurfaceActivated {
+                            surface_id,
+                            target_id,
+                        },
+                    },
+                );
+                Task::none()
+            }
             Command::Screenshot { surface_id, region } => {
                 let window_id = self.windows.keys().next().copied();
                 let Some(window_id) = window_id else {
@@ -6665,7 +7741,15 @@ impl App {
                 };
                 let resolved_region = surface_id
                     .as_ref()
-                    .and_then(|id| self.snapshot().surface_bounds.get(id).copied());
+                    .and_then(|id| self.snapshot().surface_bounds.get(id).copied())
+                    // Surface bounds are desktop coordinates; the window
+                    // screenshot is window-local. Crop the same rectangle the
+                    // user sees, not a rectangle shifted by the Canvas origin.
+                    .map(|mut region| {
+                        region.x -= self.frame.x;
+                        region.y -= self.frame.y;
+                        region
+                    });
                 let capture_region = region.or(resolved_region);
                 let mut pending = Some(pending);
                 iced::window::screenshot(window_id).map(move |screenshot| {
@@ -6691,25 +7775,6 @@ impl App {
             self.notifications.remove(0);
         }
         self.bump();
-    }
-
-    fn refresh_terminal(&mut self) {
-        let mut changed = false;
-        for surface in self.decoded.values_mut() {
-            if let ContentSource::Terminal {
-                master_fd, buffer, ..
-            } = &mut surface.source
-            {
-                let data = terminal::read_fd(*master_fd);
-                if let Some(text) = String::from_utf8(data).ok().filter(|t| !t.is_empty()) {
-                    buffer.push_str(&text);
-                    changed = true;
-                }
-            }
-        }
-        if changed {
-            self.bump();
-        }
     }
 
     fn refresh_metrics(&mut self) {
@@ -6836,13 +7901,100 @@ impl App {
         let mut catalog = ::canvas::shell_launcher::Catalog::collect(&self.snapshot());
         for project in &self.catalog.projects {
             if !catalog.entries.iter().any(|e|matches!(&e.choice,::canvas::shell_launcher::Choice::Workspace{id} if id==&project.id)) {
-                catalog.entries.push(::canvas::shell_launcher::Entry{id:format!("workspace:{}",project.id),title:project.name.clone(),detail:"WORKSPACE · available".into(),available:true,choice: ::canvas::shell_launcher::Choice::Workspace{id:project.id.clone()}});
+                catalog.entries.push(::canvas::shell_launcher::Entry::new(
+                    format!("workspace:{}", project.id),
+                    project.name.clone(),
+                    "WORKSPACE · available",
+                    true,
+                    ::canvas::shell_launcher::Choice::Workspace { id: project.id.clone() },
+                ));
             }
         }
+        let composed = composed_modules();
+        let mut claimed = std::collections::BTreeSet::new();
+        for app in ::canvas::spore_catalog::scan() {
+            if catalog
+                .entries
+                .iter()
+                .any(|entry| entry.id == format!("app:{}", app.id))
+            {
+                continue;
+            }
+            // An app is an app: the Spore's name, not the title of whichever
+            // module happened to render one of its panels. A list of panel titles
+            // reads as a list of internals, which is what it is.
+            let module = app
+                .canvas_module
+                .clone()
+                .filter(|module| composed.iter().any(|(id, _)| id == module));
+            // The Terminal app is a terminal: a pty and a shell, which the host
+            // can do today. Pointing it at a workspace that does not exist would
+            // make the most basic app the least launchable one.
+            let terminal = app.name.eq_ignore_ascii_case("terminal");
+            if let Some(module) = &module {
+                claimed.insert(module.clone());
+            }
+            let available = terminal
+                || module.is_some()
+                || self
+                    .snapshot()
+                    .workspaces
+                    .iter()
+                    .any(|workspace| workspace == &app.workspace);
+            let badge = app.badge.clone().unwrap_or_else(|| {
+                app.name
+                    .chars()
+                    .next()
+                    .map(|first| first.to_uppercase().to_string())
+                    .unwrap_or_default()
+            });
+            let detail = match (&module, app.canvas_module.is_some()) {
+                (Some(_), _) => format!("APP · {} · {}", app.version, app.summary),
+                (None, true) => format!("APP · {} · UI not composed", app.version),
+                (None, false) => format!("APP · {} · needs its workspace", app.version),
+            };
+            let choice = if terminal {
+                ::canvas::shell_launcher::Choice::Terminal {
+                    shell: std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into()),
+                }
+            } else if let Some(module) = module {
+                ::canvas::shell_launcher::Choice::Spore { module }
+            } else {
+                ::canvas::shell_launcher::Choice::Workspace { id: app.workspace }
+            };
+            let entry = ::canvas::shell_launcher::Entry::new(
+                format!("app:{}", app.id),
+                app.name,
+                detail,
+                available,
+                choice,
+            );
+            catalog.entries.push(match app.tint {
+                Some(tint) => entry.badged(badge, tint),
+                None => entry,
+            });
+        }
+        // A composed Lua UI is an app: the Spore's own entry in the launcher,
+        // without a workspace to install first. These live in the runtime
+        // modules directory, which is where composition writes them.
+        // Unclaimed UIs are panels, not apps, and a launcher that lists them is a
+        // launcher that offers "Approve reply" as if it were a product. They stay
+        // reachable by name through open_widget.
+        let _ = &claimed;
+        // Apps first, then windows, then workspaces, then native applications.
+        // Spotlight's promise is that typing an app's name opens the app, which
+        // cannot hold if nineteen native binaries sort above it alphabetically.
+        let rank = |entry: &::canvas::shell_launcher::Entry| match &entry.choice {
+            ::canvas::shell_launcher::Choice::Spore { .. }
+            | ::canvas::shell_launcher::Choice::Terminal { .. } => 0,
+            ::canvas::shell_launcher::Choice::Surface { .. } => 1,
+            ::canvas::shell_launcher::Choice::Workspace { .. } => 2,
+            ::canvas::shell_launcher::Choice::Application { .. } => 3,
+        };
         catalog.entries.sort_by(|a, b| {
-            a.title
-                .to_lowercase()
-                .cmp(&b.title.to_lowercase())
+            rank(a)
+                .cmp(&rank(b))
+                .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
                 .then_with(|| a.id.cmp(&b.id))
         });
         catalog
@@ -7009,6 +8161,28 @@ impl App {
         }
     }
 
+    fn surface_screen_bounds_for_target(
+        &self,
+        surface_id: &str,
+        target: NormalizedRect,
+    ) -> Option<Rect> {
+        let animated = self.presented_bounds(surface_id, target);
+        let shell_height = self.shell_bar_height_for(self.frame);
+        let content_frame = self.shell_content_frame(self.frame);
+        let local = self.presented_surface_geometry(
+            surface_id,
+            NormalizedRect {
+                x: animated[0],
+                y: animated[1],
+                width: animated[2],
+                height: animated[3],
+            },
+            content_frame,
+            shell_height,
+        );
+        logical_to_screen_rect(local, self.frame)
+    }
+
     fn surface_screen_bounds(&self, surface_id: &str) -> Option<Rect> {
         if self.minimized_surfaces.contains(surface_id) {
             return None;
@@ -7018,27 +8192,10 @@ impl App {
                 let placement = placements
                     .iter()
                     .find(|placement| placement.surface_id == surface_id)?;
-                let target = if self.maximized_surfaces.contains(surface_id) {
-                    NormalizedRect {
-                        x: 0.0,
-                        y: 0.0,
-                        width: 1.0,
-                        height: 1.0,
-                    }
-                } else {
-                    placement.bounds
-                };
-                let animated = self.presented_bounds(surface_id, target);
-                visible_surface_bounds(
-                    NormalizedRect {
-                        x: animated[0],
-                        y: animated[1],
-                        width: animated[2],
-                        height: animated[3],
-                    },
-                    self.frame,
-                    self.document.chrome,
-                )
+                let target = self
+                    .maximized_bounds_for(surface_id)
+                    .unwrap_or(placement.bounds);
+                return self.surface_screen_bounds_for_target(surface_id, target);
             }
             layout => layout_surface_bounds(
                 layout,
@@ -7133,6 +8290,35 @@ impl App {
             self.bump();
         }
 
+        // A click belongs to the module view under it before it means anything to
+        // the window manager: a view that wants a press has to get the press.
+        #[cfg(feature = "lua-scenes")]
+        match &event {
+            Event::ButtonPressed(Button::Left) => {
+                if let Some(position) = self.cursor {
+                    self.module_pointer(position, ::canvas::lua_module::PointerPhase::Press);
+                    let surfaces = self.interaction_surfaces();
+                    if self.handle_spore_pointer("press", position, &surfaces) {
+                        self.primary_pointer_down = true;
+                        self.spore_pointer_down = true;
+                        return Task::none();
+                    }
+                }
+            }
+            Event::ButtonReleased(Button::Left) => {
+                if let Some(position) = self.cursor {
+                    self.module_pointer(position, ::canvas::lua_module::PointerPhase::Release);
+                    let surfaces = self.interaction_surfaces();
+                    if self.handle_spore_pointer("release", position, &surfaces) {
+                        self.primary_pointer_down = false;
+                        self.spore_pointer_down = false;
+                        return Task::none();
+                    }
+                }
+            }
+            _ => {}
+        }
+
         let phase = match event {
             Event::CursorMoved { position } => {
                 self.cursor = Some(LogicalPoint {
@@ -7140,6 +8326,19 @@ impl App {
                     y: f64::from(position.y) + offset.y,
                 });
                 self.cursor_window = Some(window);
+                #[cfg(feature = "lua-scenes")]
+                if !self.primary_pointer_down
+                    && let Some(cursor) = self.cursor
+                {
+                    self.module_hover(cursor);
+                }
+                if let Some(cursor) = self.cursor {
+                    let surfaces = self.interaction_surfaces();
+                    self.handle_spore_pointer("move", cursor, &surfaces);
+                }
+                if self.spore_pointer_down {
+                    return Task::none();
+                }
                 self.primary_pointer_down.then_some(PointerPhase::Move)
             }
             Event::ButtonPressed(Button::Left) => {
@@ -7151,6 +8350,16 @@ impl App {
                 Some(PointerPhase::Release)
             }
             Event::CursorLeft => {
+                #[cfg(feature = "lua-scenes")]
+                self.clear_module_hover();
+                if let Some(cursor) = self.cursor {
+                    let surfaces = self.interaction_surfaces();
+                    self.handle_spore_pointer("leave", cursor, &surfaces);
+                }
+                if self.spore_pointer_down {
+                    self.spore_pointer_down = false;
+                    self.primary_pointer_down = false;
+                }
                 if self.cursor_window != Some(window) {
                     None
                 } else if self.primary_pointer_down {
@@ -7215,32 +8424,37 @@ impl App {
         let (Some(phase), Some(position)) = (phase, self.cursor) else {
             if let Event::WheelScrolled { delta } = event
                 && let Some(position) = self.cursor
-                && let Ok(Some(target)) = hit_test(
-                    &surfaces,
-                    position,
-                    SURFACE_RESIZE_HANDLE_SIZE,
-                    f64::from(self.window_chrome().titlebar_height),
-                )
-                && let Some(decoded) = self.decoded.get(&target.surface_id)
-                && let ContentSource::ExternalSurface { source_id } = &decoded.source
-                && let Some(geometry) = surfaces.iter().find(|s| s.surface_id == target.surface_id)
             {
                 let (dx, dy) = match delta {
                     iced::mouse::ScrollDelta::Lines { x, y } => (x * 40.0, y * 40.0),
                     iced::mouse::ScrollDelta::Pixels { x, y } => (x, y),
                 };
-                let x = ((position.x - geometry.bounds.x) / geometry.bounds.width).clamp(0.0, 1.0)
-                    as f32;
-                let y = ((position.y - geometry.bounds.y) / geometry.bounds.height).clamp(0.0, 1.0)
-                    as f32;
-                if let Err(error) = self.external_surfaces.send_scroll(
-                    source_id,
-                    x,
-                    y,
-                    dx.clamp(-4096.0, 4096.0),
-                    dy.clamp(-4096.0, 4096.0),
-                ) {
-                    self.status = format!("Canvas external scroll failed: {error}");
+                if self.handle_spore_scroll(position, &surfaces, dx, dy) {
+                    return Task::none();
+                }
+                if let Ok(Some(target)) = hit_test(
+                    &surfaces,
+                    position,
+                    SURFACE_RESIZE_HANDLE_SIZE,
+                    f64::from(self.window_chrome().titlebar_height),
+                ) && let Some(decoded) = self.decoded.get(&target.surface_id)
+                    && let ContentSource::ExternalSurface { source_id } = &decoded.source
+                    && let Some(geometry) =
+                        surfaces.iter().find(|s| s.surface_id == target.surface_id)
+                {
+                    let x = ((position.x - geometry.bounds.x) / geometry.bounds.width)
+                        .clamp(0.0, 1.0) as f32;
+                    let y = ((position.y - geometry.bounds.y) / geometry.bounds.height)
+                        .clamp(0.0, 1.0) as f32;
+                    if let Err(error) = self.external_surfaces.send_scroll(
+                        source_id,
+                        x,
+                        y,
+                        dx.clamp(-4096.0, 4096.0),
+                        dy.clamp(-4096.0, 4096.0),
+                    ) {
+                        self.status = format!("Canvas external scroll failed: {error}");
+                    }
                 }
             }
             return Task::none();
@@ -7495,14 +8709,13 @@ impl App {
                 })
                 .collect();
         };
-        let shell_height = self
-            .overlay_on_viewport(self.overlays.fpl_mark, self.frame)
-            .then_some(::canvas::DESKTOP_BAR_HEIGHT)
-            .unwrap_or_default();
-        let content_frame = Rect {
-            height: self.frame.height.saturating_sub(shell_height).max(1),
-            ..self.frame
-        };
+        let viewport = self
+            .cursor_window
+            .and_then(|window| self.windows.get(&window))
+            .copied()
+            .unwrap_or(self.frame);
+        let shell_height = self.shell_bar_height_for(viewport);
+        let content_frame = self.shell_content_frame(self.frame);
         placements
             .iter()
             .filter(|placement| !self.minimized_surfaces.contains(&placement.surface_id))
@@ -7510,16 +8723,8 @@ impl App {
                 surface_id: placement.surface_id.clone(),
                 bounds: self.presented_surface_geometry(
                     &placement.surface_id,
-                    if self.maximized_surfaces.contains(&placement.surface_id) {
-                        NormalizedRect {
-                            x: 0.0,
-                            y: 0.0,
-                            width: 1.0,
-                            height: 1.0,
-                        }
-                    } else {
-                        placement.bounds
-                    },
+                    self.maximized_bounds_for(&placement.surface_id)
+                        .unwrap_or(placement.bounds),
                     content_frame,
                     shell_height,
                 ),
@@ -7551,7 +8756,45 @@ impl App {
             self.document.chrome,
         );
         bounds.y += f64::from(shell_height);
-        bounds
+        // Maximize is the operator asking for the whole usable display. Keep
+        // letterboxing inside that window for a Fit source, but never shrink
+        // the window itself back to the source aspect.
+        if self.maximized_surfaces.contains(surface_id) {
+            return bounds;
+        }
+        let chrome = self.window_chrome();
+        let titlebar = if self.document.chrome.title == SurfaceTitleMode::Hidden
+            || self.surface_presentation(surface_id) != SurfacePresentation::Standard
+            || matches!(
+                self.widget_chrome(surface_id),
+                Some(
+                    canvas_widgets::WidgetChrome::Frameless
+                        | canvas_widgets::WidgetChrome::Integrated
+                )
+            ) {
+            0.0
+        } else {
+            f64::from(chrome.titlebar_height)
+        };
+        let aspect = self
+            .decoded
+            .get(surface_id)
+            .and_then(|surface| match &surface.source {
+                ContentSource::LiveImage {
+                    fit: SurfaceFit::Fit,
+                    ..
+                } if surface.source_pixels[0] > 1 && surface.source_pixels[1] > 1 => {
+                    Some(surface.source_pixels[0] as f32 / surface.source_pixels[1] as f32)
+                }
+                ContentSource::LiveVideo {
+                    fit: SurfaceFit::Fit,
+                    width,
+                    height,
+                    ..
+                } if *width > 0 && *height > 0 => Some(*width as f32 / *height as f32),
+                _ => None,
+            });
+        shrink_wrap_visible_bounds(bounds, aspect, titlebar, f64::from(chrome.border_width))
     }
 
     fn handle_external_surface_pointer(
@@ -7633,6 +8876,120 @@ impl App {
         true
     }
 
+    /// The producer owning a GPU lease under the pointer, with module-local
+    /// normalized coordinates. Canvas owns the hit test and the window
+    /// geometry; the producer only ever sees the normalized event.
+    fn spore_input_target(
+        &self,
+        position: LogicalPoint,
+        surfaces: &[SurfaceGeometry],
+    ) -> Option<(String, f32, f32)> {
+        let Ok(Some(target)) = hit_test(
+            surfaces,
+            position,
+            SURFACE_RESIZE_HANDLE_SIZE,
+            f64::from(self.window_chrome().titlebar_height),
+        ) else {
+            return None;
+        };
+        if !matches!(target.region, HitRegion::Body | HitRegion::TopBar) {
+            return None;
+        }
+        let presented = self.spores.get(&target.surface_id)?;
+        if !matches!(presented.present, soil_scene::Present::GpuLease(_)) {
+            return None;
+        }
+        let geometry = surfaces
+            .iter()
+            .find(|surface| surface.surface_id == target.surface_id)?;
+        if geometry.bounds.width <= 0.0 || geometry.bounds.height <= 0.0 {
+            return None;
+        }
+        let x = ((position.x - geometry.bounds.x) / geometry.bounds.width).clamp(0.0, 1.0) as f32;
+        let y = ((position.y - geometry.bounds.y) / geometry.bounds.height).clamp(0.0, 1.0) as f32;
+        Some((target.surface_id, x, y))
+    }
+
+    fn handle_spore_pointer(
+        &mut self,
+        phase: &str,
+        position: LogicalPoint,
+        surfaces: &[SurfaceGeometry],
+    ) -> bool {
+        let Some((surface_id, x, y)) = self.spore_input_target(position, surfaces) else {
+            return false;
+        };
+        if phase == "press" {
+            self.apply_interaction_intents(vec![
+                InteractionIntent::Focus {
+                    surface_id: surface_id.clone(),
+                },
+                InteractionIntent::PromoteToFront {
+                    surface_id: surface_id.clone(),
+                },
+            ]);
+        }
+        let phase = match phase {
+            "press" => soil_input::PointerPhase::Press,
+            "release" => soil_input::PointerPhase::Release,
+            "leave" => soil_input::PointerPhase::Leave,
+            "enter" => soil_input::PointerPhase::Enter,
+            "cancel" => soil_input::PointerPhase::Cancel,
+            _ => soil_input::PointerPhase::Move,
+        };
+        let event = soil_input::InputEvent::Pointer(soil_input::PointerEvent {
+            phase,
+            x,
+            y,
+            pointer_id: 1,
+            button: Some(soil_input::PointerButton::Primary),
+            modifiers: soil_input::Modifiers {
+                shift: self.keyboard_modifiers.shift(),
+                control: self.keyboard_modifiers.control(),
+                alt: self.keyboard_modifiers.alt(),
+                meta: self.keyboard_modifiers.logo(),
+            },
+            at_ms: Some(now_unix_ms()),
+        });
+        let message =
+            serde_json::to_value(event).unwrap_or_else(|_| serde_json::json!({"kind": "pointer"}));
+        if let Err(error) = crate::spore_socket::send_input(&surface_id, message) {
+            self.status = format!("Canvas spore pointer failed: {error}");
+        }
+        true
+    }
+
+    fn handle_spore_scroll(
+        &mut self,
+        position: LogicalPoint,
+        surfaces: &[SurfaceGeometry],
+        dx: f32,
+        dy: f32,
+    ) -> bool {
+        let Some((surface_id, x, y)) = self.spore_input_target(position, surfaces) else {
+            return false;
+        };
+        let event = soil_input::InputEvent::Scroll(soil_input::ScrollEvent {
+            x,
+            y,
+            dx: dx.clamp(-4096.0, 4096.0),
+            dy: dy.clamp(-4096.0, 4096.0),
+            modifiers: soil_input::Modifiers {
+                shift: self.keyboard_modifiers.shift(),
+                control: self.keyboard_modifiers.control(),
+                alt: self.keyboard_modifiers.alt(),
+                meta: self.keyboard_modifiers.logo(),
+            },
+            at_ms: Some(now_unix_ms()),
+        });
+        let message =
+            serde_json::to_value(event).unwrap_or_else(|_| serde_json::json!({"kind": "scroll"}));
+        if let Err(error) = crate::spore_socket::send_input(&surface_id, message) {
+            self.status = format!("Canvas spore scroll failed: {error}");
+        }
+        true
+    }
+
     fn widget_chrome(&self, surface_id: &str) -> Option<canvas_widgets::WidgetChrome> {
         let surface = self.decoded.get(surface_id)?;
         match &surface.source {
@@ -7663,12 +9020,153 @@ impl App {
         true
     }
 
-    /// Everything a window control does, shared by the chrome hit test and the
-    /// right-click menu so both produce exactly one behaviour per action.
+    fn surface_presentation(&self, surface_id: &str) -> SurfacePresentation {
+        self.document
+            .surfaces
+            .iter()
+            .find(|surface| surface.id == surface_id)
+            .map(|surface| surface.presentation)
+            .unwrap_or_default()
+    }
+
+    /// The normalized bounds a maximized surface is pinned to. The explicit
+    /// span-all action stores `0,0,1,1`; ordinary maximize stores one physical
+    /// display's usable rectangle.
+    fn maximized_bounds_for(&self, surface_id: &str) -> Option<NormalizedRect> {
+        self.maximized_bounds.get(surface_id).copied().or_else(|| {
+            self.maximized_surfaces
+                .contains(surface_id)
+                .then_some(NormalizedRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1.0,
+                    height: 1.0,
+                })
+        })
+    }
+
+    /// The window currently showing a display, or the display itself when the
+    /// host windows have not settled (startup and unit tests).
+    fn viewport_for_display(&self, display: &DisplayInfo) -> Rect {
+        let center = (
+            f64::from(display.frame.x) + f64::from(display.frame.width) / 2.0,
+            f64::from(display.frame.y) + f64::from(display.frame.height) / 2.0,
+        );
+        self.windows
+            .values()
+            .copied()
+            .find(|viewport| {
+                center.0 >= f64::from(viewport.x)
+                    && center.0 < f64::from(viewport.x) + f64::from(viewport.width)
+                    && center.1 >= f64::from(viewport.y)
+                    && center.1 < f64::from(viewport.y) + f64::from(viewport.height)
+            })
+            .unwrap_or(display.usable_frame())
+    }
+
+    /// The display a surface/window currently belongs to: the largest
+    /// intersection wins, and an exact tie follows the pointer, then the
+    /// focused surface, then the primary display. Display identity never leaks
+    /// into the layout; the result is converted straight back to shared
+    /// virtual-desktop coordinates.
+    fn display_for_bounds(&self, bounds: Option<Rect>) -> Option<&DisplayInfo> {
+        let bounds = bounds?;
+        let mut scored = self
+            .displays
+            .iter()
+            .map(|display| (intersection_area(bounds, display.frame), display))
+            .collect::<Vec<_>>();
+        scored.sort_by_key(|(area, _)| std::cmp::Reverse(*area));
+        let best = scored.first().map(|(area, _)| *area).unwrap_or(0);
+        let mut tied = scored
+            .into_iter()
+            .take_while(|(area, _)| *area == best)
+            .map(|(_, display)| display)
+            .collect::<Vec<_>>();
+        if tied.len() <= 1 {
+            return tied.pop();
+        }
+        if let Some(pointer) = self.cursor
+            && let Some(display) = tied
+                .iter()
+                .copied()
+                .find(|display| point_in_rect(pointer.x, pointer.y, display.usable_frame()))
+        {
+            return Some(display);
+        }
+        if let Some(focused) = self.document.focused_surface_id.as_deref()
+            && let Some(focused_bounds) = self.surface_screen_bounds(focused)
+            && let Some(display) = tied
+                .iter()
+                .copied()
+                .find(|display| intersection_area(focused_bounds, display.frame) > 0)
+        {
+            return Some(display);
+        }
+        tied.iter()
+            .copied()
+            .find(|display| display.primary)
+            .or_else(|| tied.first().copied())
+    }
+
+    /// Choose the normalized target for a local maximize. The current
+    /// placement is used only to decide which physical display the window is
+    /// on; the target itself is the display's usable (Dock/menu-bar respecting)
+    /// rectangle in shared virtual-desktop coordinates.
+    fn maximize_target_for_surface(&self, surface_id: &str) -> Option<NormalizedRect> {
+        let Layout::Canvas { placements } = self.document.active_layout() else {
+            return None;
+        };
+        let placement = placements
+            .iter()
+            .find(|placement| placement.surface_id == surface_id)?;
+        let current = self.surface_screen_bounds_for_target(surface_id, placement.bounds)?;
+        let display = self.display_for_bounds(Some(current))?;
+        let usable = intersection_rect(display.usable_frame(), self.frame)?;
+        // Reserve this display's shell bar and dock, not the wall's. A
+        // maximized surface on the portrait monitor must stop above the dock
+        // drawn in that monitor's own native window.
+        let shell_top = self.shell_bar_height_for(display.frame);
+        let shell_bottom = self.shell_dock_height_for(display.frame);
+        let content_height = usable
+            .height
+            .saturating_sub(shell_top)
+            .saturating_sub(shell_bottom)
+            .max(1);
+        let local = LogicalRect {
+            x: f64::from(usable.x - self.frame.x),
+            y: f64::from(usable.y - self.frame.y) + f64::from(shell_top),
+            width: f64::from(usable.width),
+            height: f64::from(content_height),
+        };
+        // The inverse owns the shell subtraction; pass the full frame here.
+        let mut target = normalize_visible_surface_bounds_with_shell_insets(
+            local,
+            self.frame,
+            self.document.chrome,
+            shell_top,
+            shell_bottom,
+        );
+        // The general inverse clamps normalized extents to 1.0 because a
+        // pointer drag must stay inside the workspace. A maximize target is
+        // deliberately allowed to reach past the chrome padding so a portrait
+        // display's full usable height is still fillable.
+        let content_frame = self.shell_content_frame(self.frame);
+        let (_, inner_width, inner_height, gap_inset) =
+            surface_layout_metrics(content_frame, self.document.chrome);
+        target.width = ((f64::from(usable.width) + gap_inset * 2.0) / inner_width) as f32;
+        target.height = ((f64::from(content_height) + gap_inset * 2.0) / inner_height) as f32;
+        Some(target)
+    }
+
+    /// Close, minimize or maximize one surface.
+    ///
+    /// Shared by the chrome's own buttons and by the compositor's hit test: two
+    /// ways to ask for the same thing must not drift into two behaviours.
     fn apply_window_action(&mut self, surface_id: &str, action: WindowAction) {
-        let surface_id = surface_id.to_owned();
         self.desktop_press = None;
         self.desktop_focused = false;
+        let surface_id = surface_id.to_owned();
         match action {
             WindowAction::Close => {
                 if self.document.surfaces.iter().any(|s| s.id == surface_id) {
@@ -7680,6 +9178,7 @@ impl App {
                     self.shared_views.remove(&surface_id);
                     self.minimized_surfaces.remove(&surface_id);
                     self.maximized_surfaces.remove(&surface_id);
+                    self.maximized_bounds.remove(&surface_id);
                     self.rebuild_stack();
                     if self.document.focused_surface_id.as_ref() == Some(&surface_id) {
                         self.document.focused_surface_id =
@@ -7698,15 +9197,79 @@ impl App {
             WindowAction::Maximize => {
                 self.start_transition();
                 self.status = if self.maximized_surfaces.remove(&surface_id) {
+                    self.maximized_bounds.remove(&surface_id);
+                    format!("Restored {surface_id}.")
+                } else {
+                    let target =
+                        self.maximize_target_for_surface(&surface_id)
+                            .unwrap_or(NormalizedRect {
+                                x: 0.0,
+                                y: 0.0,
+                                width: 1.0,
+                                height: 1.0,
+                            });
+                    self.maximized_surfaces.clear();
+                    self.maximized_bounds.clear();
+                    self.maximized_surfaces.insert(surface_id.clone());
+                    self.maximized_bounds.insert(surface_id.clone(), target);
+                    format!(
+                        "Maximized {surface_id} on {}.",
+                        self.display_for_bounds(self.surface_screen_bounds(&surface_id))
+                            .map(|display| display.name.as_str())
+                            .unwrap_or("this display")
+                    )
+                };
+                self.bump();
+            }
+            WindowAction::SpanAll => {
+                self.start_transition();
+                self.status = if self.maximized_surfaces.contains(&surface_id)
+                    && self.maximized_bounds.get(&surface_id)
+                        == Some(&NormalizedRect {
+                            x: 0.0,
+                            y: 0.0,
+                            width: 1.0,
+                            height: 1.0,
+                        }) {
+                    self.maximized_surfaces.remove(&surface_id);
+                    self.maximized_bounds.remove(&surface_id);
                     format!("Restored {surface_id}.")
                 } else {
                     self.maximized_surfaces.clear();
+                    self.maximized_bounds.clear();
                     self.maximized_surfaces.insert(surface_id.clone());
-                    format!("Maximized {surface_id}.")
+                    self.maximized_bounds.insert(
+                        surface_id.clone(),
+                        NormalizedRect {
+                            x: 0.0,
+                            y: 0.0,
+                            width: 1.0,
+                            height: 1.0,
+                        },
+                    );
+                    format!("Spanned {surface_id} across the selected displays.")
                 };
                 self.bump();
             }
         }
+    }
+
+    /// The first of `base`, `base2`, `base3`… that no surface is using.
+    fn free_surface_id(&self, base: &str) -> String {
+        let taken = |id: &str| {
+            self.document
+                .surfaces
+                .iter()
+                .any(|surface| surface.id == id)
+                || self.decoded.contains_key(id)
+        };
+        if !taken(base) {
+            return base.to_owned();
+        }
+        (2..)
+            .map(|n| format!("{base}{n}"))
+            .find(|id| !taken(id))
+            .expect("an unused surface id exists")
     }
 
     fn hit_test_surface_control(&self) -> Option<(String, WindowAction)> {
@@ -7718,17 +9281,13 @@ impl App {
         // here shifted every hit by the window offset, which is why a click on a
         // traffic light landed on nothing.
         let position = self.cursor?;
-        // Surfaces are laid out in the *content* frame; the desktop bar is not
-        // part of it. Measuring controls against the full frame offsets every
-        // hit by the bar's height, which is why the traffic lights did nothing.
-        let shell_height = self
-            .overlay_on_viewport(self.overlays.fpl_mark, self.frame)
-            .then_some(::canvas::DESKTOP_BAR_HEIGHT)
-            .unwrap_or_default();
-        let frame = Rect {
-            height: self.frame.height.saturating_sub(shell_height).max(1),
-            ..self.frame
-        };
+        let viewport = self
+            .cursor_window
+            .and_then(|window| self.windows.get(&window))
+            .copied()
+            .unwrap_or(self.frame);
+        let shell_height = self.shell_bar_height_for(viewport);
+        let content_frame = self.shell_content_frame(self.frame);
         let titlebar_height = f64::from(self.window_chrome().titlebar_height);
         let Layout::Canvas { placements } = self.document.active_layout() else {
             return None;
@@ -7741,32 +9300,23 @@ impl App {
             ))
         });
         for placement in placements {
-            // A surface that draws a title bar owns clickable controls. Only the
-            // two chromes that draw *no* title bar opt out; `Integrated` used to
-            // be skipped here while still drawing traffic lights, which is a
-            // control that looks pressable and is not.
-            if matches!(
-                self.widget_chrome(&placement.surface_id),
-                Some(
-                    canvas_widgets::WidgetChrome::DragOnly
-                        | canvas_widgets::WidgetChrome::Frameless
+            if self.surface_presentation(&placement.surface_id) != SurfacePresentation::Standard
+                || matches!(
+                    self.widget_chrome(&placement.surface_id),
+                    Some(
+                        canvas_widgets::WidgetChrome::DragOnly
+                            | canvas_widgets::WidgetChrome::Frameless
+                    )
                 )
-            ) {
+            {
                 continue;
             }
-            let bounds = visible_surface_bounds(
-                if self.maximized_surfaces.contains(&placement.surface_id) {
-                    NormalizedRect {
-                        x: 0.0,
-                        y: 0.0,
-                        width: 1.0,
-                        height: 1.0,
-                    }
-                } else {
-                    placement.bounds
-                },
-                frame,
-                self.document.chrome,
+            let bounds = self.presented_surface_geometry(
+                &placement.surface_id,
+                self.maximized_bounds_for(&placement.surface_id)
+                    .unwrap_or(placement.bounds),
+                content_frame,
+                shell_height,
             );
             // Drawing places every surface below the desktop bar; hit-testing
             // has to add the same offset or the traffic lights are 44px above
@@ -7857,10 +9407,7 @@ impl App {
                 InteractionIntent::SetBounds { surface_id, bounds } => {
                     let frame = self.frame;
                     let chrome = self.document.chrome;
-                    let shell_height = self
-                        .overlay_on_viewport(self.overlays.fpl_mark, self.frame)
-                        .then_some(::canvas::DESKTOP_BAR_HEIGHT)
-                        .unwrap_or_default();
+                    let shell_height = self.shell_bar_height_for(self.frame);
                     let Layout::Canvas { placements } = self.document.active_layout_mut() else {
                         continue;
                     };
@@ -7921,6 +9468,8 @@ impl App {
         }
         #[cfg(feature = "lua-scenes")]
         self.refresh_desktop_bar(false);
+        #[cfg(feature = "lua-scenes")]
+        self.refresh_window_chrome(false);
         self.runtime_revision = self.runtime_revision.saturating_add(1);
         // Every document change lands here, which is the only place that sees
         // all of them: applying a board, switching project and paging all
@@ -8163,6 +9712,9 @@ impl App {
             .apply_patch(&patch, &self.catalog)
             .map_err(|error| Failure::invalid(error.to_string()))?;
         self.ensure_background_available(&next)?;
+        // Background edits are workspace changes too: commit atomically, but
+        // cross-fade the previous ground instead of hard-flipping it.
+        self.start_transition();
         self.document = next;
         self.reset_background_animation();
         self.bump();
@@ -8292,16 +9844,37 @@ impl App {
                             &decoded.source,
                             ContentSource::DataViz { chart: decoded_chart } if decoded_chart == chart
                         ),
-                        SurfaceContent::Scene { scene } => matches!(
-                            &decoded.source,
-                            ContentSource::Scene { scene: decoded_scene } if decoded_scene == scene
-                        ),
-                        SurfaceContent::LiveImage { source_id } => matches!(
+                        // A Spore owns its surface's pixels. Re-applying a
+                        // workspace patch (layout, focus, placement) rewrites
+                        // the document's *placeholder* scene — the empty one
+                        // `open_spore_surface` created before the producer
+                        // presented. Comparing that placeholder to the runtime
+                        // source discarded every live Spore surface on the
+                        // next layout change, which is exactly the "producer
+                        // frame loss on dynamic layout" defect. Identity for a
+                        // Spore surface is its id and its live presenter, not
+                        // the document scene the host synthesized for it.
+                        SurfaceContent::Scene { scene } => match &decoded.source {
+                            ContentSource::Spore => true,
+                            ContentSource::Scene { scene: decoded_scene } => {
+                                decoded_scene == scene
+                            }
+                            _ => false,
+                        },
+                        SurfaceContent::LiveImage {
+                            source_id,
+                            fit,
+                            corner_radius,
+                        } => matches!(
                             &decoded.source,
                             ContentSource::LiveImage {
                                 source_id: decoded_source_id,
+                                fit: decoded_fit,
+                                corner_radius: decoded_corner,
                                 ..
                             } if decoded_source_id == source_id
+                                && decoded_fit == fit
+                                && decoded_corner == corner_radius
                         ),
                         SurfaceContent::LiveVideo {
                             source_id,
@@ -8309,6 +9882,8 @@ impl App {
                             height,
                             orbitable,
                             timeline,
+                            fit,
+                            corner_radius,
                         } => matches!(
                             &decoded.source,
                             ContentSource::LiveVideo {
@@ -8317,12 +9892,16 @@ impl App {
                                 height: decoded_height,
                                 orbitable: decoded_orbitable,
                                 timeline: decoded_timeline,
+                                fit: decoded_fit,
+                                corner_radius: decoded_corner,
                                 ..
                             } if decoded_source_id == source_id
                                 && decoded_width == width
                                 && decoded_height == height
                                 && decoded_orbitable == orbitable
                                 && decoded_timeline == timeline
+                                && decoded_fit == fit
+                                && decoded_corner == corner_radius
                         ),
                         // Identity is the target, never the draft: the draft is
                         // runtime state the document does not carry, so
@@ -8663,15 +10242,24 @@ impl App {
         let Some(root) = canvas_core::runtime_root() else {
             return;
         };
-        let placed = visible_surface_ids(self.document.active_layout());
+        // A hidden Canvas has no visible decoder. Publishing an empty set
+        // suspends producers instead of letting a covered wall keep decoding.
+        let placed = if self.canvas_visible {
+            visible_surface_ids(self.document.active_layout())
+        } else {
+            Vec::new()
+        };
         let mut wanted: Vec<&str> = self
             .document
             .surfaces
             .iter()
-            .filter(|surface| placed.iter().any(|id| id == &surface.id))
+            .filter(|surface| {
+                placed.iter().any(|id| id == &surface.id)
+                    && !self.minimized_surfaces.contains(&surface.id)
+            })
             .filter_map(|surface| match &surface.content {
                 SurfaceContent::LiveVideo { source_id, .. } => Some(source_id.as_str()),
-                SurfaceContent::LiveImage { source_id } => Some(source_id.as_str()),
+                SurfaceContent::LiveImage { source_id, .. } => Some(source_id.as_str()),
                 _ => None,
             })
             .collect();
@@ -8745,6 +10333,15 @@ impl App {
             if !canvas_core::is_safe_frame_id(project_id) {
                 continue;
             }
+            // A workspace retained for an Alfalfa project that this catalog no
+            // longer names is still useful when the catalog returns. It has no
+            // resolvable theme yet, so skip its derived snapshot instead of
+            // turning a later project's absence into a boot failure.
+            if self.selected_theme_pack(project_id).is_none()
+                && document.resolved_theme(&self.catalog).is_err()
+            {
+                continue;
+            }
             let visual = self.effective_visual_theme(document);
             let chart_colors = canvas_widgets::live::series_colors(&visual)
                 .into_iter()
@@ -8810,7 +10407,24 @@ impl App {
     }
 
     fn ensure_scene_decoded(&mut self) {
+        // A project switch hydrates only what the incoming active layout can
+        // show. Parked surfaces stay in the document with their layout and
+        // bindings; they decode when a page or focus makes them visible, so a
+        // cold switch does not pay for a wall the person is not looking at.
+        let focus_hydration = match self.focus_hydration.take() {
+            Some((token, project_id, wanted)) if self.project_focus.accepts(token, &project_id) => {
+                Some(wanted)
+            }
+            Some(_) => return,
+            None => None,
+        };
         for surface in &self.document.surfaces {
+            if focus_hydration
+                .as_ref()
+                .is_some_and(|wanted| !wanted.contains(&surface.id))
+            {
+                continue;
+            }
             if self.decoded.contains_key(&surface.id) {
                 continue;
             }
@@ -8852,7 +10466,11 @@ impl App {
                         active_task: None,
                     },
                 ),
-                SurfaceContent::LiveImage { source_id } => {
+                SurfaceContent::LiveImage {
+                    source_id,
+                    fit,
+                    corner_radius,
+                } => {
                     let Some(root) = ::canvas::runtime_config::root() else {
                         continue;
                     };
@@ -8864,6 +10482,8 @@ impl App {
                         ContentSource::LiveImage {
                             source_id: source_id.clone(),
                             path,
+                            fit: *fit,
+                            corner_radius: *corner_radius,
                             seen: None,
                         },
                     )
@@ -8874,6 +10494,8 @@ impl App {
                     height,
                     orbitable,
                     timeline,
+                    fit,
+                    corner_radius,
                 } => {
                     let Some(path) = canvas_core::video_frame_file(source_id) else {
                         continue;
@@ -8887,6 +10509,8 @@ impl App {
                             height: *height,
                             orbitable: *orbitable,
                             timeline: *timeline,
+                            fit: *fit,
+                            corner_radius: *corner_radius,
                             seen: None,
                         },
                     )
@@ -8897,6 +10521,27 @@ impl App {
                         source_id: source_id.clone(),
                     },
                 ),
+                // A GPU lease has no presenter in this build. Keep the tile and
+                // say so, rather than dropping it out of the layout: the spore
+                // is running, and a missing frame is a named condition.
+                SurfaceContent::Gpu {
+                    source_id,
+                    width,
+                    height,
+                    revision,
+                    ..
+                } => {
+                    let reason = format!(
+                        "**GPU lease** `{source_id}`\n\n{width}x{height} at revision {revision}. This Canvas has no `soil:canvas-gpu` presenter yet, so no frame is imported.",
+                    );
+                    (
+                        ContentKind::Markdown,
+                        ContentSource::Markdown {
+                            path: PathBuf::new(),
+                            items: markdown::parse(&reason).collect(),
+                        },
+                    )
+                }
                 // Content this build cannot draw still gets a tile. Rendering it
                 // as markdown reuses a renderer that already exists rather than
                 // adding a path solely to say "no": the surface keeps its place
@@ -8967,6 +10612,7 @@ impl App {
                 source_id,
                 path,
                 seen,
+                ..
             } = &mut runtime.source
                 && let Ok(metadata) = std::fs::metadata(&*path)
             {
@@ -9017,11 +10663,15 @@ impl App {
     }
 
     fn window_chrome(&self) -> ::canvas::theme_pack::ThemeChrome {
-        theme_chrome_for(
+        let mut chrome = theme_chrome_for(
             &self.theme_packs,
             &self.theme_pack_ids,
             &self.document.project_id,
-        )
+        );
+        // A shared, readable titlebar height. Themes may choose within the
+        // band; the band itself is not a per-display preference.
+        chrome.titlebar_height = chrome.titlebar_height.clamp(30.0, 34.0);
+        chrome
     }
 
     fn effective_theme(&self, document: &WorkspaceDocument) -> canvas_core::ThemeSelection {
@@ -9101,8 +10751,21 @@ impl App {
 
     #[cfg(feature = "lua-scenes")]
     fn activate_module(&mut self, surface_id: &str, target_id: &str) {
-        // Re-evaluate the current artifact and state: a stale button cannot
-        // replay the body retained before a reload or newer controller revision.
+        self.dispatch_module(
+            surface_id,
+            ::canvas::lua_module::ModuleEvent::Activate {
+                target_id: target_id.to_owned(),
+            },
+        );
+    }
+
+    /// Re-evaluate a module with one event and route whatever actions it emitted.
+    ///
+    /// Every input path — a named button, a click on the scene, later a key —
+    /// ends here, because the rule is the same for all of them: the view is a
+    /// function of state plus event, and anything it decides leaves as an intent.
+    #[cfg(feature = "lua-scenes")]
+    fn dispatch_module(&mut self, surface_id: &str, event: ::canvas::lua_module::ModuleEvent) {
         let Some(surface) = self.decoded.get(surface_id) else {
             return;
         };
@@ -9113,21 +10776,39 @@ impl App {
             return;
         };
         let visual = self.presented_visual_theme();
-        let theme = ::canvas::lua_module::ModuleThemeTokens::from_visual(
+        let mut theme = ::canvas::lua_module::ModuleThemeTokens::from_visual(
             &visual,
             self.effective_theme(&self.document).accent(),
         );
-        let result = resolve_module_event(
-            module,
-            inputs,
-            theme,
-            now_unix_ms(),
-            Some(::canvas::lua_module::ModuleEvent::Activate {
-                target_id: target_id.to_owned(),
-            }),
-        );
+        if let Some(bounds) = self.snapshot().surface_bounds.get(surface_id) {
+            theme.viewport = [bounds.width as f32, bounds.height as f32];
+        }
+        let view = self
+            .module_views
+            .get(surface_id)
+            .cloned()
+            .unwrap_or_default();
+        let result = resolve_module_event(module, inputs, theme, now_unix_ms(), Some(event), view);
         match result {
             Ok(retained) => {
+                if let Some(next) = self.module_views.get_mut(surface_id) {
+                    *next = retained.view.clone();
+                } else {
+                    self.module_views
+                        .insert(surface_id.to_owned(), retained.view.clone());
+                }
+                if let Some(ModuleSurface::Rendered {
+                    scene,
+                    buttons,
+                    last_error,
+                    ..
+                }) = self.modules.get_mut(surface_id)
+                {
+                    *scene = retained.scene.clone();
+                    *buttons = retained.buttons.clone();
+                    *last_error = None;
+                    self.bump();
+                }
                 // Two destinations. `canvas.state` is the surface's own small
                 // memory: a stateless view runs in a fresh VM on every render, so
                 // a toggle has to live somewhere the host owns until the Spore
@@ -9163,6 +10844,178 @@ impl App {
             }
             Err(error) => self.status = format!("Module activation rejected: {error}"),
         }
+    }
+
+    /// The topmost module surface under a point, with the pointer expressed in
+    /// that surface's own normalized space.
+    #[cfg(feature = "lua-scenes")]
+    fn module_under_pointer(
+        &self,
+        position: LogicalPoint,
+    ) -> Option<(String, ::canvas::lua_module::PointerPhase, f32, f32)> {
+        let Layout::Canvas { placements } = self.document.active_layout() else {
+            return None;
+        };
+        let mut order = placements.iter().collect::<Vec<_>>();
+        order.sort_by_key(|placement| {
+            std::cmp::Reverse((
+                self.maximized_surfaces.contains(&placement.surface_id),
+                placement.layer,
+            ))
+        });
+        for placement in order {
+            let Some(surface) = self.decoded.get(&placement.surface_id) else {
+                continue;
+            };
+            let ContentSource::Widget { spec } = &surface.source else {
+                continue;
+            };
+            if !matches!(spec.kind, canvas_widgets::WidgetKind::Module { .. }) {
+                continue;
+            }
+            let Some(bounds) = self.surface_screen_bounds(&placement.surface_id) else {
+                continue;
+            };
+            let (bx, by) = (f64::from(bounds.x), f64::from(bounds.y));
+            let (bw, bh) = (f64::from(bounds.width), f64::from(bounds.height));
+            if bw <= 0.0 || bh <= 0.0 {
+                continue;
+            }
+            if position.x < bx || position.y < by || position.x > bx + bw || position.y > by + bh {
+                continue;
+            }
+            let x = ((position.x - bx) / bw) as f32;
+            let y = ((position.y - by) / bh) as f32;
+            return Some((
+                placement.surface_id.clone(),
+                ::canvas::lua_module::PointerPhase::Press,
+                x,
+                y,
+            ));
+        }
+        None
+    }
+
+    /// Find the retained module hit target under the pointer, if any.
+    ///
+    /// This deliberately uses the module's own hit targets, not a Lua re-render,
+    /// so a mouse move costs a linear scan over at most 64 buttons. A Move event
+    /// is sent only when this target changes.
+    #[cfg(feature = "lua-scenes")]
+    fn module_hover_target(
+        &self,
+        position: LogicalPoint,
+    ) -> Option<(String, Option<String>, f32, f32)> {
+        let (surface_id, _, x, y) = self.module_under_pointer(position)?;
+        let target = match self.modules.get(&surface_id) {
+            Some(ModuleSurface::Rendered { buttons, .. }) => buttons
+                .iter()
+                .rev()
+                .find(|button| button.enabled && module_button_contains(button, x, y))
+                .map(|button| button.id.clone()),
+            _ => None,
+        };
+        Some((surface_id, target, x, y))
+    }
+
+    /// Dispatch a hover update only when the target changes.
+    #[cfg(feature = "lua-scenes")]
+    fn module_hover(&mut self, position: LogicalPoint) {
+        let target = self.module_hover_target(position);
+        let key = target
+            .as_ref()
+            .map(|(surface, id, _, _)| (surface.clone(), id.clone()));
+        if key == self.hovered_module_target {
+            return;
+        }
+
+        let previous = self.hovered_module_target.take();
+        self.hovered_module_target = key;
+        if let Some((surface_id, _)) = previous {
+            let same_surface = target
+                .as_ref()
+                .is_some_and(|(surface, _, _, _)| surface == &surface_id);
+            if !same_surface {
+                self.dispatch_module(
+                    &surface_id,
+                    ::canvas::lua_module::ModuleEvent::Pointer {
+                        x: 0.0,
+                        y: 0.0,
+                        phase: ::canvas::lua_module::PointerPhase::Leave,
+                    },
+                );
+            }
+        }
+        if let Some((surface_id, _, x, y)) = target {
+            self.dispatch_module(
+                &surface_id,
+                ::canvas::lua_module::ModuleEvent::Pointer {
+                    x,
+                    y,
+                    phase: ::canvas::lua_module::PointerPhase::Move,
+                },
+            );
+        }
+    }
+
+    /// Clear hover when the pointer leaves the window or module surface.
+    #[cfg(feature = "lua-scenes")]
+    fn clear_module_hover(&mut self) {
+        let Some((surface_id, _)) = self.hovered_module_target.take() else {
+            return;
+        };
+        self.dispatch_module(
+            &surface_id,
+            ::canvas::lua_module::ModuleEvent::Pointer {
+                x: 0.0,
+                y: 0.0,
+                phase: ::canvas::lua_module::PointerPhase::Leave,
+            },
+        );
+    }
+
+    /// Deliver a click to a module view.
+    ///
+    /// Press and release only: hover would mean re-rendering Lua on every mouse
+    /// move, and a view that re-renders per frame is exactly what the retained
+    /// scene model exists to avoid.
+    #[cfg(feature = "lua-scenes")]
+    fn module_pointer(
+        &mut self,
+        position: LogicalPoint,
+        phase: ::canvas::lua_module::PointerPhase,
+    ) {
+        let Some((surface_id, _, x, y)) = self.module_under_pointer(position) else {
+            return;
+        };
+        self.dispatch_module(
+            &surface_id,
+            ::canvas::lua_module::ModuleEvent::Pointer { x, y, phase },
+        );
+    }
+
+    /// The same, for a press the view itself reported, so no hit test is needed.
+    #[cfg(feature = "lua-scenes")]
+    fn module_pointer_in(
+        &mut self,
+        surface_id: &str,
+        position: LogicalPoint,
+        phase: ::canvas::lua_module::PointerPhase,
+    ) {
+        let Some(bounds) = self.surface_screen_bounds(surface_id) else {
+            return;
+        };
+        let (bx, by) = (f64::from(bounds.x), f64::from(bounds.y));
+        let (bw, bh) = (f64::from(bounds.width), f64::from(bounds.height));
+        if bw <= 0.0 || bh <= 0.0 {
+            return;
+        }
+        let x = (((position.x - bx) / bw) as f32).clamp(0.0, 1.0);
+        let y = (((position.y - by) / bh) as f32).clamp(0.0, 1.0);
+        self.dispatch_module(
+            surface_id,
+            ::canvas::lua_module::ModuleEvent::Pointer { x, y, phase },
+        );
     }
 
     /// Shell intents: the dock and bar ask the compositor for things it already
@@ -9231,13 +11084,15 @@ impl App {
         // state needs no transport, and gating both on the bus is what made every
         // authored interface a picture of an interface.
         let children = self.native_module_buttons(buttons, viewport, |control| {
+            // A local control is the application's own button: it does not need a
+            // controller on the other end of a bus to be worth clicking.
             control.enabled.then(|| Message::ModuleActivate {
                 surface_id: surface_id.to_owned(),
                 target_id: control.id.clone(),
             })
         });
         let mut children = children;
-        if !buttons.is_empty() && !self.module_bus.connected() {
+        if buttons.iter().any(|button| !button.local) && !self.module_bus.connected() {
             children.push(
                 container(
                     text("CONTROLS OFFLINE · Unibus session unavailable")
@@ -9284,88 +11139,93 @@ impl App {
                 let selected = selected(control);
                 let appearance = control.appearance;
                 let message = action(control);
-                let content: Element<'static, Message> = if appearance
-                    == ::canvas::lua_module::ModuleButtonAppearance::Invisible
-                {
-                    // The scene already draws this control; the host contributes
-                    // the press and nothing else.
-                    iced::widget::space::horizontal().into()
-                } else if let Some(icon) = control.icon {
-                    let id = match &message {
-                        Some(Message::ShellFocusSurface(id)) => Some(id.as_str()),
-                        Some(Message::ShellLauncherPick { entry_id, .. }) => {
-                            entry_id.strip_prefix("surface:")
+                let content: Element<'static, Message> =
+                    if appearance == ::canvas::lua_module::ModuleButtonAppearance::Invisible {
+                        space::horizontal().into()
+                    } else if let Some(icon) = control.icon {
+                        let id = match &message {
+                            Some(Message::ShellFocusSurface(id)) => Some(id.as_str()),
+                            Some(Message::ShellLauncherPick { entry_id, .. }) => {
+                                entry_id.strip_prefix("surface:")
+                            }
+                            _ => None,
+                        };
+                        let preview = match &message {
+                            Some(Message::ShellDockActivate(id)) => {
+                                self.dock_icons.get(id).map(|handle| {
+                                    image_widget(handle.clone())
+                                        .content_fit(ContentFit::Contain)
+                                        .width(Length::Fill)
+                                        .height(Length::Fill)
+                                        .into()
+                                })
+                            }
+                            _ => None,
                         }
-                        _ => None,
-                    };
-                    let preview = match &message {
-                        Some(Message::ShellDockActivate(id)) => {
-                            self.dock_icons.get(id).map(|handle| {
-                                image_widget(handle.clone())
-                                    .content_fit(ContentFit::Contain)
-                                    .width(Length::Fill)
-                                    .height(Length::Fill)
-                                    .into()
-                            })
-                        }
-                        _ => None,
-                    }
-                    .or_else(|| {
-                        id.and_then(|id| self.decoded.get(id)).and_then(|surface| {
-                            match &surface.source {
-                                ContentSource::ExternalSurface { source_id } => self
-                                    .external_surfaces
-                                    .frame(source_id)
-                                    .map(canvas_model_viewer::video::external_view),
-                                ContentSource::Image { .. } | ContentSource::LiveImage { .. } => {
-                                    Some(
+                        .or_else(|| {
+                            id.and_then(|id| self.decoded.get(id)).and_then(
+                                |surface| match &surface.source {
+                                    ContentSource::ExternalSurface { source_id } => self
+                                        .external_surfaces
+                                        .frame(source_id)
+                                        .map(canvas_model_viewer::video::external_view),
+                                    ContentSource::Image { .. }
+                                    | ContentSource::LiveImage { .. } => Some(
                                         image_widget(surface.handle.clone())
                                             .content_fit(ContentFit::Contain)
                                             .width(Length::Fill)
                                             .height(Length::Fill)
                                             .into(),
-                                    )
-                                }
-                                _ => None,
-                            }
-                        })
-                    });
-                    let picture: Element<'static, Message> =
-                        container(preview.unwrap_or_else(|| {
-                            canvas_widgets::live::app_chrome::shell_icon(
-                                icon,
-                                control.icon_size,
-                                color(if control.enabled {
-                                    visual.palette.text
-                                } else {
-                                    visual.palette.text_muted
-                                }),
+                                    ),
+                                    _ => None,
+                                },
                             )
-                        }))
-                        .width(control.icon_size.min(width - 8.0).max(8.0))
-                        .height(control.icon_size.min(height - 8.0).max(8.0))
-                        .align_x(iced::alignment::Horizontal::Center)
-                        .align_y(iced::alignment::Vertical::Center)
-                        .into();
-                    let content = if control.icon_caption {
-                        let mut caption: String = control.label.chars().take(10).collect();
-                        if control.label.chars().count() > 10 {
-                            caption.push('…');
-                        }
-                        column![picture, text(caption).size(visual.metrics.small).center()]
-                            .spacing(10)
-                            .align_x(iced::Alignment::Center)
+                        });
+                        let picture: Element<'static, Message> =
+                            container(preview.unwrap_or_else(|| {
+                                canvas_widgets::live::app_chrome::shell_icon(
+                                    icon,
+                                    control.icon_size,
+                                    color(if control.enabled {
+                                        visual.palette.text
+                                    } else {
+                                        visual.palette.text_muted
+                                    }),
+                                )
+                            }))
+                            .width(control.icon_size.min(width - 8.0).max(8.0))
+                            .height(control.icon_size.min(height - 8.0).max(8.0))
+                            .align_x(iced::alignment::Horizontal::Center)
+                            .align_y(iced::alignment::Vertical::Center)
+                            .into();
+                        let content = if control.icon_caption {
+                            let mut caption: String = control.label.chars().take(10).collect();
+                            if control.label.chars().count() > 10 {
+                                caption.push('…');
+                            }
+                            column![picture, text(caption).size(visual.metrics.small).center()]
+                                .spacing(10)
+                                .align_x(iced::Alignment::Center)
+                                .into()
+                        } else {
+                            picture
+                        };
+                        container(content).center(Length::Fill).into()
+                    } else if control.align == ::canvas::lua_module::ButtonAlign::Left {
+                        container(text(control.label.clone()).size(fpl_gfx::chrome::BAR_TEXT_SIZE))
+                            .width(width)
+                            .padding(iced::Padding {
+                                left: 12.0,
+                                ..Default::default()
+                            })
+                            .align_x(iced::alignment::Horizontal::Left)
                             .into()
                     } else {
-                        picture
+                        text(control.label.clone())
+                            .size(fpl_gfx::chrome::BAR_TEXT_SIZE)
+                            .center()
+                            .into()
                     };
-                    container(content).center(Length::Fill).into()
-                } else {
-                    text(control.label.clone())
-                        .size(fpl_gfx::chrome::BAR_TEXT_SIZE)
-                        .center()
-                        .into()
-                };
                 let item = button(content)
                     .width(width)
                     .height(height)
@@ -9437,6 +11297,7 @@ impl App {
         let visual = self.presented_visual_theme();
         let accent = self.effective_theme(&self.document).accent();
         let theme = ::canvas::lua_module::ModuleThemeTokens::from_visual(&visual, accent);
+        let surface_bounds = self.snapshot().surface_bounds;
         let today = ::canvas::hud::local_parts(now_ms);
         let mut targets = Vec::new();
         for (id, surface) in &self.decoded {
@@ -9457,6 +11318,12 @@ impl App {
                 let key = spec
                     .refresh_ms
                     .map_or(key, |refresh| key ^ (now_ms / refresh.max(1_000)));
+                // A viewport change is a different layout input, not just a
+                // paint: circles and aspect-relative gutters must re-resolve.
+                let key = surface_bounds.get(id).map_or(key, |bounds| {
+                    key ^ u64::from(bounds.width).rotate_left(17)
+                        ^ u64::from(bounds.height).rotate_left(41)
+                });
                 targets.push((id.clone(), module.clone(), inputs.clone(), key));
             }
         }
@@ -9464,6 +11331,10 @@ impl App {
         for (id, name, inputs, key) in targets {
             if self.modules.get(&id).is_some_and(|done| done.key() == key) {
                 continue;
+            }
+            let mut theme = theme;
+            if let Some(bounds) = surface_bounds.get(&id) {
+                theme.viewport = [bounds.width as f32, bounds.height as f32];
             }
             let resolved = match resolve_module(&name, &inputs, theme, now_ms) {
                 Ok(scene) => ModuleSurface::Rendered {
@@ -9484,7 +11355,11 @@ impl App {
                                 key,
                                 scene: scene.clone(),
                                 buttons: buttons.clone(),
-                                last_error: Some(reason),
+                                // Keep the last good scene and put the full
+                                // traceback on the CLI. Painting an error over a
+                                // running app obscures the thing the person was
+                                // using; the terminal is where a developer reads it.
+                                last_error: None,
                             }
                         }
                         _ => ModuleSurface::Failed { key, reason },
@@ -9494,6 +11369,28 @@ impl App {
             self.modules.insert(id, resolved);
         }
         self.modules.retain(|id, _| live.contains(id));
+    }
+
+    /// Draw an emulated terminal grid: one rich-text line per row, one span per
+    /// colour run. Monospaced, because a terminal is a grid and not prose that
+    /// happens to contain newlines.
+    fn terminal_layer<'a>(
+        &self,
+        snapshot: std::sync::Arc<soil_vt::Snapshot>,
+        width: Length,
+        height: Length,
+    ) -> Element<'a, Message> {
+        let palette = self.presented_palette();
+        iced::widget::canvas(TerminalGrid {
+            snapshot,
+            background: color(palette.background),
+            default_ink: color(palette.text),
+            cursor_ink: color(palette.background),
+            cursor_on: self.cursor_on,
+        })
+        .width(width)
+        .height(height)
+        .into()
     }
 
     /// Hand a module failure to `soil-terminal`, once per distinct failure.
@@ -9553,6 +11450,7 @@ impl App {
         };
         let NodeContent::Rect {
             ink,
+            rgb,
             opacity,
             radius,
         } = node.content
@@ -9561,7 +11459,7 @@ impl App {
         };
         let [x, y] = scene_node_position(node.transform.translation, viewport);
         let palette = self.presented_palette();
-        let mut fill = color(scene_ink(ink, &palette));
+        let mut fill = color(rgb.unwrap_or_else(|| scene_ink(ink, &palette)));
         fill.a = opacity;
         let border = color(palette.border);
         let panel = container(space::horizontal())
@@ -9631,7 +11529,11 @@ impl App {
                 let [pos_x, pos_y] = scene_node_position(translation, viewport);
                 let z_scale = scene_node_scale(translation[2]);
                 let content: Element<'static, Message> = match &node.content {
-                    NodeContent::Text { text: label, ink } => {
+                    NodeContent::Text {
+                        text: label,
+                        ink,
+                        rgb,
+                    } => {
                         // Font size is a length, not an area: multiplying X
                         // and Y made a 2x Lua label grow 4x and clip its frame.
                         let font_size =
@@ -9639,18 +11541,20 @@ impl App {
                         container(
                             text(label.clone())
                                 .size(font_size)
-                                .color(color(scene_ink(*ink, &palette))),
+                                .wrapping(iced::widget::text::Wrapping::None)
+                                .color(color(rgb.unwrap_or_else(|| scene_ink(*ink, &palette)))),
                         )
                         .into()
                     }
                     NodeContent::Rect {
                         ink,
+                        rgb,
                         opacity,
                         radius,
                     } => {
                         let width = (scale[0].abs() * viewport.width as f32 / 8.0).max(1.0);
                         let height = (scale[1].abs() * viewport.height as f32 / 8.0).max(1.0);
-                        let mut fill = color(scene_ink(*ink, &palette));
+                        let mut fill = color(rgb.unwrap_or_else(|| scene_ink(*ink, &palette)));
                         fill.a = *opacity;
                         let radius = *radius;
                         container(space::horizontal())
@@ -9732,17 +11636,51 @@ impl App {
             .width(width)
             .height(height)
             .into(),
-            ContentSource::Terminal { buffer, .. } => {
-                let palette = self.project_palette();
-                scrollable(text(buffer).color(color(palette.text)).width(Length::Fill))
-                    .width(width)
-                    .height(height)
-                    .into()
+            ContentSource::Terminal { host, pty, .. } => {
+                // The grid is a function of the window, not of a number chosen
+                // at spawn time. A 120-column grid drawn in a 60-column window
+                // wraps every line at the widget's width, which is what made the
+                // surface look like it had the wrong dimensions: it did.
+                let cell_w = TERMINAL_CELL_WIDTH;
+                let cell_h = TERMINAL_LINE_HEIGHT;
+                let cols = ((viewport.width as f32 - TERMINAL_PADDING * 2.0) / cell_w)
+                    .floor()
+                    .max(20.0) as u16;
+                let rows = ((viewport.height as f32 - TERMINAL_PADDING * 2.0) / cell_h)
+                    .floor()
+                    .max(4.0) as u16;
+                host.resize(cols, rows);
+                pty.resize(cols, rows);
+                let snapshot = host.snapshot();
+                self.terminal_layer(snapshot, width, height)
             }
             ContentSource::Scene { scene } => container(self.scene_layer(scene, viewport))
                 .width(width)
                 .height(height)
                 .into(),
+            ContentSource::Spore => match self.spores.get(&surface.snapshot.id) {
+                Some(presented) => match &presented.present {
+                    soil_scene::Present::Scene(scene) => {
+                        let transparent = scene.transparent;
+                        let scene = crate::spore_present::scene(scene);
+                        self.spore_ground(transparent, width, height, &scene, viewport)
+                    }
+                    soil_scene::Present::Rgba(_) => match &presented.handle {
+                        Some(handle) => image_widget(handle.clone())
+                            .content_fit(ContentFit::Fill)
+                            .width(width)
+                            .height(height)
+                            .into(),
+                        None => space::horizontal().into(),
+                    },
+                    soil_scene::Present::GpuLease(lease) => {
+                        self.gpu_lease_layer(lease, width, height)
+                    }
+                },
+                None => container(text("Spore surface has not presented yet"))
+                    .center(width)
+                    .into(),
+            },
             ContentSource::DataViz { chart } => {
                 let visual = self.presented_visual_theme();
                 let palette = visual.palette;
@@ -9991,6 +11929,38 @@ impl App {
                 // two failure shapes stay distinguishable on the wall: an
                 // unresolved module says "unresolved", a resolved one that failed
                 // says why.
+                // A Spore drew this: a scene the host rasterizes, pixels it
+                // rendered, or a lease it will fill. The window, chrome, z-order
+                // and input routing are still the host's.
+                if matches!(surface.source, ContentSource::Spore) {
+                    return match self.spores.get(&surface.snapshot.id) {
+                        Some(presented) => match &presented.present {
+                            soil_scene::Present::Scene(scene) => {
+                                let transparent = scene.transparent;
+                                let scene = crate::spore_present::scene(scene);
+                                self.spore_ground(transparent, width, height, &scene, viewport)
+                            }
+                            soil_scene::Present::Rgba(_) => match &presented.handle {
+                                Some(handle) => image_widget(handle.clone())
+                                    .content_fit(ContentFit::Fill)
+                                    .width(width)
+                                    .height(height)
+                                    .into(),
+                                None => space::horizontal().into(),
+                            },
+                            soil_scene::Present::GpuLease(lease) => {
+                                self.gpu_lease_layer(lease, width, height)
+                            }
+                        },
+                        None => container(
+                            text("Spore surface has not presented yet")
+                                .size(self.presented_visual_theme().metrics.small),
+                        )
+                        .center(width)
+                        .into(),
+                    };
+                }
+
                 #[cfg(feature = "lua-scenes")]
                 if let canvas_widgets::WidgetKind::Module { .. } = &spec.kind {
                     return match self.modules.get(&surface.snapshot.id) {
@@ -10006,23 +11976,42 @@ impl App {
                             ])
                             .width(Length::Fill)
                             .height(Length::Fill);
+                            // The view's own surface reports presses, instead of
+                            // relying on the compositor to win them back from a
+                            // widget that captured them. `self.cursor` carries the
+                            // position, because a click is preceded by a move.
+                            let surface_id = surface.snapshot.id.clone();
+                            let scene = iced::widget::mouse_area(scene)
+                                .on_press(Message::ModulePointer {
+                                    surface_id: surface_id.clone(),
+                                    phase: ::canvas::lua_module::PointerPhase::Press,
+                                })
+                                .on_release(Message::ModulePointer {
+                                    surface_id,
+                                    phase: ::canvas::lua_module::PointerPhase::Release,
+                                });
                             if let Some(error) = last_error {
                                 let visual = self.presented_visual_theme();
                                 let palette = visual.palette;
                                 stack![
                                     scene,
                                     container(
-                                        text(format!("RELOAD REJECTED · {error}"))
-                                            .size(visual.metrics.micro)
-                                            .color(color(palette.danger)),
+                                        text(format!(
+                                            "MODULE ERROR · {} · full trace on the CLI",
+                                            error
+                                        ))
+                                        .size(visual.metrics.micro)
+                                        .color(color(palette.danger))
+                                        .width(Length::Fill),
                                     )
-                                    .padding(visual.metrics.space_2),
+                                    .padding(visual.metrics.space_2)
+                                    .width(width),
                                 ]
                                 .width(width)
                                 .height(height)
                                 .into()
                             } else {
-                                scene.width(width).height(height).into()
+                                container(scene).width(width).height(height).into()
                             }
                         }
                         Some(ModuleSurface::Failed { reason, .. }) => {
@@ -10033,9 +12022,13 @@ impl App {
                                     text(surface.snapshot.title.clone())
                                         .size(metrics.title)
                                         .color(color(palette.text)),
-                                    text(reason.clone())
+                                    text(module_error_summary(reason))
                                         .size(metrics.small)
-                                        .color(color(palette.danger)),
+                                        .color(color(palette.danger))
+                                        .width(Length::Fill),
+                                    text("Full traceback is on the Canvas CLI.")
+                                        .size(metrics.micro)
+                                        .color(color(palette.text_muted)),
                                 ]
                                 .spacing(metrics.space_2),
                             )
@@ -10086,20 +12079,75 @@ impl App {
                         height: frame_height,
                         source_id,
                         orbitable,
+                        fit,
                         ..
                     } => {
+                        if let Some(lifecycle) = self.stream_lifecycle.get(source_id)
+                            && lifecycle.phase != StreamPhase::Live
+                        {
+                            return self.stream_status_card(
+                                source_id,
+                                lifecycle.phase,
+                                lifecycle.generation,
+                                width,
+                                height,
+                            );
+                        }
                         let stream = source_id.clone();
-                        canvas_model_viewer::video::view(
-                            path.clone(),
-                            *frame_width,
-                            *frame_height,
-                            orbitable.then(|| {
-                                std::sync::Arc::new(move |event| Message::ModelOrbit {
-                                    stream_id: stream.clone(),
-                                    event,
-                                }) as _
-                            }),
-                        )
+                        let hook = orbitable.then(|| {
+                            std::sync::Arc::new(move |event| Message::ModelOrbit {
+                                stream_id: stream.clone(),
+                                event,
+                            }) as _
+                        });
+                        match fit {
+                            // The retained shader already implements contain.
+                            SurfaceFit::Fit => canvas_model_viewer::video::view(
+                                path.clone(),
+                                *frame_width,
+                                *frame_height,
+                                hook,
+                            ),
+                            // Stretch fills the allocated rectangle by telling
+                            // the shader the presentation aspect is the
+                            // rectangle's aspect. The texture and frame bytes
+                            // keep their real dimensions.
+                            SurfaceFit::Stretch => {
+                                canvas_model_viewer::video::view_with_display_source(
+                                    path.clone(),
+                                    *frame_width,
+                                    *frame_height,
+                                    hook,
+                                    Some([viewport.width as f32, viewport.height as f32]),
+                                )
+                            }
+                            // Cover crops by drawing into a source-aspect
+                            // rectangle at least as large as the allocation,
+                            // then clipping to the allocation. The surface's
+                            // geometry never changes, so a display seam can
+                            // only translate or clip these pixels.
+                            SurfaceFit::Cover => {
+                                let (child_width, child_height) =
+                                    cover_child_size(viewport, *frame_width, *frame_height);
+                                let video = canvas_model_viewer::video::view(
+                                    path.clone(),
+                                    *frame_width,
+                                    *frame_height,
+                                    hook,
+                                );
+                                container(
+                                    container(video)
+                                        .width(Length::Fixed(child_width.max(1.0)))
+                                        .height(Length::Fixed(child_height.max(1.0))),
+                                )
+                                .width(Length::Fill)
+                                .height(Length::Fill)
+                                .center_x(Length::Fill)
+                                .center_y(Length::Fill)
+                                .clip(true)
+                                .into()
+                            }
+                        }
                     }
                     ContentSource::ExternalSurface { source_id } => {
                         match self.external_surfaces.frame(source_id) {
@@ -10128,15 +12176,31 @@ impl App {
                         }
                     }
                     _ => {
+                        // Camera tiles use the allocated content rectangle as
+                        // their authority. `Cover` fills it and crops, `Fit`
+                        // preserves the whole frame (letterboxed) when the
+                        // producer baked in required attribution, and
+                        // `Stretch` fills without preserving aspect. Source
+                        // pixels never decide the tile extent.
+                        let fit = match &surface.source {
+                            ContentSource::LiveImage { fit, .. } => surface_fit(*fit),
+                            _ => ContentFit::Contain,
+                        };
                         let mut image = image_widget(surface.handle.clone())
-                            .content_fit(ContentFit::Contain)
-                            .width(width)
-                            .height(height);
+                            .content_fit(fit)
+                            .width(Length::Fill)
+                            .height(Length::Fill);
                         if let Some(view) = view {
                             image =
                                 image.crop(view_crop_pixels(view.viewport, surface.source_pixels));
                         }
-                        image.into()
+                        container(image)
+                            .width(Length::Fill)
+                            .height(Length::Fill)
+                            .center_x(Length::Fill)
+                            .center_y(Length::Fill)
+                            .clip(true)
+                            .into()
                     }
                 };
                 let mut layers = vec![picture];
@@ -10369,12 +12433,16 @@ impl App {
 
     fn surface_controls<'a>(
         &self,
+        surface_id: &str,
         title: &'a str,
         focused: bool,
         maximized: bool,
         widget_chrome: Option<canvas_widgets::WidgetChrome>,
+        presentation: SurfacePresentation,
+        width: f32,
     ) -> Element<'a, Message> {
-        if self.document.chrome.title == SurfaceTitleMode::Hidden
+        if presentation != SurfacePresentation::Standard
+            || self.document.chrome.title == SurfaceTitleMode::Hidden
             || matches!(
                 widget_chrome,
                 Some(
@@ -10392,57 +12460,39 @@ impl App {
         let palette = visual_theme.palette;
         let chrome = self.window_chrome();
         let bar_height = chrome.titlebar_height;
-        let control_style = chrome.control_style.clone();
-        let mark = move |rgb, symbol: &'static str| -> Element<'a, Message> {
-            let fill = color(rgb);
-            match control_style.as_str() {
-                "glyphs" => container(text(symbol).size(11).color(fill))
-                    .width(Length::Fixed(14.0))
-                    .height(Length::Fixed(14.0))
-                    .center(Length::Fill)
-                    .into(),
-                "segments" => container(text(symbol).size(10).color(fill))
-                    .width(Length::Fixed(15.0))
-                    .height(Length::Fixed(15.0))
-                    .center(Length::Fill)
-                    .style(move |_| container::Style {
-                        background: Some(Color { a: 0.10, ..fill }.into()),
-                        border: iced::Border {
-                            color: Color { a: 0.72, ..fill },
-                            width: 1.0,
-                            radius: 1.0.into(),
-                        },
-                        ..Default::default()
-                    })
-                    .into(),
-                _ => container(space::horizontal())
-                    .width(Length::Fixed(9.0))
-                    .height(Length::Fixed(9.0))
-                    .style(move |_| container::Style {
-                        background: Some(fill.into()),
-                        border: iced::Border {
-                            color: Color { a: 0.42, ..fill },
-                            width: 1.0,
-                            radius: 4.5.into(),
-                        },
-                        ..Default::default()
-                    })
-                    .into(),
+        let mark = move |rgb: [u8; 3]| -> Element<'a, Message> {
+            let mut fill = color(if focused { rgb } else { palette.text_muted });
+            if !focused {
+                fill.a = 0.82;
             }
+            container(space::horizontal())
+                .width(Length::Fixed(13.0))
+                .height(Length::Fixed(13.0))
+                .style(move |_| container::Style {
+                    background: Some(fill.into()),
+                    border: iced::Border {
+                        color: Color {
+                            a: if focused { 0.32 } else { 0.18 },
+                            ..Color::BLACK
+                        },
+                        width: 0.5,
+                        radius: 6.5.into(),
+                    },
+                    ..Default::default()
+                })
+                .into()
         };
-        let control = |rgb, symbol: &'static str, label: &'static str| {
-            tooltip(
-                mouse_area(
-                    container(mark(rgb, symbol))
-                        .width(Length::Fixed(SURFACE_CONTROL_HIT_SIZE as f32))
-                        .height(Length::Fixed(bar_height))
-                        .align_x(iced::alignment::Horizontal::Center)
-                        .align_y(iced::alignment::Vertical::Center),
-                )
-                .interaction(mouse::Interaction::Pointer),
-                container(text(label).size(11)).padding(6),
-                tooltip::Position::Bottom,
+        let control = |rgb: [u8; 3], _symbol: &'static str, action: WindowAction| {
+            let surface_id = surface_id.to_owned();
+            mouse_area(
+                container(mark(rgb))
+                    .width(Length::Fixed(SURFACE_CONTROL_HIT_SIZE as f32))
+                    .height(Length::Fixed(bar_height))
+                    .align_x(iced::alignment::Horizontal::Center)
+                    .align_y(iced::alignment::Vertical::Center),
             )
+            .interaction(mouse::Interaction::Pointer)
+            .on_press(Message::ChromeAction { surface_id, action })
         };
         if widget_chrome == Some(canvas_widgets::WidgetChrome::DragOnly) {
             let grip = container(space::horizontal())
@@ -10476,23 +12526,15 @@ impl App {
                 space::horizontal().width(Length::Fixed(0.0)).into()
             } else {
                 row![
-                    control(
-                        palette.danger,
-                        "×",
-                        window_action_label(WindowAction::Close, maximized)
-                    ),
-                    control(
-                        palette.warning,
-                        "−",
-                        window_action_label(WindowAction::Minimize, maximized)
-                    ),
+                    control(palette.danger, "×", WindowAction::Close),
+                    control(palette.warning, "−", WindowAction::Minimize),
                     control(
                         palette.success,
                         if maximized { "◇" } else { "□" },
-                        window_action_label(WindowAction::Maximize, maximized)
+                        WindowAction::Maximize
                     ),
                 ]
-                .spacing(0)
+                .spacing(4)
                 .align_y(iced::alignment::Vertical::Center)
                 .into()
             };
@@ -10502,39 +12544,29 @@ impl App {
         } else {
             title.to_owned()
         };
-        // The title is centred on the *bar*, not in the space left over by the
-        // controls, so it sits in the same place on every window regardless of
-        // how many buttons that window has. The controls are laid over it.
-        let centered_title = container(
-            text(title)
-                .size(12)
-                .font(iced::Font {
-                    weight: iced::font::Weight::Semibold,
-                    ..iced::Font::DEFAULT
-                })
-                .color(color(if focused {
-                    palette.text
-                } else {
-                    palette.text_muted
-                })),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .center(Length::Fill);
-        let bar: Element<'_, Message> = if show_title {
-            iced::widget::stack![
-                centered_title,
-                container(row![controls].align_y(iced::alignment::Vertical::Center))
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .align_x(iced::alignment::Horizontal::Left)
-                    .align_y(iced::alignment::Vertical::Center)
-            ]
+        // The title owns the whole bar's centre. Controls are a left overlay,
+        // so a long control set cannot pull the label off-centre.
+        let centred_title: Element<'_, Message> = if show_title {
+            container(
+                text(title)
+                    .size(12.0)
+                    .color(color(if focused {
+                        palette.text
+                    } else {
+                        palette.text_muted
+                    }))
+                    .wrapping(iced::widget::text::Wrapping::None),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .clip(true)
             .into()
         } else {
-            row![controls].align_y(iced::alignment::Vertical::Center).into()
+            space::horizontal().into()
         };
-        container(bar)
+        let controls_layer = container(controls)
             .padding(iced::Padding {
                 top: 0.0,
                 right: 0.0,
@@ -10542,9 +12574,15 @@ impl App {
                 left: 8.0,
             })
             .width(Length::Fill)
-            .height(Length::Fixed(bar_height))
+            .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Left)
-            .align_y(iced::alignment::Vertical::Top)
+            .align_y(iced::alignment::Vertical::Center);
+        container(iced::widget::stack![centred_title, controls_layer])
+            .padding(0)
+            .width(Length::Fill)
+            .height(Length::Fixed(bar_height))
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center)
             .style(move |_| {
                 // Machined metal: a light top edge falling into the surface
                 // colour, with the same rim tone the window uses. One material,
@@ -10696,14 +12734,329 @@ impl App {
         }
     }
 
-    fn has_live_frames(&self) -> bool {
+    /// Whether a terminal is on screen. A terminal is the one surface whose
+    /// latency is felt directly: every millisecond of poll interval is a
+    /// millisecond between a key and its echo.
+    /// A Spore opened, presented, or closed a surface.
+    /// A GPU lease, composited as an image layer once its pixels have arrived.
+    /// The lease itself only names a source and revision; Canvas never reads a
+    /// producer path or a native handle.
+    fn gpu_lease_layer<'a>(
+        &self,
+        lease: &soil_scene::GpuLease,
+        width: Length,
+        height: Length,
+    ) -> Element<'a, Message> {
+        if let Some(frame) = self.gpu_frames.get(&lease.source_id) {
+            return image_widget(frame.handle.clone())
+                // A GPU lease renders into the extent the host granted. Filling
+                // that extent keeps the frame welded to the window; Containing
+                // it produced letterbox gutters that made resize look detached.
+                .content_fit(ContentFit::Fill)
+                .width(width)
+                .height(height)
+                .into();
+        }
+        let visual = self.presented_visual_theme();
+        container(
+            text(format!(
+                "Waiting for GPU lease {} · {}x{} · revision {}",
+                lease.source_id, lease.width, lease.height, lease.revision
+            ))
+            .size(visual.metrics.small)
+            .color(color(visual.palette.text_muted)),
+        )
+        .width(width)
+        .height(height)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .into()
+    }
+
+    /// A Spore scene, on a host ground unless it asked to composite.
+    ///
+    /// Without a ground a window has nothing to show when a frame is late, and a
+    /// late frame is normal: the producer, the socket and the frame gate all
+    /// take time. The desktop showing through that gap is the flicker.
+    fn spore_ground<'a>(
+        &self,
+        transparent: bool,
+        width: Length,
+        height: Length,
+        scene: &canvas_workspace::Scene,
+        viewport: LogicalSize,
+    ) -> Element<'a, Message> {
+        let layer = container(self.scene_layer(scene, viewport))
+            .width(width)
+            .height(height);
+        if transparent {
+            return layer.into();
+        }
+        let palette = self.presented_palette();
+        let ground = color(palette.background);
+        layer
+            .style(move |_| container::Style {
+                background: Some(ground.into()),
+                ..Default::default()
+            })
+            .into()
+    }
+
+    fn handle_spore_event(&mut self, event: crate::spore_socket::SporeEvent) {
+        use crate::spore_socket::SporeEvent;
+        if std::env::var_os("CANVAS_SPORE_TRACE").is_some() {
+            eprintln!("spore event: {event:?}");
+        }
+        match event {
+            SporeEvent::Hello {
+                surface_id,
+                title,
+                width,
+                height,
+            } => self.open_spore_surface(&surface_id, &title, width, height),
+            SporeEvent::Present {
+                surface_id,
+                present,
+                signature,
+            } => {
+                let now = std::time::Instant::now();
+                let previous = self.spores.get(&surface_id);
+                // Same frame twice is not a repaint: nothing has changed, and a
+                // composite would produce the same pixels.
+                if previous.is_some_and(|previous| previous.signature == signature) {
+                    return;
+                }
+                let started = std::time::Instant::now();
+                let handle = match &present {
+                    soil_scene::Present::Rgba(frame) => {
+                        Some(iced::widget::image::Handle::from_rgba(
+                            frame.width,
+                            frame.height,
+                            frame.pixels.0.clone(),
+                        ))
+                    }
+                    _ => None,
+                };
+                let (mut frames, mut interval_us, mut handler_us, last_at) = previous
+                    .map(|previous| {
+                        (
+                            previous.frames,
+                            previous.interval_us,
+                            previous.handler_us,
+                            previous.last_at,
+                        )
+                    })
+                    .unwrap_or((0, 0, 0, None));
+                frames += 1;
+                interval_us += last_at
+                    .map(|last| now.duration_since(last).as_micros() as u64)
+                    .unwrap_or(0);
+                handler_us += started.elapsed().as_micros() as u64;
+                self.spores.insert(
+                    surface_id.clone(),
+                    PresentedSurface {
+                        present,
+                        handle,
+                        signature,
+                        last_seen: Some(now),
+                        frames,
+                        interval_us,
+                        handler_us,
+                        last_at: Some(now),
+                    },
+                );
+                // A Spore that presents before its surface is known still gets a
+                // window: the payload is the better evidence of intent.
+                if !self.decoded.contains_key(&surface_id) {
+                    self.open_spore_surface(&surface_id, &surface_id.clone(), 640, 420);
+                }
+                self.bump();
+            }
+            SporeEvent::GpuFrame {
+                source_id,
+                width,
+                height,
+                revision,
+                rgba,
+            } => {
+                // A late frame must never replace a newer one. This is the same
+                // monotonic-revision rule the lease carries, enforced host-side.
+                if self
+                    .gpu_frames
+                    .get(&source_id)
+                    .is_some_and(|frame| frame.revision >= revision)
+                {
+                    return;
+                }
+                self.gpu_frames.insert(
+                    source_id,
+                    GpuFrame {
+                        revision,
+                        handle: iced::widget::image::Handle::from_rgba(width, height, rgba),
+                    },
+                );
+                self.bump();
+            }
+            SporeEvent::Gone { surface_id } => {
+                self.spores.remove(&surface_id);
+                self.close_spore_surface(&surface_id);
+                self.bump();
+            }
+        }
+    }
+
+    fn open_spore_surface(&mut self, surface_id: &str, title: &str, width: u32, height: u32) {
+        if !self.document.surfaces.iter().any(|s| s.id == surface_id) {
+            let bounds = NormalizedRect {
+                x: 0.12,
+                y: 0.12,
+                width: (width as f32 / self.frame.width.max(1) as f32).clamp(0.2, 0.9),
+                height: (height as f32 / self.frame.height.max(1) as f32).clamp(0.2, 0.9),
+            };
+            self.document.surfaces.push(Surface {
+                id: surface_id.to_owned(),
+                title: title.to_owned(),
+                content: SurfaceContent::Scene {
+                    scene: Scene { nodes: Vec::new() },
+                },
+                presentation: SurfacePresentation::Standard,
+                inputs: Vec::new(),
+            });
+            let mut placements = match self.document.active_layout() {
+                Layout::Canvas { placements } => placements.clone(),
+                Layout::Surface { surface_id } => vec![Placement {
+                    surface_id: surface_id.clone(),
+                    bounds: NormalizedRect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 1.0,
+                        height: 1.0,
+                    },
+                    layer: 0,
+                }],
+                _ => Vec::new(),
+            };
+            placements.push(Placement {
+                surface_id: surface_id.to_owned(),
+                bounds,
+                layer: placements.len() as i32,
+            });
+            self.document.layout = Layout::Canvas { placements };
+        }
+        self.decoded.insert(
+            surface_id.to_owned(),
+            RuntimeSurface {
+                snapshot: SurfaceSnapshot {
+                    id: surface_id.to_owned(),
+                    title: title.to_owned(),
+                    content: ContentKind::Widget,
+                    asset_sha256: None,
+                    page_index: None,
+                    page_count: None,
+                    source_pixels: None,
+                    rendered_pixels: None,
+                    display_logical: None,
+                    scale_factor: None,
+                },
+                source: ContentSource::Spore,
+                handle: iced::widget::image::Handle::from_rgba(1, 1, vec![0, 0, 0, 0]),
+                source_pixels: [1, 1],
+                media_plan: MediaPlan {
+                    viewport_logical: LogicalSize {
+                        width: 1920.0,
+                        height: 1080.0,
+                    },
+                    source_dimensions: SourceDimensions::RasterPixels(PixelSize {
+                        width: 1,
+                        height: 1,
+                    }),
+                    target_px: PixelSize {
+                        width: 1,
+                        height: 1,
+                    },
+                    display_logical: LogicalSize {
+                        width: 1920.0,
+                        height: 1080.0,
+                    },
+                    scale_factor: 1.0,
+                    cache_key: MediaCacheKey {
+                        source_id: format!("spore:{surface_id}"),
+                        variant: MediaVariant::Raster,
+                        pixel_size: PixelSize {
+                            width: 1,
+                            height: 1,
+                        },
+                    },
+                },
+                upload_pixels: [1, 1],
+            },
+        );
+        self.start_transition();
+        self.bump();
+    }
+
+    fn close_spore_surface(&mut self, surface_id: &str) {
+        self.document.surfaces.retain(|s| s.id != surface_id);
+        if let Layout::Canvas { placements } = &mut self.document.layout {
+            placements.retain(|placement| placement.surface_id != surface_id);
+        }
+        self.decoded.remove(surface_id);
+    }
+
+    /// Whether a Spore is presenting right now.
+    ///
+    /// Recency rather than existence: a producer that stopped presenting should
+    /// not keep the compositor at 60 Hz forever.
+    /// Pacing for a Spore surface: interval between frames, and what handling
+    /// cost. Cheap to keep, and the only honest answer to "is it lagging".
+    fn spore_pacing(&self) -> Vec<(String, u64, f64, f64)> {
+        self.spores
+            .iter()
+            .filter(|(_, presented)| presented.frames > 0)
+            .map(|(id, presented)| {
+                let frames = presented.frames.max(1);
+                (
+                    id.clone(),
+                    frames,
+                    presented.interval_us as f64 / frames as f64 / 1000.0,
+                    presented.handler_us as f64 / frames as f64 / 1000.0,
+                )
+            })
+            .collect()
+    }
+
+    fn has_live_spore(&self) -> bool {
+        self.spores.values().any(|presented| {
+            presented
+                .last_seen
+                .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(2))
+        })
+    }
+
+    fn has_terminal(&self) -> bool {
         self.decoded.values().any(|surface| {
-            matches!(
-                surface.source,
-                ContentSource::LiveImage { .. }
-                    | ContentSource::LiveVideo { .. }
-                    | ContentSource::ExternalSurface { .. }
-            )
+            surface.source.backend() == SurfaceBackend::Native(NativeSurface::Terminal)
+        })
+    }
+
+    /// A visible video source that the lifecycle says is still speaking. A
+    /// stale or parked frame keeps its pixels but must not hold the renderer at
+    /// camera cadence; the one-second idle tick is enough to notice it return.
+    fn has_live_video(&self) -> bool {
+        if !self.canvas_visible {
+            return false;
+        }
+        let visible = visible_surface_ids(self.document.active_layout());
+        self.decoded.iter().any(|(id, surface)| {
+            if !visible.iter().any(|visible| visible == id) {
+                return false;
+            }
+            let ContentSource::LiveVideo { source_id, .. } = &surface.source else {
+                return false;
+            };
+            self.stream_lifecycle
+                .get(source_id)
+                .is_some_and(|lifecycle| lifecycle.phase == StreamPhase::Live)
         })
     }
 
@@ -10719,6 +13072,101 @@ impl App {
             })
             .min()
             .map(Duration::from_millis)
+    }
+
+    /// Observe each live-video source once per tick. Only a real phase change
+    /// bumps the wall; a new frame generation is recorded silently so an 8 fps
+    /// producer cannot turn the idle tick into an endless repaint loop.
+    fn reconcile_stream_lifecycle(&mut self, now_ms: u64) {
+        let observations = self
+            .decoded
+            .values()
+            .filter_map(|surface| {
+                let ContentSource::LiveVideo {
+                    source_id, path, ..
+                } = &surface.source
+                else {
+                    return None;
+                };
+                let stamp = std::fs::metadata(path).ok().and_then(|metadata| {
+                    let modified = metadata.modified().ok()?;
+                    let millis = modified
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .ok()?
+                        .as_millis()
+                        .try_into()
+                        .ok()?;
+                    Some((millis, metadata.len()))
+                });
+                Some((source_id.clone(), stamp))
+            })
+            .collect::<Vec<_>>();
+        let live_sources = observations
+            .iter()
+            .map(|(source_id, _)| source_id.clone())
+            .collect::<BTreeSet<_>>();
+        self.stream_lifecycle
+            .retain(|source_id, _| live_sources.contains(source_id));
+        let mut phase_changed = false;
+        for (source_id, stamp) in observations {
+            let lifecycle = self
+                .stream_lifecycle
+                .entry(source_id.clone())
+                .or_insert_with(|| StreamLifecycle::new(source_id));
+            let previous_phase = lifecycle.phase;
+            lifecycle.observe(now_ms, stamp, 5_000, 30_000);
+            phase_changed |= lifecycle.phase != previous_phase;
+        }
+        if phase_changed {
+            self.bump();
+        }
+    }
+
+    fn stream_status_card<'a>(
+        &self,
+        source_id: &str,
+        phase: StreamPhase,
+        generation: u64,
+        width: Length,
+        height: Length,
+    ) -> Element<'a, Message> {
+        let visual = self.presented_visual_theme();
+        let palette = visual.palette;
+        let (heading, detail) = match phase {
+            StreamPhase::Live => ("LIVE", "Source is delivering frames."),
+            StreamPhase::Reconnecting => (
+                "RECONNECTING",
+                "No frames from the source yet; waiting for the same session to resume.",
+            ),
+            StreamPhase::Ended => (
+                "STREAM ENDED",
+                "No frames arrived after the timeout. This does not assert that the game exited.",
+            ),
+        };
+        container(
+            column![
+                text(heading)
+                    .size(visual.metrics.small)
+                    .color(color(palette.primary)),
+                text(source_id.to_owned())
+                    .size(visual.metrics.title)
+                    .color(color(palette.text)),
+                text(format!("{detail} · generation {generation}"))
+                    .size(visual.metrics.small)
+                    .color(color(palette.text_muted)),
+            ]
+            .spacing(visual.metrics.space_2),
+        )
+        .padding(visual.metrics.space_4)
+        .width(width)
+        .height(height)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(color(palette.surface).into()),
+            ..Default::default()
+        })
+        .into()
     }
 
     fn refresh_camera_detections(&mut self) {
@@ -10790,16 +13238,33 @@ impl App {
     fn reload_live_images(&mut self) -> Task<Message> {
         let viewport = self.media_viewport();
         let scale_factor = self.scale_factor;
+        // Visible-first decode. A parked page keeps its retained frame and its
+        // document bindings, but it does not claim a decoder until a page,
+        // project focus or a window makes it visible again. The file stamp is
+        // compared on the next visible tick, so the first revealed frame is
+        // still current rather than replayed from the moment it was parked.
+        let visible = if self.canvas_visible {
+            visible_surface_ids(self.document.active_layout())
+                .into_iter()
+                .filter(|id| !self.minimized_surfaces.contains(id))
+                .collect::<BTreeSet<_>>()
+        } else {
+            BTreeSet::new()
+        };
         let mut notes: Vec<String> = Vec::new();
         let mut tasks: Vec<Task<Message>> = Vec::new();
         let mut immediate: Vec<(String, (std::time::SystemTime, u64), LiveFrameResult)> =
             Vec::new();
         for (surface_id, surface) in self.decoded.iter_mut() {
+            if !visible.contains(surface_id) {
+                continue;
+            }
             let (source_id, path, seen, raw_size) = match &mut surface.source {
                 ContentSource::LiveImage {
                     source_id,
                     path,
                     seen,
+                    ..
                 } => (source_id, path, seen, None),
                 // Raw video is uploaded by `canvas-model-viewer` directly into a
                 // stable WGPU texture. It must never enter iced's immutable
@@ -11058,14 +13523,8 @@ impl App {
         let border_color = color(palette.border);
         let muted = color(palette.text_muted);
         let text_color = color(palette.text);
-        let shell_bar_height = self
-            .overlay_on_viewport(self.overlays.fpl_mark, viewport)
-            .then_some(::canvas::DESKTOP_BAR_HEIGHT)
-            .unwrap_or_default();
-        let content_frame = Rect {
-            height: self.frame.height.saturating_sub(shell_bar_height).max(1),
-            ..self.frame
-        };
+        let shell_bar_height = self.shell_bar_height_for(viewport);
+        let content_frame = self.shell_content_frame(self.frame);
 
         let content: Element<'_, Message> = match self.document.active_layout() {
             Layout::Canvas { placements } => {
@@ -11084,17 +13543,9 @@ impl App {
                         }
                         let surface = self.decoded.get(&placement.surface_id)?;
                         let bounds = {
-                            let target = if self.maximized_surfaces.contains(&placement.surface_id)
-                            {
-                                NormalizedRect {
-                                    x: 0.0,
-                                    y: 0.0,
-                                    width: 1.0,
-                                    height: 1.0,
-                                }
-                            } else {
-                                placement.bounds
-                            };
+                            let target = self
+                                .maximized_bounds_for(&placement.surface_id)
+                                .unwrap_or(placement.bounds);
                             self.presented_surface_geometry(
                                 &placement.surface_id,
                                 target,
@@ -11115,6 +13566,7 @@ impl App {
                             return None;
                         }
                         let widget_chrome = self.widget_chrome(&placement.surface_id);
+                        let presentation = self.surface_presentation(&placement.surface_id);
                         let frameless = matches!(
                             widget_chrome,
                             Some(
@@ -11125,18 +13577,23 @@ impl App {
                         let control_height = if self.document.chrome.title
                             == SurfaceTitleMode::Hidden
                             || frameless
+                            || presentation != SurfacePresentation::Standard
                         {
                             0.0
                         } else {
                             f64::from(window_chrome.titlebar_height)
                         };
+                        let border = f64::from(window_chrome.border_width).max(0.0);
+                        let interior_width = (bounds.width - border * 2.0).max(1.0);
+                        let interior_height =
+                            (bounds.height - control_height - border * 2.0).max(1.0);
                         let content = self.surface_widget(
                             surface,
                             Length::Fill,
                             Length::Fill,
                             LogicalSize {
-                                width: bounds.width.max(1.0),
-                                height: (bounds.height - control_height).max(1.0),
+                                width: interior_width,
+                                height: interior_height,
                             },
                         );
                         let focused = self.document.focused_surface_id.as_deref()
@@ -11145,127 +13602,186 @@ impl App {
                             == Some(placement.surface_id.as_str());
                         let emphasis = self.focus_emphasis(&placement.surface_id);
                         let maximized = self.maximized_surfaces.contains(&placement.surface_id);
-                        let chrome_hidden = self.document.chrome.title == SurfaceTitleMode::Hidden;
-                        let edge = if (focused || hovered) && (!chrome_hidden || emphasis > 0.0) {
-                            if window_chrome.focus_edge == "left" {
-                                color(palette.danger)
-                            } else {
-                                color(palette.primary)
-                            }
-                        } else {
-                            border_color
-                        };
+                        let chrome_hidden = self.document.chrome.title == SurfaceTitleMode::Hidden
+                            || presentation != SurfacePresentation::Standard;
+                        let immersive = presentation == SurfacePresentation::Immersive;
                         let chrome_style = window_chrome.clone();
-                        let plane = container(column![
-                            self.surface_controls(
-                                &surface.snapshot.title,
-                                focused,
-                                maximized,
-                                widget_chrome,
-                            ),
-                            content,
-                        ])
-                        .width(Length::Fixed(bounds.width as f32))
-                        .height(Length::Fixed(bounds.height as f32))
-                        .clip(true)
-                        .style(move |_| container::Style {
-                            border: iced::Border {
-                                color: Color {
-                                    a: if emphasis > 0.0 {
-                                        0.72 + emphasis * 0.28
+                        let corner_radius = if immersive {
+                            0.0
+                        } else {
+                            match &surface.source {
+                                ContentSource::LiveImage { corner_radius, .. }
+                                | ContentSource::LiveVideo { corner_radius, .. } => corner_radius
+                                    .unwrap_or(chrome_style.border_radius)
+                                    .clamp(0.0, 12.0),
+                                _ => chrome_style.border_radius.clamp(0.0, 12.0),
+                            }
+                        };
+                        let titlebar = container(self.surface_controls(
+                            &surface.snapshot.id,
+                            &surface.snapshot.title,
+                            focused,
+                            maximized,
+                            widget_chrome,
+                            presentation,
+                            interior_width as f32,
+                        ))
+                        .padding(iced::Padding {
+                            top: 0.0,
+                            right: border as f32,
+                            bottom: 0.0,
+                            left: border as f32,
+                        })
+                        .width(Length::Fill);
+                        // Content is flush to the titlebar and to the interior
+                        // side/bottom edges. The 1px theme border is a sibling
+                        // inset, not a gap around the picture.
+                        let content = container(content)
+                            .padding(iced::Padding {
+                                top: 0.0,
+                                right: border as f32,
+                                bottom: border as f32,
+                                left: border as f32,
+                            })
+                            .width(Length::Fill)
+                            .height(Length::Fill);
+                        let plane = container(column![titlebar, content])
+                            .width(Length::Fixed(bounds.width as f32))
+                            .height(Length::Fixed(bounds.height as f32))
+                            .clip(true)
+                            .style(move |_| container::Style {
+                                border: iced::Border {
+                                    color: Color {
+                                        a: if immersive {
+                                            0.0
+                                        } else if frameless {
+                                            if hovered { 0.46 } else { 0.0 }
+                                        } else if presentation == SurfacePresentation::Chromeless {
+                                            if hovered { 0.38 } else { 0.16 }
+                                        } else if chrome_hidden {
+                                            if hovered { 0.72 } else { 0.48 }
+                                        } else if focused {
+                                            0.76
+                                        } else {
+                                            0.54
+                                        },
+                                        ..border_color
+                                    },
+                                    width: if immersive {
+                                        0.0
                                     } else if frameless && hovered {
-                                        0.46
+                                        1.0
                                     } else if frameless {
                                         0.0
+                                    } else if presentation == SurfacePresentation::Chromeless {
+                                        0.75
                                     } else if chrome_hidden {
-                                        if hovered { 0.78 } else { 0.52 }
+                                        1.0
                                     } else if focused {
-                                        0.88
+                                        chrome_style.border_width + 0.25
                                     } else {
-                                        0.62
+                                        chrome_style.border_width
                                     },
-                                    ..edge
+                                    // The shell owns one corner language. Hidden
+                                    // title bars used to silently force 4px while
+                                    // visible chrome followed the selected theme,
+                                    // producing a visibly unrelated set of tiles.
+                                    radius: if frameless || immersive {
+                                        0.0
+                                    } else {
+                                        corner_radius
+                                    }
+                                    .into(),
                                 },
-                                width: if emphasis > 0.0 {
-                                    chrome_style.border_width + 0.75 + emphasis * 1.25
-                                } else if frameless && hovered {
-                                    1.0
-                                } else if frameless {
-                                    0.0
-                                } else if chrome_hidden {
-                                    1.0
-                                } else if focused {
-                                    chrome_style.border_width + 0.5
-                                } else {
-                                    chrome_style.border_width
-                                },
-                                // The shell owns one corner language. Hidden
-                                // title bars used to silently force 4px while
-                                // visible chrome followed the selected theme,
-                                // producing a visibly unrelated set of tiles.
-                                radius: if frameless {
-                                    0.0
-                                } else {
-                                    chrome_style.border_radius
-                                }
-                                .into(),
-                            },
-                            shadow: iced::Shadow {
-                                color: Color::from_rgba8(
-                                    0,
-                                    0,
-                                    0,
-                                    if emphasis > 0.0 {
-                                        (chrome_style.shadow_opacity + emphasis * 0.22).min(0.92)
+                                shadow: iced::Shadow {
+                                    color: Color::from_rgba8(
+                                        0,
+                                        0,
+                                        0,
+                                        if immersive {
+                                            0.0
+                                        } else if emphasis > 0.0 {
+                                            (chrome_style.shadow_opacity + emphasis * 0.22)
+                                                .min(0.92)
+                                        } else if frameless {
+                                            0.0
+                                        } else if presentation == SurfacePresentation::Chromeless {
+                                            0.18
+                                        } else if chrome_hidden {
+                                            0.10
+                                        } else if focused {
+                                            chrome_style.shadow_opacity
+                                        } else {
+                                            chrome_style.shadow_opacity * 0.66
+                                        },
+                                    ),
+                                    offset: iced::Vector::new(
+                                        0.0,
+                                        if immersive || frameless {
+                                            0.0
+                                        } else if presentation == SurfacePresentation::Chromeless {
+                                            1.0
+                                        } else if chrome_hidden {
+                                            2.0
+                                        } else {
+                                            chrome_style.shadow_offset
+                                        },
+                                    ),
+                                    blur_radius: if immersive {
+                                        0.0
+                                    } else if emphasis > 0.0 {
+                                        chrome_style.shadow_blur + emphasis * 14.0
                                     } else if frameless {
                                         0.0
+                                    } else if presentation == SurfacePresentation::Chromeless {
+                                        10.0
                                     } else if chrome_hidden {
-                                        0.10
-                                    } else if focused {
-                                        chrome_style.shadow_opacity
+                                        8.0
                                     } else {
-                                        chrome_style.shadow_opacity * 0.66
+                                        chrome_style.shadow_blur
                                     },
-                                ),
-                                offset: iced::Vector::new(
-                                    0.0,
-                                    if frameless {
-                                        0.0
-                                    } else if chrome_hidden {
-                                        2.0
-                                    } else {
-                                        chrome_style.shadow_offset
-                                    },
-                                ),
-                                blur_radius: if emphasis > 0.0 {
-                                    chrome_style.shadow_blur + emphasis * 14.0
-                                } else if frameless {
-                                    0.0
-                                } else if chrome_hidden {
-                                    8.0
-                                } else {
-                                    chrome_style.shadow_blur
                                 },
-                            },
-                            ..Default::default()
-                        });
+                                ..Default::default()
+                            });
+                        // Focus is an accent on the sides and bottom only;
+                        // the titlebar/top edge stays chrome. The accent is a
+                        // vector canvas at backing resolution, not a raster dot
+                        // or a second opaque border.
+                        let mut accent_color = color(palette.primary);
+                        accent_color.a = if frameless {
+                            0.0
+                        } else if emphasis > 0.0 {
+                            0.42 + emphasis * 0.20
+                        } else if focused {
+                            0.58
+                        } else if hovered && chrome_hidden {
+                            0.40
+                        } else {
+                            0.0
+                        };
+                        let accent = canvas_widget(FocusAccent {
+                            color: accent_color,
+                            // Softer and thinner, and it starts at the
+                            // titlebar's bottom edge instead of protruding
+                            // beside the titlebar.
+                            width: if focused { 1.25 } else { 0.75 },
+                            radius: corner_radius,
+                            top: control_height as f32,
+                        })
+                        .width(Length::Fill)
+                        .height(Length::Fill);
+                        let plane = stack![plane, accent];
                         let surface_id = placement.surface_id.clone();
                         Some(
-                            container(
+                            Detached::new(
                                 mouse_area(plane)
                                     .on_enter(Message::SurfaceHover(Some(surface_id)))
                                     .on_exit(Message::SurfaceHover(None)),
+                                bounds.x,
+                                bounds.y,
+                                bounds.width,
+                                bounds.height,
                             )
-                            .width(Length::Fill)
-                            .height(Length::Fill)
-                            .padding(iced::Padding {
-                                top: bounds.y as f32,
-                                right: 0.0,
-                                bottom: 0.0,
-                                left: bounds.x as f32,
-                            })
-                            .align_x(iced::alignment::Horizontal::Left)
-                            .align_y(iced::alignment::Vertical::Top)
                             .into(),
                         )
                     })
@@ -11333,7 +13849,9 @@ impl App {
                         }
                         let mut viewport = self.media_viewport();
                         let widget_chrome = self.widget_chrome(&surface.snapshot.id);
+                        let presentation = self.surface_presentation(&surface.snapshot.id);
                         if self.document.chrome.title != SurfaceTitleMode::Hidden
+                            && presentation == SurfacePresentation::Standard
                             && !matches!(
                                 widget_chrome,
                                 Some(
@@ -11350,10 +13868,13 @@ impl App {
                             self.surface_widget(surface, Length::Fill, Length::Fill, viewport);
                         container(column![
                             self.surface_controls(
+                                &surface.snapshot.id,
                                 &surface.snapshot.title,
                                 true,
                                 true,
                                 widget_chrome,
+                                presentation,
+                                viewport.width as f32,
                             ),
                             content,
                         ])
@@ -11381,13 +13902,31 @@ impl App {
             match &self.document.background {
                 Background::Image { asset, fit } => {
                     if let Some(handle) = self.background_assets.get(&asset.sha256) {
-                        layers.push(
-                            image_widget(handle.clone())
-                                .width(Length::Fill)
-                                .height(Length::Fill)
-                                .content_fit(background_fit(*fit))
-                                .into(),
-                        );
+                        let mut image = image_widget(handle.clone())
+                            .width(Length::Fill)
+                            .height(Length::Fill);
+                        // One desk image, sliced across the wall. Re-fitting it
+                        // per window restarted the picture at every monitor and
+                        // read as cross-rendering/flipping at the seams.
+                        let sliced = if self.selected_display_ids.len() > 1
+                            && matches!(fit, BackgroundFit::Cover)
+                        {
+                            self.background_sizes.get(&asset.sha256).and_then(|source| {
+                                cover_desk_crop(*source, self.frame, viewport)
+                            })
+                        } else {
+                            None
+                        };
+                        image = match sliced {
+                            Some(crop) => image.content_fit(ContentFit::Fill).crop(Rectangle {
+                                x: crop.x,
+                                y: crop.y,
+                                width: crop.width,
+                                height: crop.height,
+                            }),
+                            None => image.content_fit(background_fit(*fit)),
+                        };
+                        layers.push(image.into());
                     }
                 }
                 Background::Shader { shader_id, .. } => layers.push(screensaver::view_in(
@@ -11395,17 +13934,48 @@ impl App {
                     self.screensaver_elapsed,
                     desk,
                 )),
-                Background::Theme => layers.push(
-                    image_widget(default_background::handle())
+                Background::Theme => {
+                    let mut image = image_widget(default_background::handle())
                         .width(Length::Fill)
-                        .height(Length::Fill)
-                        .content_fit(ContentFit::Cover)
-                        .into(),
-                ),
+                        .height(Length::Fill);
+                    let sliced = if self.selected_display_ids.len() > 1 {
+                        cover_desk_crop(default_background::SOURCE_PX, self.frame, viewport)
+                    } else {
+                        None
+                    };
+                    image = match sliced {
+                        Some(crop) => image.content_fit(ContentFit::Fill).crop(Rectangle {
+                            x: crop.x,
+                            y: crop.y,
+                            width: crop.width,
+                            height: crop.height,
+                        }),
+                        None => image.content_fit(ContentFit::Cover),
+                    };
+                    layers.push(image.into());
+                }
                 Background::Solid { .. } | Background::Gradient { .. } => {}
                 // Nothing to layer: the ground above already fell back to the
                 // theme gradient for a background this build cannot draw.
                 Background::Unsupported(_) => {}
+            }
+            // Cross-fade the previous ground over the incoming one. A workspace
+            // switch used to swap backgrounds in a single frame while only the
+            // palette eased; with different images/gradients that read as a
+            // hard flip. The incoming ground is already committed atomically;
+            // this only fades the outgoing presentation out beneath content.
+            if let Some(transition) = self.transition.as_ref() {
+                let factor = transition.factor();
+                if factor < 1.0 && transition.from_background != self.document.background
+                    && let Some(previous) = self.previous_background_layer(
+                        &transition.from_background,
+                        viewport,
+                        desk,
+                        1.0 - factor,
+                    )
+                {
+                    layers.push(previous);
+                }
             }
         }
         layers.push(content);
@@ -11486,7 +14056,11 @@ impl App {
                     width: width as f64,
                     height: height as f64,
                 };
-                let mut sheet_layers = vec![self.shell_scene_layer(scene, size)];
+                // `shell_scene_layer` re-draws an opaque ground and drops the rest
+                // of the scene on the floor: every rect and glyph in the sheet
+                // vanished, which is why a launcher row could have a badge in its
+                // scene and nothing on screen. The overlay draws its own ground.
+                let mut sheet_layers = vec![self.scene_layer(scene, size)];
                 let rows = picker.matches();
                 let start = picker.row_start();
                 sheet_layers.extend(self.native_module_buttons_selected(
@@ -11627,7 +14201,7 @@ impl App {
             );
         }
 
-        if self.overlay_on_viewport(self.overlays.fpl_mark, viewport) {
+        if self.shell_chrome_visible(viewport) {
             let workspace_name = workspace_identity_name(&self.catalog, &self.document.project_id);
             let primary = color(palette.primary);
             // A wall is an appliance, not a tiny Mac. Present stable shell
@@ -11729,7 +14303,12 @@ impl App {
                 });
             let signature: Element<'static, Message> = signature.into();
             #[cfg(feature = "lua-scenes")]
-            let signature = if let Some(presentation) = self.desktop_bar.retained() {
+            let signature = if let Some(presentation) = Self::shell_presentation_for(
+                &self.desktop_bar,
+                viewport.width,
+            )
+            .and_then(|bar| bar.retained())
+            {
                 let size = LogicalSize {
                     width: f64::from(viewport.width),
                     height: f64::from(shell_bar_height),
@@ -11784,7 +14363,12 @@ impl App {
                 .as_ref()
                 .is_none_or(|picker| picker.window_cycle)
         {
-            if let Some(presentation) = self.desktop_dock.retained() {
+            if let Some(presentation) = Self::shell_presentation_for(
+                &self.desktop_dock,
+                viewport.width,
+            )
+            .and_then(|dock| dock.retained())
+            {
                 let dock_height = ::canvas::shell_geometry::DOCK_HEIGHT;
                 let size = LogicalSize {
                     width: f64::from(viewport.width),
@@ -12139,6 +14723,183 @@ impl App {
             .into()
     }
 
+    /// Render the outgoing workspace background as a fading overlay during a
+    /// transition. Current ground is drawn first; this fades over it.
+    fn previous_background_layer<'a>(
+        &'a self,
+        background: &'a Background,
+        viewport: Rect,
+        _desk: screensaver::Field,
+        opacity: f32,
+    ) -> Option<Element<'a, Message>> {
+        let opacity = opacity.clamp(0.0, 1.0);
+        if opacity <= 0.0 {
+            return None;
+        }
+        match background {
+            Background::Image { asset, fit } => {
+                let handle = self.background_assets.get(&asset.sha256)?;
+                let mut image = image_widget(handle.clone())
+                    .width(Length::Fill)
+                    .height(Length::Fill);
+                let sliced = if self.selected_display_ids.len() > 1
+                    && matches!(fit, BackgroundFit::Cover)
+                {
+                    self.background_sizes.get(&asset.sha256).and_then(|source| {
+                        cover_desk_crop(*source, self.frame, viewport)
+                    })
+                } else {
+                    None
+                };
+                image = match sliced {
+                    Some(crop) => image.content_fit(ContentFit::Fill).crop(Rectangle {
+                        x: crop.x,
+                        y: crop.y,
+                        width: crop.width,
+                        height: crop.height,
+                    }),
+                    None => image.content_fit(background_fit(*fit)),
+                };
+                Some(image.opacity(opacity).into())
+            }
+            Background::Theme => {
+                let mut image = image_widget(default_background::handle())
+                    .width(Length::Fill)
+                    .height(Length::Fill);
+                let sliced = if self.selected_display_ids.len() > 1 {
+                    cover_desk_crop(default_background::SOURCE_PX, self.frame, viewport)
+                } else {
+                    None
+                };
+                image = match sliced {
+                    Some(crop) => image.content_fit(ContentFit::Fill).crop(Rectangle {
+                        x: crop.x,
+                        y: crop.y,
+                        width: crop.width,
+                        height: crop.height,
+                    }),
+                    None => image.content_fit(ContentFit::Cover),
+                };
+                Some(image.opacity(opacity).into())
+            }
+            Background::Solid { color } => {
+                let fill = rgba([
+                    color[0],
+                    color[1],
+                    color[2],
+                    (f32::from(color[3]) * opacity).round() as u8,
+                ]);
+                Some(
+                    container(space::horizontal())
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .style(move |_| container::Style {
+                            background: Some(fill.into()),
+                            ..Default::default()
+                        })
+                        .into(),
+                )
+            }
+            Background::Gradient {
+                angle_degrees,
+                stops,
+            } => {
+                let faded = stops
+                    .iter()
+                    .map(|stop| GradientStop {
+                        offset: stop.offset,
+                        color: [
+                            stop.color[0],
+                            stop.color[1],
+                            stop.color[2],
+                            (f32::from(stop.color[3]) * opacity).round() as u8,
+                        ],
+                    })
+                    .collect::<Vec<_>>();
+                let background = gradient(*angle_degrees, &faded);
+                Some(
+                    container(space::horizontal())
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .style(move |_| container::Style {
+                            background: Some(background.into()),
+                            ..Default::default()
+                        })
+                        .into(),
+                )
+            }
+            Background::Shader { .. } | Background::Unsupported(_) => None,
+        }
+    }
+
+    /// Pick the retained shell scene for a window width. Exact match wins;
+    /// otherwise use the nearest composed width instead of falling back to the
+    /// desk-wide scene, which would compress/clip a different monitor's layout.
+    #[cfg(feature = "lua-scenes")]
+    fn shell_presentation_for(
+        presentations: &BTreeMap<u32, ::canvas::shell_presentation::Presentation>,
+        width: u32,
+    ) -> Option<&::canvas::shell_presentation::Presentation> {
+        presentations.get(&width).or_else(|| {
+            presentations
+                .iter()
+                .min_by_key(|(candidate, _)| candidate.abs_diff(width))
+                .map(|(_, presentation)| presentation)
+        })
+    }
+
+    /// Shell chrome belongs to each host window, not just the leftmost
+    /// display. `fpl_mark` still owns whether the shell is shown at all; its
+    /// old leftmost anchor must not hide the bar and dock on the other
+    /// displays of a multi-monitor Studio wall.
+    fn shell_chrome_visible(&self, viewport: Rect) -> bool {
+        if matches!(self.overlays.fpl_mark, OverlayTarget::Hidden) {
+            return false;
+        }
+        self.selected_display_frames()
+            .iter()
+            .any(|frame| intersection_area(viewport, *frame) > 0)
+    }
+
+    fn shell_bar_height_for(&self, viewport: Rect) -> u32 {
+        if self.shell_chrome_visible(viewport) {
+            ::canvas::DESKTOP_BAR_HEIGHT
+        } else {
+            0
+        }
+    }
+
+    /// The bottom dock floats over content, but a maximized window is a
+    /// deliberate request for usable space and must stop above it.
+    fn shell_dock_height_for(&self, viewport: Rect) -> u32 {
+        #[cfg(feature = "lua-scenes")]
+        {
+            if self.shell_chrome_visible(viewport) {
+                ::canvas::shell_geometry::DOCK_HEIGHT as u32
+                    + ::canvas::shell_geometry::DOCK_BOTTOM_MARGIN as u32
+            } else {
+                0
+            }
+        }
+        #[cfg(not(feature = "lua-scenes"))]
+        {
+            let _ = viewport;
+            0
+        }
+    }
+
+    /// Layout content frame for a host window. The floating dock overlays the
+    /// desk, so ordinary placements keep their authored geometry; maximize
+    /// targets reserve `shell_dock_height_for` per display separately. The top
+    /// bar is a real inset because content must never be hidden under it.
+    fn shell_content_frame(&self, viewport: Rect) -> Rect {
+        let inset = self.shell_bar_height_for(viewport);
+        Rect {
+            height: viewport.height.saturating_sub(inset).max(1),
+            ..viewport
+        }
+    }
+
     fn overlay_on_viewport(&self, target: OverlayTarget, viewport: Rect) -> bool {
         let mut selected = self
             .selected_display_ids
@@ -12270,6 +15031,8 @@ fn shortcut_help<'a>(
          Ctrl-0                 Show Canvas on every display\n\
          {SNAP_LAYOUT_KEYS:<22} Snap layout to saved view (again to restore)\n\
          {FIT_LAYOUT_KEYS:<22} Fit layout to the displays Canvas is on\n\
+         {MAXIMIZE_SURFACE_KEYS:<22} Maximize the focused surface on its display\n\
+         {SPAN_ALL_KEYS:<22} Span the focused surface across all displays\n\
          {CANVAS_TOGGLE_KEYS:<22} Toggle Canvas\n\
          {JARVIS_TOGGLE_KEYS:<22} Toggle JARVIS presence\n\
           {JARVIS_TEXT_KEYS:<22} Text to JARVIS\n\
@@ -12336,7 +15099,22 @@ fn load_terminal(
     shell: &str,
     title: Option<String>,
 ) -> Result<LoadedContent, Failure> {
-    let (master_fd, stdin_fd, pid) = terminal::spawn_terminal(shell).map_err(Failure::resource)?;
+    let pty = terminal::Pty::spawn(shell, 100, 32).map_err(Failure::resource)?;
+    // The reading end belongs to a thread that blocks: the kernel wakes it when
+    // the program writes, so no keystroke's echo waits for a poll.
+    match pty.reader() {
+        Ok(reader) => {
+            if let Some(sender) = TERMINAL_SENDER.get() {
+                terminal::pump(reader, surface_id.clone(), sender.clone());
+            }
+        }
+        Err(error) => return Err(Failure::resource(error)),
+    }
+    if let Some(surface_id_reader) = Some(surface_id.clone()) {
+        let _ = surface_id_reader;
+    }
+    let host = soil_vt::Host::spawn(120, 40, 2_000)
+        .map_err(|error| Failure::resource(error.to_string()))?;
     let display_title = title.unwrap_or_else(|| format!("Terminal: {shell}"));
     let snapshot = SurfaceSnapshot {
         id: surface_id.clone(),
@@ -12352,12 +15130,7 @@ fn load_terminal(
     };
     Ok(LoadedContent {
         snapshot,
-        source: ContentSource::Terminal {
-            master_fd,
-            stdin_fd,
-            pid,
-            buffer: String::new(),
-        },
+        source: ContentSource::Terminal { pty, host },
         handle: iced::widget::image::Handle::from_rgba(1, 1, vec![0, 0, 0, 0]),
         asset: AssetRef {
             sha256: format!("{:x}", Sha256::digest(surface_id.as_bytes())),
@@ -12438,6 +15211,69 @@ fn gradient(angle_degrees: f32, stops: &[GradientStop]) -> iced::gradient::Linea
     )
 }
 
+/// Shrink a window to the fitted content plus its titlebar and thin border,
+/// centered inside the allocation slot. The allocation is never changed; the
+/// unused remainder is desktop. `None` means the surface fills its slot.
+fn shrink_wrap_visible_bounds(
+    allocation: LogicalRect,
+    content_aspect: Option<f32>,
+    titlebar_height: f64,
+    border: f64,
+) -> LogicalRect {
+    let Some(aspect) = content_aspect
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .map(f64::from)
+    else {
+        return allocation;
+    };
+    let border = border.max(0.0);
+    let inner_width = (allocation.width - border * 2.0).max(1.0);
+    let inner_height = (allocation.height - titlebar_height - border * 2.0).max(1.0);
+    let inner_aspect = inner_width / inner_height;
+    let (content_width, content_height) = if inner_aspect > aspect {
+        (inner_height * aspect, inner_height)
+    } else {
+        (inner_width, inner_width / aspect)
+    };
+    let window_width = (content_width + border * 2.0).min(allocation.width);
+    let window_height = (content_height + titlebar_height + border * 2.0).min(allocation.height);
+    LogicalRect {
+        x: allocation.x + (allocation.width - window_width) / 2.0,
+        y: allocation.y + (allocation.height - window_height) / 2.0,
+        width: window_width.max(1.0),
+        height: window_height.max(1.0),
+    }
+}
+
+/// Map the workspace's explicit media fit policy onto iced's image fit.
+///
+/// The workspace owns the allocated rectangle. `Cover` fills it and crops;
+/// `Fit` preserves the whole frame (including attribution) with letterboxing;
+/// `Stretch` fills without preserving aspect. Layout geometry is never derived
+/// from source pixels here.
+/// The child extent a `Cover` video surface must occupy before clipping to
+/// the allocated rectangle. It preserves source aspect and is never smaller
+/// than the allocation on either axis, so the allocation itself is untouched.
+fn cover_child_size(viewport: LogicalSize, source_width: u32, source_height: u32) -> (f32, f32) {
+    let source_aspect = (source_width as f32).max(1.0) / (source_height as f32).max(1.0);
+    let viewport_width = viewport.width.max(1.0) as f32;
+    let viewport_height = viewport.height.max(1.0) as f32;
+    let viewport_aspect = (viewport_width / viewport_height).max(0.001);
+    if viewport_aspect > source_aspect {
+        (viewport_width, viewport_width / source_aspect)
+    } else {
+        (viewport_height * source_aspect, viewport_height)
+    }
+}
+
+fn surface_fit(fit: SurfaceFit) -> ContentFit {
+    match fit {
+        SurfaceFit::Cover => ContentFit::Cover,
+        SurfaceFit::Fit => ContentFit::Contain,
+        SurfaceFit::Stretch => ContentFit::Fill,
+    }
+}
+
 fn background_fit(fit: BackgroundFit) -> ContentFit {
     match fit {
         BackgroundFit::Cover => ContentFit::Cover,
@@ -12445,6 +15281,73 @@ fn background_fit(fit: BackgroundFit) -> ContentFit {
         BackgroundFit::Stretch => ContentFit::Fill,
         BackgroundFit::Center => ContentFit::None,
     }
+}
+
+/// The owner projection is optional because its publisher (Hysteresis/Soil) may
+/// not be running. Absent means the catalog compatibility path, never a
+/// fabricated multi-Desktop roster.
+fn load_switcher_projection(
+    catalog: &Catalog,
+    desktop_id: &str,
+) -> canvas_core::desktop_projection::ProjectionTree {
+    let principal = projection_principal();
+    match ::canvas::runtime_config::read(
+        std::path::Path::new("switcher/projection.json"),
+        1024 * 1024,
+    ) {
+        Ok(Some(bytes)) => match serde_json::from_slice::<
+            canvas_core::desktop_projection::DesktopProjection,
+        >(&bytes)
+        {
+            Ok(projection) if projection.principal == principal => {
+                match canvas_core::desktop_projection::ProjectionTree::new(projection) {
+                    Ok(tree) => return tree,
+                    Err(error) => eprintln!("Canvas switcher projection rejected: {error}"),
+                }
+            }
+            Ok(projection) => eprintln!(
+                "Canvas switcher projection is for principal {}; keeping catalog projection for {principal}",
+                projection.principal
+            ),
+            Err(error) => eprintln!("Canvas switcher projection unreadable: {error}"),
+        },
+        Ok(None) => {}
+        Err(error) => eprintln!("Canvas switcher projection ignored: {error}"),
+    }
+    canvas_core::desktop_projection::ProjectionTree::from_catalog(
+        &principal,
+        desktop_id,
+        &format!("{} Desktop", hostname()),
+        catalog
+            .projects
+            .iter()
+            .map(|project| (project.id.clone(), project.name.clone())),
+        1,
+    )
+    .expect("a valid catalog produces a valid compatibility projection")
+}
+
+fn projection_principal() -> String {
+    std::env::var("CANVAS_PRINCIPAL")
+        .or_else(|_| std::env::var("USER"))
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty() && value.len() <= 160)
+        .unwrap_or_else(|| "local".into())
+}
+
+fn desktop_identity() -> String {
+    std::env::var("CANVAS_DESKTOP_ID")
+        .ok()
+        .map(|id| id.trim().to_owned())
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= 64
+                && !id.contains('/')
+                && !id.contains(' ')
+                && !id.contains(':')
+        })
+        .unwrap_or_else(hostname)
 }
 
 fn hostname() -> String {
@@ -12729,6 +15632,42 @@ fn layout_surface_bounds(
     }
 }
 
+fn intersection_area(a: Rect, b: Rect) -> u64 {
+    let Some((left, top, right, bottom)) = intersection_edges(a, b) else {
+        return 0;
+    };
+    (right - left) as u64 * (bottom - top) as u64
+}
+
+fn intersection_rect(a: Rect, b: Rect) -> Option<Rect> {
+    let (left, top, right, bottom) = intersection_edges(a, b)?;
+    Some(Rect {
+        x: left,
+        y: top,
+        width: u32::try_from(right - left).ok()?,
+        height: u32::try_from(bottom - top).ok()?,
+    })
+}
+
+fn intersection_edges(a: Rect, b: Rect) -> Option<(i32, i32, i32, i32)> {
+    let left = a.x.max(b.x);
+    let top = a.y.max(b.y);
+    let right =
+        a.x.checked_add_unsigned(a.width)?
+            .min(b.x.checked_add_unsigned(b.width)?);
+    let bottom =
+        a.y.checked_add_unsigned(a.height)?
+            .min(b.y.checked_add_unsigned(b.height)?);
+    (right > left && bottom > top).then_some((left, top, right, bottom))
+}
+
+fn point_in_rect(x: f64, y: f64, rect: Rect) -> bool {
+    x >= f64::from(rect.x)
+        && x < f64::from(rect.x) + f64::from(rect.width)
+        && y >= f64::from(rect.y)
+        && y < f64::from(rect.y) + f64::from(rect.height)
+}
+
 fn logical_to_screen_rect(bounds: LogicalRect, frame: Rect) -> Option<Rect> {
     if ![bounds.x, bounds.y, bounds.width, bounds.height]
         .iter()
@@ -12769,19 +15708,29 @@ fn normalize_visible_surface_bounds_with_shell(
     chrome: SurfaceChrome,
     shell_height: u32,
 ) -> NormalizedRect {
+    normalize_visible_surface_bounds_with_shell_insets(bounds, frame, chrome, shell_height, 0)
+}
+
+fn normalize_visible_surface_bounds_with_shell_insets(
+    bounds: LogicalRect,
+    frame: Rect,
+    chrome: SurfaceChrome,
+    shell_top: u32,
+    shell_bottom: u32,
+) -> NormalizedRect {
     let bounds = LogicalRect {
-        y: bounds.y - f64::from(shell_height),
+        y: bounds.y - f64::from(shell_top),
         ..bounds
     };
-    // Metrics come from the *content* frame, because that is the frame
-    // `presented_surface_geometry` projected through. Using the full frame here
-    // made a stored height shrink by the bar's share on every drag.
     let content = Rect {
-        height: frame.height.saturating_sub(shell_height).max(1),
+        height: frame
+            .height
+            .saturating_sub(shell_top)
+            .saturating_sub(shell_bottom)
+            .max(1),
         ..frame
     };
-    let (padding, inner_width, inner_height, gap_inset) =
-        surface_layout_metrics(content, chrome);
+    let (padding, inner_width, inner_height, gap_inset) = surface_layout_metrics(content, chrome);
     // Horizontal positions may be negative when a surface is parked partly
     // offscreen. The interaction engine has already kept a usable section of
     // its top bar reachable, so clamping the origin here would turn the move
@@ -12858,6 +15807,14 @@ fn module_key(
     hasher.finish()
 }
 
+/// Generated modules carry a composed snapshot. Keep the source ceiling equal
+/// to the Lua scene ceiling rather than the smaller adapter ceiling.
+#[cfg(feature = "lua-scenes")]
+// The SDK and a chart snapshot are one artifact. A few hundred points still
+// fit comfortably; keep a hard 128 KiB ceiling instead of forcing every chart
+// Spore to truncate its data below the SDK's own size.
+const MAX_MODULE_BYTES: usize = 128 * 1024;
+
 /// Digest the two authored files that define a module. Missing/error states are
 /// hashed too, so installing or repairing a file changes the retained key and
 /// triggers a fresh candidate render on the next one-second poll.
@@ -12867,16 +15824,36 @@ fn module_artifact_revision(name: &str) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for extension in ["json", "lua"] {
         let relative = PathBuf::from("modules").join(format!("{name}.{extension}"));
-        match ::canvas::runtime_config::read(
-            &relative,
-            ::canvas::stream_binding::MAX_ADAPTER_BYTES as u64,
-        ) {
+        match ::canvas::runtime_config::read(&relative, MAX_MODULE_BYTES as u64) {
             Ok(Some(bytes)) => bytes.hash(&mut hasher),
             Ok(None) => "missing".hash(&mut hasher),
             Err(error) => error.to_string().hash(&mut hasher),
         }
     }
     hasher.finish()
+}
+
+/// A module failure a person can scan, while the complete traceback stays on
+/// the CLI. A stack trace pasted over a window obscures the app behind it; the
+/// wall needs the first actionable line, not the whole Lua trace.
+fn module_error_summary(reason: &str) -> String {
+    // Lua's traceback separator is a newline, but a host can also hand us a
+    // Unicode line break or a single escaped line. Stop at any of them, and at
+    // the traceback marker even if the separator was lost in transport.
+    let reason = reason
+        .split_once("stack traceback:")
+        .map_or(reason, |(head, _)| head);
+    let line = reason
+        .split(['\n', '\r', '\u{2028}', '\u{2029}', '\u{0085}'])
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("module render failed");
+    let line = line.strip_prefix("Canvas Lua rejected: ").unwrap_or(line);
+    let mut summary: String = line.chars().take(180).collect();
+    if line.chars().count() > 180 {
+        summary.push('…');
+    }
+    summary
 }
 
 /// Run an authored module against its declared inputs and return its scene.
@@ -12893,7 +15870,76 @@ fn resolve_module(
     theme: ::canvas::lua_module::ModuleThemeTokens,
     now_ms: u64,
 ) -> std::result::Result<::canvas::lua_module::RetainedModuleScene, String> {
-    resolve_module_event(name, inputs, theme, now_ms, None)
+    resolve_module_event(
+        name,
+        inputs,
+        theme,
+        now_ms,
+        None,
+        ::canvas::lua_module::ModuleView::default(),
+    )
+}
+
+/// Every composed Lua UI in the runtime modules directory.
+///
+/// Title from the manifest, because the file name is an implementation detail
+/// and the launcher is the one place a person reads names.
+fn composed_modules() -> Vec<(String, String)> {
+    let Some(root) = ::canvas::runtime_config::root() else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(root.join("modules")) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(source) = std::fs::read_to_string(&path).ok() else {
+            continue;
+        };
+        let Ok(manifest) = ::canvas::lua_module::ModuleManifest::parse(&source) else {
+            continue;
+        };
+        // A module with required inputs is not launchable by a person: there is
+        // nothing to type into it from the launcher, and a surface that can never
+        // resolve is worse than an entry that is honest about it.
+        if manifest.inputs.iter().any(|input| input.required) {
+            continue;
+        }
+        if !manifest.capabilities.write_scene {
+            continue;
+        }
+        found.push((manifest.id.clone(), manifest.title.clone()));
+    }
+    found.sort();
+    found
+}
+
+/// Write the launch spec for a composed UI, returning its path.
+///
+/// The spec goes through the same sanctioned directory as any other widget, so a
+/// launcher entry cannot name a path of its own choosing.
+fn write_spore_spec(surface_id: &str, module: &str) -> Result<String, String> {
+    let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+    let dir = PathBuf::from(home).join(".canvas/widgets");
+    std::fs::create_dir_all(&dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
+    let path = dir.join(format!("{surface_id}.json"));
+    let spec = serde_json::json!({
+        "schema_version": 2,
+        "id": surface_id,
+        "kind": "module",
+        "module": module,
+        "inputs": {},
+    });
+    std::fs::write(
+        &path,
+        serde_json::to_vec_pretty(&spec).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| format!("write {}: {error}", path.display()))?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 fn launcher_task(
@@ -12929,11 +15975,12 @@ fn resolve_module_event(
     theme: ::canvas::lua_module::ModuleThemeTokens,
     now_ms: u64,
     event: Option<::canvas::lua_module::ModuleEvent>,
+    view: ::canvas::lua_module::ModuleView,
 ) -> std::result::Result<::canvas::lua_module::RetainedModuleScene, String> {
     use ::canvas::lua_module::{LuaModule, ModuleInputSnapshot, ModuleManifest};
     use ::canvas::lua_scene::{LuaSceneCapabilities, LuaSceneLimits};
 
-    let limit = ::canvas::stream_binding::MAX_ADAPTER_BYTES as u64;
+    let limit = MAX_MODULE_BYTES as u64;
     let read = |file: &str| -> std::result::Result<Option<String>, String> {
         let relative = PathBuf::from("modules").join(file);
         ::canvas::runtime_config::read(&relative, limit)
@@ -12964,23 +16011,22 @@ fn resolve_module_event(
     // a surface reference has to come from a trusted caller, and a spec written
     // by an agent is not one. A module that asks for one fails loudly here
     // rather than drawing a blank where a video should be.
-    let mut module = LuaModule::load(
+    let mut module = LuaModule::load_with_view(
         manifest,
         source,
         snapshot.clone(),
         theme,
+        view,
         BTreeMap::new(),
         LuaSceneCapabilities::default(),
         LuaSceneLimits::default(),
     )
     .map_err(|error| error.to_string())?;
     if let Some(event) = event {
-        let snapshot = ModuleInputSnapshot {
-            revision: 2,
-            ..snapshot
-        };
+        // No input changed: a click is not new data, so the revision stays where
+        // it is and only the event and the view's memory move.
         module
-            .update(snapshot, theme, event)
+            .update_event(theme, event)
             .map_err(|error| error.to_string())?;
     }
     Ok(module.retained().clone())
@@ -13027,6 +16073,14 @@ fn scene_ink(ink: Option<SemanticInk>, palette: &ThemePalette) -> [u8; 3] {
         SemanticInk::Danger => palette.danger,
         SemanticInk::Info => palette.info,
     }
+}
+
+fn module_button_contains(button: &::canvas::lua_module::ModuleButton, x: f32, y: f32) -> bool {
+    let left = (button.x + 4.0) / 8.0;
+    let top = 1.0 - (button.y + 4.0) / 8.0;
+    let width = button.width / 8.0;
+    let height = button.height / 8.0;
+    x >= left && x <= left + width && y >= top && y <= top + height
 }
 
 fn scene_node_position(translation: [f32; 3], viewport: LogicalSize) -> [f32; 2] {
@@ -13353,7 +16407,7 @@ fn load_background(path: PathBuf) -> Result<LoadedBackground, Failure> {
         )));
     }
     let sha256 = hash_file(&path)?;
-    let (handle, media_type, _) = decode_image(&path)?;
+    let (handle, media_type, source_px) = decode_image(&path)?;
     Ok(LoadedBackground {
         asset: AssetRef {
             sha256,
@@ -13361,6 +16415,7 @@ fn load_background(path: PathBuf) -> Result<LoadedBackground, Failure> {
             byte_length: metadata.len(),
         },
         handle,
+        source_px,
     })
 }
 
@@ -13664,6 +16719,33 @@ mod platform {
             | NSApplicationPresentationOptions::NSApplicationPresentationAutoHideMenuBar
     }
 
+    /// A deterministic topology for the isolated qualification harness. The
+    /// value is the same `DisplayInfo` JSON the control surface publishes, so a
+    /// test can reproduce the Studio wall without borrowing its real screens.
+    fn virtual_displays() -> Option<Result<Vec<DisplayInfo>, String>> {
+        let raw = std::env::var("CANVAS_VIRTUAL_DISPLAYS").ok()?;
+        Some(parse_virtual_displays(&raw))
+    }
+
+    pub(super) fn parse_virtual_displays(raw: &str) -> Result<Vec<DisplayInfo>, String> {
+        let displays = serde_json::from_str::<Vec<DisplayInfo>>(raw)
+            .map_err(|error| format!("CANVAS_VIRTUAL_DISPLAYS: {error}"))?;
+        if displays.is_empty() {
+            return Err("CANVAS_VIRTUAL_DISPLAYS must name at least one display".into());
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for display in &displays {
+            if display.id.is_empty()
+                || display.frame.width == 0
+                || display.frame.height == 0
+                || !ids.insert(display.id.as_str())
+            {
+                return Err("CANVAS_VIRTUAL_DISPLAYS has an empty, duplicate or zero-size display".into());
+            }
+        }
+        Ok(displays)
+    }
+
     /// Canvas reads its own screens. Routing this through Dock Control made a
     /// second process a hard dependency of Canvas knowing where it can draw:
     /// with nothing listening on the control socket the inventory came back
@@ -13671,12 +16753,21 @@ mod platform {
     /// and Canvas could not be targeted at one.
     #[cfg(target_os = "macos")]
     pub fn displays() -> Result<Vec<DisplayInfo>, String> {
+        if let Some(displays) = virtual_displays() {
+            return displays;
+        }
         Ok(canvas_control::displays::enumerate()?
             .iter()
             .map(|display| DisplayInfo {
                 id: display.id.clone(),
                 name: display.name.clone(),
                 frame: canvas_frame(display),
+                visible_frame: Some(Rect {
+                    x: display.visible_frame.x,
+                    y: display.visible_frame.y,
+                    width: display.visible_frame.width,
+                    height: display.visible_frame.height,
+                }),
                 primary: display.primary,
             })
             .collect())
@@ -13740,7 +16831,7 @@ mod platform {
 
     #[cfg(not(target_os = "macos"))]
     pub fn displays() -> Result<Vec<DisplayInfo>, String> {
-        Ok(Vec::new())
+        virtual_displays().unwrap_or_else(|| Ok(Vec::new()))
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -13832,7 +16923,14 @@ impl Drop for SocketGuard {
     }
 }
 
-fn start_server() -> Result<(PendingReceiver, SocketGuard), String> {
+fn start_server() -> Result<
+    (
+        PendingReceiver,
+        SocketGuard,
+        tokio::sync::mpsc::UnboundedReceiver<()>,
+    ),
+    String,
+> {
     unsafe {
         libc::umask(0o077);
     }
@@ -13871,14 +16969,24 @@ fn start_server() -> Result<(PendingReceiver, SocketGuard), String> {
     fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))
         .map_err(|error| error.to_string())?;
     let (sender, receiver) = mpsc::sync_channel::<Pending>(64);
+    let (wake_sender, wake_receiver) = tokio::sync::mpsc::unbounded_channel();
     std::thread::Builder::new()
         .name("canvas-control".into())
-        .spawn(move || serve(listener, sender, lock))
+        .spawn(move || serve(listener, sender, wake_sender, lock))
         .map_err(|error| error.to_string())?;
-    Ok((Arc::new(Mutex::new(receiver)), SocketGuard { path: socket }))
+    Ok((
+        Arc::new(Mutex::new(receiver)),
+        SocketGuard { path: socket },
+        wake_receiver,
+    ))
 }
 
-fn serve(listener: UnixListener, sender: SyncSender<Pending>, _lock: File) {
+fn serve(
+    listener: UnixListener,
+    sender: SyncSender<Pending>,
+    wake: tokio::sync::mpsc::UnboundedSender<()>,
+    _lock: File,
+) {
     for accepted in listener.incoming() {
         let mut stream = match accepted {
             Ok(stream) => stream,
@@ -13924,6 +17032,9 @@ fn serve(listener: UnixListener, sender: SyncSender<Pending>, _lock: File) {
         {
             break;
         }
+        // Wake the renderer/event loop now. Waiting for the next idle tick is
+        // how a 1 Hz shell turned a 10 ms switch into a 1 s reply.
+        let _ = wake.send(());
         match reply_receiver.recv_timeout(Duration::from_secs(30)) {
             Ok(reply) => {
                 if is_text {
@@ -14052,6 +17163,290 @@ fn double_click(
     })
 }
 
+/// The receiving end of the terminal channel, taken by the subscription's builder.
+///
+/// `Subscription::run` takes a plain function pointer, so the receiver cannot be
+/// captured in a closure; a static is the idiomatic place for it in iced.
+static TERMINAL_SENDER: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<(String, Vec<u8>)>> =
+    std::sync::OnceLock::new();
+
+static SPORE_EVENTS: Mutex<
+    Option<tokio::sync::mpsc::UnboundedReceiver<crate::spore_socket::SporeEvent>>,
+> = Mutex::new(None);
+static TERMINAL_CHUNKS: std::sync::Mutex<
+    Option<tokio::sync::mpsc::UnboundedReceiver<(String, Vec<u8>)>>,
+> = std::sync::Mutex::new(None);
+static CONTROL_WAKE: std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<()>>> =
+    std::sync::Mutex::new(None);
+static HOTKEY_WAKE: std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<()>>> =
+    std::sync::Mutex::new(None);
+
+fn spore_events_stream() -> impl iced::futures::Stream<Item = Message> {
+    let receiver = SPORE_EVENTS.lock().ok().and_then(|mut slot| slot.take());
+    iced::futures::stream::unfold(receiver, |state| async move {
+        let mut receiver = state?;
+        receiver
+            .recv()
+            .await
+            .map(|event| (Message::SporeEvent(event), Some(receiver)))
+    })
+}
+
+fn control_wake_stream() -> impl iced::futures::Stream<Item = Message> {
+    let receiver = CONTROL_WAKE.lock().ok().and_then(|mut slot| slot.take());
+    iced::futures::stream::unfold(receiver, |state| async move {
+        let mut receiver = state?;
+        receiver
+            .recv()
+            .await
+            .map(|_| (Message::ControlWake, Some(receiver)))
+    })
+}
+
+fn hotkey_wake_stream() -> impl iced::futures::Stream<Item = Message> {
+    let receiver = HOTKEY_WAKE.lock().ok().and_then(|mut slot| slot.take());
+    iced::futures::stream::unfold(receiver, |state| async move {
+        let mut receiver = state?;
+        receiver
+            .recv()
+            .await
+            .map(|_| (Message::HotkeyWake, Some(receiver)))
+    })
+}
+
+fn terminal_chunks_stream() -> impl iced::futures::Stream<Item = Message> {
+    let receiver = TERMINAL_CHUNKS.lock().ok().and_then(|mut slot| slot.take());
+    iced::futures::stream::unfold(receiver, |state| async move {
+        let mut receiver = state?;
+        receiver
+            .recv()
+            .await
+            .map(|(surface_id, bytes)| (Message::TerminalChunk(surface_id, bytes), Some(receiver)))
+    })
+}
+
+/// A terminal grid drawn as one canvas.
+///
+/// The previous renderer was a column of `rich_text` widgets, one per row: iced
+/// laid out forty paragraphs per frame to draw one screen, and a row wider than
+/// the widget wrapped there instead of at the grid's edge. A canvas draws exactly
+/// the cells that fit, at the positions the emulator chose — and it can draw the
+/// cursor, which a text widget has no way to represent.
+/// Cursor and bell behaviour, read from the terminal Spore's Lua config.
+#[derive(Debug, Clone)]
+struct TerminalConfig {
+    cursor: CursorConfig,
+    bell: BellConfig,
+}
+
+#[derive(Debug, Clone)]
+struct CursorConfig {
+    blink: bool,
+    period_ms: u64,
+}
+
+#[derive(Debug, Clone)]
+struct BellConfig {
+    enabled: bool,
+    sound: String,
+    volume: f32,
+}
+
+impl Default for TerminalConfig {
+    fn default() -> Self {
+        Self {
+            cursor: CursorConfig {
+                blink: true,
+                period_ms: 530,
+            },
+            bell: BellConfig {
+                enabled: true,
+                sound: "/System/Library/Sounds/Glass.aiff".to_owned(),
+                volume: 0.35,
+            },
+        }
+    }
+}
+
+impl TerminalConfig {
+    /// A missing or broken config is not an error: a terminal with the default
+    /// cursor and a quiet bell is still a terminal.
+    fn load() -> Self {
+        let mut config = Self::default();
+        let candidate = std::env::var_os("HOME").map(|home| {
+            std::path::PathBuf::from(home)
+                .join("Library/Application Support/Dock/canvas/modules/terminal-v1.lua")
+        });
+        let source = candidate
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .unwrap_or_else(|| include_str!("../../../config/modules/terminal-v1.lua").to_owned());
+        let lua = mlua::Lua::new();
+        let table: mlua::Table = match lua.load(&source).eval() {
+            Ok(table) => table,
+            Err(error) => {
+                eprintln!("terminal config: {error}");
+                return config;
+            }
+        };
+        if let Ok(cursor) = table.get::<mlua::Table>("cursor") {
+            config.cursor.blink = cursor.get("blink").unwrap_or(config.cursor.blink);
+            config.cursor.period_ms = cursor
+                .get::<u64>("period_ms")
+                .ok()
+                .filter(|ms| *ms >= 100)
+                .unwrap_or(config.cursor.period_ms);
+        }
+        if let Ok(bell) = table.get::<mlua::Table>("bell") {
+            config.bell.enabled = bell.get("enabled").unwrap_or(config.bell.enabled);
+            config.bell.sound = bell.get("sound").unwrap_or(config.bell.sound);
+            config.bell.volume = bell.get::<f32>("volume").unwrap_or(config.bell.volume);
+        }
+        config
+    }
+}
+
+impl BellConfig {
+    /// Ring the bell through the platform's own sound player.
+    ///
+    /// Not a crate: a bell is one short file and the system already knows how to
+    /// play it, and a detach-and-forget process cannot stall a frame.
+    fn ring(&self) {
+        if !self.enabled || self.sound.is_empty() {
+            return;
+        }
+        let mut command = std::process::Command::new("afplay");
+        command
+            .arg("-v")
+            .arg(format!("{:.2}", self.volume.clamp(0.0, 1.0)))
+            .arg(&self.sound)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let _ = command.spawn();
+    }
+}
+
+struct TerminalGrid {
+    snapshot: std::sync::Arc<soil_vt::Snapshot>,
+    background: Color,
+    default_ink: Color,
+    cursor_ink: Color,
+    cursor_on: bool,
+}
+
+impl iced::widget::canvas::Program<Message> for TerminalGrid {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &iced::Renderer,
+        _theme: &iced::Theme,
+        bounds: iced::Rectangle,
+        _cursor: iced::mouse::Cursor,
+    ) -> Vec<iced::widget::canvas::Geometry> {
+        use iced::widget::canvas::{Frame, Text};
+
+        let mut frame = Frame::new(renderer, bounds.size());
+        frame.fill_rectangle(iced::Point::ORIGIN, bounds.size(), self.background);
+
+        let cell_w = TERMINAL_CELL_WIDTH;
+        let cell_h = TERMINAL_LINE_HEIGHT;
+        let rows = ((bounds.height / cell_h).floor() as u16).min(self.snapshot.rows);
+        let cols = ((bounds.width / cell_w).floor() as u16).min(self.snapshot.cols);
+        let ink_of = |rgb: Option<soil_vt::Rgb>, fallback: Color| {
+            rgb.map(|rgb| Color::from_rgb8(rgb.r, rgb.g, rgb.b))
+                .unwrap_or(fallback)
+        };
+
+        for y in 0..rows {
+            let mut x = 0;
+            while x < cols {
+                let Some(cell) = self.snapshot.cell(x, y) else {
+                    break;
+                };
+                let ink = ink_of(cell.bg, self.background);
+                let start = x;
+                while x < cols {
+                    match self.snapshot.cell(x, y) {
+                        Some(next) if ink_of(next.bg, self.background) == ink => x += 1,
+                        _ => break,
+                    }
+                }
+                if ink != self.background {
+                    frame.fill_rectangle(
+                        iced::Point::new(f32::from(start) * cell_w, f32::from(y) * cell_h),
+                        iced::Size::new(f32::from(x - start) * cell_w, cell_h),
+                        ink,
+                    );
+                }
+            }
+
+            let mut x = 0;
+            while x < cols {
+                let Some(cell) = self.snapshot.cell(x, y) else {
+                    break;
+                };
+                let ink = ink_of(cell.fg, self.default_ink);
+                let start = x;
+                let mut run = String::new();
+                while x < cols {
+                    let Some(next) = self.snapshot.cell(x, y) else {
+                        break;
+                    };
+                    if ink_of(next.fg, self.default_ink) != ink {
+                        break;
+                    }
+                    if next.text.is_empty() {
+                        run.push(' ');
+                    } else {
+                        run.push_str(&next.text);
+                    }
+                    x += 1;
+                }
+                if run.trim_end().is_empty() {
+                    continue;
+                }
+                frame.fill_text(Text {
+                    content: run.trim_end().to_owned(),
+                    position: iced::Point::new(f32::from(start) * cell_w, f32::from(y) * cell_h),
+                    color: ink,
+                    size: iced::Pixels(TERMINAL_FONT_SIZE),
+                    font: iced::Font::MONOSPACE,
+                    ..Text::default()
+                });
+            }
+        }
+
+        // The cursor: a filled block with the glyph punched back out, which is
+        // how every terminal shows where typing goes. A text grid without one
+        // looks like output, not an editor.
+        if self.cursor_on
+            && let Some((cx, cy)) = self.snapshot.cursor
+        {
+            if cx < cols && cy < rows {
+                let position = iced::Point::new(f32::from(cx) * cell_w, f32::from(cy) * cell_h);
+                let size = iced::Size::new(cell_w, cell_h);
+                frame.fill_rectangle(position, size, self.default_ink);
+                if let Some(cell) = self.snapshot.cell(cx, cy)
+                    && !cell.text.trim().is_empty()
+                {
+                    frame.fill_text(Text {
+                        content: cell.text.clone(),
+                        position,
+                        color: self.cursor_ink,
+                        size: iced::Pixels(TERMINAL_FONT_SIZE),
+                        font: iced::Font::MONOSPACE,
+                        ..Text::default()
+                    });
+                }
+            }
+        }
+
+        vec![frame.into_geometry()]
+    }
+}
+
 fn render_cadence(
     screensaver_enabled: bool,
     background_animated: bool,
@@ -14089,6 +17484,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("canvas {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    if std::env::args().nth(1).as_deref() == Some("--headless-qualify") {
+        return headless_qualify::run(std::env::args().skip(2));
+    }
     if std::env::args_os().len() != 1 {
         return Err("canvas takes no commands; control it through its owner-local socket".into());
     }
@@ -14109,7 +17507,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Loud, and not fatal: a bad config should not stop the wall coming up.
         Err(error) => eprintln!("Canvas appearance config ignored: {error}"),
     }
-    let (receiver, socket) = start_server()?;
+    let (receiver, socket, control_wake) = start_server()?;
+    if let Ok(mut slot) = CONTROL_WAKE.lock() {
+        *slot = Some(control_wake);
+    }
     let kiosk = canvas_kiosk_requested();
     let initial_frame = std::env::var("CANVAS_CAPTURE_FRAME")
         .ok()
@@ -14146,14 +17547,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 kiosk,
             )
             .expect("Canvas project workspace store must remain valid");
-            let (window, open) = iced::window::open(canvas_window_settings(initial_frame, kiosk));
-            app.windows.insert(window, initial_frame);
-            (app, open.map(Message::WindowReady))
+            // One native host window per selected display. A single stretched
+            // window silently becomes one compositor-maximized display, which
+            // hides the shell bar and dock from every other display.
+            let frames = app.selected_display_frames();
+            let mut tasks = Vec::with_capacity(frames.len());
+            for frame in frames {
+                let (window, open) = iced::window::open(canvas_window_settings(frame, kiosk));
+                app.windows.insert(window, frame);
+                tasks.push(open.map(Message::WindowReady));
+            }
+            (app, Task::batch(tasks))
         },
         App::update,
         daemon_view,
     )
     .subscription(|app| {
+        let terminal = iced::Subscription::run(terminal_chunks_stream);
+        let spores = iced::Subscription::run(spore_events_stream);
+        // One timer, only while a terminal is on screen, and it does nothing
+        // except flip a bool: a blink is not worth a redraw when nothing blinks.
+        let blink = if app.has_terminal() && app.terminal_config.cursor.blink {
+            iced::time::every(std::time::Duration::from_millis(
+                app.terminal_config.cursor.period_ms,
+            ))
+            .map(|_| Message::TerminalBlink)
+        } else {
+            iced::Subscription::none()
+        };
+
         let animated = app.visible_indicator_id.is_some()
             || app.indicator_dismissing.is_some()
             || !app.notifications.is_empty()
@@ -14177,7 +17599,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         // Live camera frames deserve sub-second pickup without becoming a
         // steady redraw: the reload itself only fires when bytes change.
-        let cadence = if app.has_live_frames() {
+        let cadence = if app.has_live_spore() {
+            // A Spore presenting frames is an animation: the idle tick would
+            // quantise it to 30 Hz with uneven spacing, which reads as lag.
+            cadence.min(Duration::from_millis(16))
+        } else if app.has_terminal() {
+            // Typing latency is dominated by this number: a keystroke's echo
+            // waits for the next poll, so 33ms average became 16ms worst case.
+            cadence.min(Duration::from_millis(16))
+        } else if app.has_live_video() {
             cadence.min(Duration::from_millis(40))
         } else {
             cadence
@@ -14188,6 +17618,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             cadence
         };
         Subscription::batch([
+            // Terminal output is event-driven: the reader threads wake the app
+            // when a program writes, so no keystroke's echo waits for a tick.
+            terminal,
+            spores,
+            iced::Subscription::run(control_wake_stream),
+            iced::Subscription::run(hotkey_wake_stream),
             #[cfg(all(unix, feature = "lua-scenes"))]
             if app.native_switcher.is_some() {
                 iced::time::every(Duration::from_millis(40)).map(|_| Message::NativeSwitcherTick)
@@ -14197,6 +17633,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             iced::time::every(cadence).map(|_| Message::Tick),
             iced::event::listen_with(|event, status, window| match event {
                 iced::Event::Window(event) => Some(Message::WindowEvent(window, event)),
+                // A press a widget has captured stays with that widget.
+                //
+                // Forwarding it as well made every gesture do two things at once:
+                // a drag inside a window moved the window, because the compositor
+                // and the widget both acted on the same press. The compositor gets
+                // the presses nobody claimed, which is exactly the chrome it draws
+                // itself; anything a widget owns stays its own.
                 iced::Event::Mouse(
                     event @ (iced::mouse::Event::ButtonPressed(_)
                     | iced::mouse::Event::WheelScrolled { .. }),
@@ -14421,7 +17864,10 @@ mod tests {
                 height: 720,
                 orbitable: false,
                 timeline: false,
+                fit: SurfaceFit::Cover,
+                corner_radius: None,
             },
+            presentation: SurfacePresentation::Standard,
             inputs: vec![InputPort {
                 id: "guest".into(),
                 contract: "input.desktop_state.v1".into(),
@@ -14599,6 +18045,21 @@ mod tests {
         app
     }
 
+    fn ensure_scene_surface(app: &mut App, id: &str) {
+        if app.document.surfaces.iter().any(|surface| surface.id == id) {
+            return;
+        }
+        app.document.surfaces.push(Surface {
+            id: id.into(),
+            title: id.into(),
+            content: SurfaceContent::Scene {
+                scene: Scene { nodes: Vec::new() },
+            },
+            presentation: SurfacePresentation::Standard,
+            inputs: Vec::new(),
+        });
+    }
+
     #[test]
     fn boot_restores_the_active_workspace_and_reports_every_salvage_drop() {
         // dock-8gr end to end: a store saved while Alfalfa was merged (so it
@@ -14704,6 +18165,51 @@ mod tests {
     }
 
     #[test]
+    fn scene_local_to_global_transform_is_applied_once() {
+        // Canonical Soil space: eight units span the extent, translation is a
+        // top-left corner in y-up space. A child's local transform is added to
+        // its parent exactly once before the viewport conversion.
+        let nodes = vec![
+            SceneNode {
+                id: "parent".into(),
+                parent_id: None,
+                transform: canvas_workspace::Transform3 {
+                    translation: [-4.0, 4.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [2.0, 2.0, 1.0],
+                },
+                content: NodeContent::Group,
+            },
+            SceneNode {
+                id: "child".into(),
+                parent_id: Some("parent".into()),
+                transform: canvas_workspace::Transform3 {
+                    translation: [1.0, -1.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.0, 1.0, 1.0],
+                },
+                content: NodeContent::Group,
+            },
+        ];
+        let parents = scene_parent_chain(1, &nodes);
+        let (translation, _, scale) = scene_node_effective(1, &nodes, &parents);
+        assert_eq!(translation, [-3.0, 3.0, 0.0]);
+        assert_eq!(scale, [2.0, 2.0, 1.0]);
+        let viewport = LogicalSize {
+            width: 800.0,
+            height: 400.0,
+        };
+        assert_eq!(scene_node_position(translation, viewport), [100.0, 50.0]);
+        // A display's pixel geometry only changes the viewport passed here; the
+        // document-space transform is not normalized per display.
+        let portrait = LogicalSize {
+            width: 400.0,
+            height: 800.0,
+        };
+        assert_eq!(scene_node_position(translation, portrait), [50.0, 100.0]);
+    }
+
+    #[test]
     fn scene_node_scale_responds_to_z_depth() {
         // Z at range extremes
         assert!((scene_node_scale(-4.0) - 0.5).abs() < 0.01);
@@ -14783,6 +18289,7 @@ mod tests {
                 content: NodeContent::Text {
                     text: "hi".into(),
                     ink: None,
+                    rgb: None,
                 },
             },
         ];
@@ -14843,6 +18350,7 @@ mod tests {
             content: SurfaceContent::Scene {
                 scene: Scene { nodes: Vec::new() },
             },
+            presentation: SurfacePresentation::Standard,
             inputs: Vec::new(),
         }];
         app.document.layout = Layout::Canvas {
@@ -15128,6 +18636,41 @@ mod tests {
         assert_eq!(background_fit(BackgroundFit::Contain), ContentFit::Contain);
         assert_eq!(background_fit(BackgroundFit::Stretch), ContentFit::Fill);
         assert_eq!(background_fit(BackgroundFit::Center), ContentFit::None);
+    }
+
+    #[test]
+    fn camera_fit_policy_is_explicit_and_defaults_to_shrink_wrap_fit() {
+        assert_eq!(
+            SurfaceFit::default(),
+            SurfaceFit::Fit,
+            "camera windows shrink-wrap to fitted content by default"
+        );
+        assert_eq!(surface_fit(SurfaceFit::Cover), ContentFit::Cover);
+        assert_eq!(surface_fit(SurfaceFit::Fit), ContentFit::Contain);
+        assert_eq!(surface_fit(SurfaceFit::Stretch), ContentFit::Fill);
+    }
+
+    #[test]
+    fn cover_child_extent_preserves_source_aspect_and_covers_allocation() {
+        let viewport = LogicalSize {
+            width: 1200.0,
+            height: 500.0,
+        };
+        for (source_width, source_height) in [(1920, 1080), (480, 960), (1000, 1000)] {
+            let (child_width, child_height) =
+                cover_child_size(viewport, source_width, source_height);
+            let source_aspect = source_width as f32 / source_height as f32;
+            let child_aspect = child_width / child_height;
+            assert!(
+                (child_aspect - source_aspect).abs() < 1e-4,
+                "child must keep source aspect for {source_width}x{source_height}"
+            );
+            assert!(
+                child_width + 1e-3 >= viewport.width as f32
+                    && child_height + 1e-3 >= viewport.height as f32,
+                "cover child must not be smaller than the allocation"
+            );
+        }
     }
 
     #[test]
@@ -15787,6 +19330,7 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: index == 0,
             })
             .collect();
@@ -15861,9 +19405,266 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: index == 0,
             })
             .collect()
+    }
+
+    fn studio_three_displays() -> Vec<DisplayInfo> {
+        vec![
+            DisplayInfo {
+                id: "left".into(),
+                name: "Left".into(),
+                frame: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 1_920,
+                    height: 1_200,
+                },
+                // Dock on the left, menu bar across the top.
+                visible_frame: Some(Rect {
+                    x: 67,
+                    y: 25,
+                    width: 1_853,
+                    height: 1_175,
+                }),
+                primary: true,
+            },
+            DisplayInfo {
+                id: "middle".into(),
+                name: "Middle".into(),
+                frame: Rect {
+                    x: 1_920,
+                    y: 0,
+                    width: 1_920,
+                    height: 1_200,
+                },
+                visible_frame: Some(Rect {
+                    x: 1_920,
+                    y: 0,
+                    width: 1_920,
+                    height: 1_200,
+                }),
+                primary: false,
+            },
+            DisplayInfo {
+                id: "right".into(),
+                name: "Right".into(),
+                frame: Rect {
+                    x: 3_840,
+                    y: -720,
+                    width: 1_200,
+                    height: 1_920,
+                },
+                visible_frame: Some(Rect {
+                    x: 3_840,
+                    y: -720,
+                    width: 1_200,
+                    height: 1_920,
+                }),
+                primary: false,
+            },
+        ]
+    }
+
+    fn app_on_studio_desktop() -> App {
+        let mut app = test_app();
+        app.displays = studio_three_displays();
+        app.display_frames = app.displays.iter().map(|display| display.frame).collect();
+        app.selected_display_ids = vec!["left".into(), "middle".into(), "right".into()];
+        app.frame = Rect {
+            x: 0,
+            y: -720,
+            width: 5_040,
+            height: 1_920,
+        };
+        app.windows.clear();
+        if !app
+            .document
+            .surfaces
+            .iter()
+            .any(|surface| surface.id == "sample")
+        {
+            app.document.surfaces.push(Surface {
+                id: "sample".into(),
+                title: "Sample".into(),
+                content: SurfaceContent::Scene {
+                    scene: Scene { nodes: Vec::new() },
+                },
+                presentation: SurfacePresentation::Standard,
+                inputs: Vec::new(),
+            });
+        }
+        app.document.layout = Layout::Canvas {
+            placements: vec![Placement {
+                surface_id: "sample".into(),
+                bounds: NormalizedRect {
+                    x: 0.30,
+                    y: 0.20,
+                    width: 0.30,
+                    height: 0.40,
+                },
+                layer: 0,
+            }],
+        };
+        app
+    }
+
+    #[test]
+    fn maximize_targets_the_display_with_the_largest_window_intersection() {
+        let mut app = app_on_studio_desktop();
+        // Mostly on the middle display, crossing the left seam.
+        app.document.layout = Layout::Canvas {
+            placements: vec![Placement {
+                surface_id: "sample".into(),
+                bounds: NormalizedRect {
+                    x: 0.35,
+                    y: 0.20,
+                    width: 0.18,
+                    height: 0.40,
+                },
+                layer: 0,
+            }],
+        };
+        let target = app.maximize_target_for_surface("sample").expect("target");
+        let display = app
+            .display_for_bounds(app.surface_screen_bounds_for_target(
+                "sample",
+                NormalizedRect {
+                    x: 0.35,
+                    y: 0.20,
+                    width: 0.18,
+                    height: 0.40,
+                },
+            ))
+            .expect("display");
+        assert_eq!(display.id, "middle");
+        let screen = app
+            .surface_screen_bounds_for_target("sample", target)
+            .expect("maximized screen bounds");
+        assert!(
+            screen.x >= 1_920 && screen.x + screen.width as i32 <= 3_841,
+            "maximized screen bounds were {screen:?}"
+        );
+        assert!(
+            screen.y >= 0 && screen.y + screen.height as i32 <= 1_201,
+            "maximized screen bounds were {screen:?}"
+        );
+    }
+
+    #[test]
+    fn maximize_uses_usable_bounds_and_preserves_the_original_placement() {
+        let mut app = app_on_studio_desktop();
+        let original = app.document.layout.clone();
+        app.document.layout = Layout::Canvas {
+            placements: vec![Placement {
+                surface_id: "sample".into(),
+                bounds: NormalizedRect {
+                    x: 0.01,
+                    y: 0.05,
+                    width: 0.20,
+                    height: 0.30,
+                },
+                layer: 0,
+            }],
+        };
+        let target = app.maximize_target_for_surface("sample").expect("target");
+        let usable = app.displays[0].usable_frame();
+        let rendered = app
+            .surface_screen_bounds_for_target("sample", target)
+            .expect("maximized screen bounds");
+        // The usable frame begins at the Dock edge and below the menu bar.
+        assert!(rendered.x >= usable.x, "{rendered:?} vs {usable:?}");
+        assert!(rendered.y >= usable.y, "{rendered:?} vs {usable:?}");
+        assert!(
+            rendered.x + rendered.width as i32 <= usable.x + usable.width as i32 + 1,
+            "{rendered:?} vs {usable:?}"
+        );
+        assert!(
+            rendered.y + rendered.height as i32 <= usable.y + usable.height as i32 + 1,
+            "{rendered:?} vs {usable:?}"
+        );
+        assert_eq!(
+            app.document.layout,
+            Layout::Canvas {
+                placements: vec![Placement {
+                    surface_id: "sample".into(),
+                    bounds: NormalizedRect {
+                        x: 0.01,
+                        y: 0.05,
+                        width: 0.20,
+                        height: 0.30,
+                    },
+                    layer: 0,
+                }],
+            }
+        );
+        assert!(matches!(original, Layout::Canvas { .. }));
+    }
+
+    #[test]
+    fn maximize_ties_follow_the_pointer_then_the_focused_surface() {
+        let mut app = app_on_studio_desktop();
+        // Exactly split across the left/middle seam.
+        let split = NormalizedRect {
+            x: (1_920.0 - 240.0) / 5_040.0,
+            y: 0.1,
+            width: 480.0 / 5_040.0,
+            height: 0.4,
+        };
+        app.document.layout = Layout::Canvas {
+            placements: vec![Placement {
+                surface_id: "sample".into(),
+                bounds: split,
+                layer: 0,
+            }],
+        };
+        app.cursor = Some(LogicalPoint {
+            x: 2_100.0,
+            y: 200.0,
+        });
+        assert_eq!(
+            app.display_for_bounds(app.surface_screen_bounds_for_target("sample", split))
+                .map(|display| display.id.as_str()),
+            Some("middle")
+        );
+        app.cursor = None;
+        app.document.focused_surface_id = Some("sample".into());
+        // The focused surface itself is tied; the primary/first display is the
+        // deterministic last resort, not a hidden span.
+        assert!(
+            app.display_for_bounds(app.surface_screen_bounds_for_target("sample", split))
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn span_all_is_explicit_and_restores_the_same_geometry() {
+        let mut app = app_on_studio_desktop();
+        app.document.focused_surface_id = Some("sample".into());
+        app.apply_window_action("sample", WindowAction::Maximize);
+        assert_ne!(
+            app.maximized_bounds.get("sample"),
+            Some(&NormalizedRect {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 1.0,
+            })
+        );
+        app.apply_window_action("sample", WindowAction::SpanAll);
+        assert_eq!(
+            app.maximized_bounds.get("sample"),
+            Some(&NormalizedRect {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 1.0,
+            })
+        );
+        app.apply_window_action("sample", WindowAction::SpanAll);
+        assert!(!app.maximized_surfaces.contains("sample"));
     }
 
     #[test]
@@ -15921,6 +19722,7 @@ mod tests {
                 width,
                 height,
             },
+            visible_frame: None,
             primary: true,
         }]
     }
@@ -16255,6 +20057,7 @@ mod tests {
                 url: "https://example.com".into(),
                 matte: None,
             },
+            presentation: SurfacePresentation::Standard,
             inputs: Vec::new(),
         }];
         let saved_layout = Layout::Canvas {
@@ -16306,6 +20109,7 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: index == 0,
             })
             .collect();
@@ -16326,6 +20130,7 @@ mod tests {
                     url: format!("https://example.com/{id}"),
                     matte: None,
                 },
+                presentation: SurfacePresentation::Standard,
                 inputs: Vec::new(),
             })
             .collect();
@@ -16434,6 +20239,7 @@ mod tests {
                 task_kinds: Vec::new(),
                 task_targets: BTreeMap::new(),
             },
+            presentation: SurfacePresentation::Standard,
             inputs: Vec::new(),
         }];
         *app.document.active_layout_mut() = Layout::Surface {
@@ -16669,6 +20475,7 @@ mod tests {
             id: "run".into(),
             title: "Run".into(),
             content: SurfaceContent::Widget { spec: spec.clone() },
+            presentation: SurfacePresentation::Standard,
             inputs: Vec::new(),
         }];
         app.ensure_scene_decoded();
@@ -16692,6 +20499,43 @@ mod tests {
             unreachable!()
         };
         assert_eq!(title, "Live");
+    }
+
+    #[test]
+    fn spore_surface_survives_layout_reapplication() {
+        // A Live Spore's document entry is a placeholder scene. A layout patch
+        // must not compare that placeholder against the Spore runtime source
+        // and discard the producer's frames.
+        let mut app = test_app();
+        app.open_spore_surface("iso-main", "Isolated main", 640, 420);
+        app.spores.insert(
+            "iso-main".into(),
+            PresentedSurface {
+                present: soil_scene::Present::Scene(soil_scene::Scene::new(Vec::new())),
+                handle: None,
+                signature: 1,
+                last_seen: Some(std::time::Instant::now()),
+                frames: 1,
+                interval_us: 0,
+                handler_us: 0,
+                last_at: Some(std::time::Instant::now()),
+            },
+        );
+
+        app.prune_decoded();
+        app.ensure_scene_decoded();
+
+        assert!(
+            matches!(app.decoded["iso-main"].source, ContentSource::Spore),
+            "a live Spore surface must not be replaced by its placeholder scene"
+        );
+        assert!(app.spores.contains_key("iso-main"));
+        assert!(
+            app.document
+                .surfaces
+                .iter()
+                .any(|surface| surface.id == "iso-main")
+        );
     }
 
     #[test]
@@ -16795,6 +20639,11 @@ mod tests {
             repeat: false,
         };
 
+        let launcher = browser_key_event(" ", false, true, true, false).expect("key event");
+        assert!(launcher_requested(&launcher));
+        let launcher_without_option =
+            browser_key_event(" ", false, true, false, false).expect("key event");
+        assert!(!launcher_requested(&launcher_without_option));
         assert!(snap_layout_requested(&pressed(
             Modifiers::CTRL | Modifiers::ALT
         )));
@@ -16812,6 +20661,21 @@ mod tests {
             repeat: false,
         };
         assert!(snap_layout_requested(&option_translated));
+    }
+
+    #[test]
+    fn control_alt_s_is_the_separate_span_all_action() {
+        let span = browser_key_event("s", false, true, true, false).expect("key event");
+        assert!(span_all_requested(&span));
+        assert!(!span_all_requested(
+            &browser_key_event("s", false, true, false, false).expect("key event")
+        ));
+        assert!(!span_all_requested(
+            &browser_key_event("l", false, true, true, false).expect("key event")
+        ));
+        let maximize = browser_key_event("m", false, true, true, false).expect("key event");
+        assert!(maximize_surface_requested(&maximize));
+        assert!(!span_all_requested(&maximize));
     }
 
     #[test]
@@ -16847,6 +20711,7 @@ mod tests {
                 content: SurfaceContent::Unsupported(serde_json::json!({
                     "kind": "test_widget"
                 })),
+                presentation: SurfacePresentation::Standard,
                 inputs: Vec::new(),
             })
             .collect();
@@ -16982,6 +20847,7 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: false,
             },
             DisplayInfo {
@@ -16993,6 +20859,7 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: true,
             },
             DisplayInfo {
@@ -17004,6 +20871,7 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: false,
             },
         ];
@@ -17017,6 +20885,20 @@ mod tests {
         assert!(!app.overlay_on_viewport(OverlayTarget::Center, app.displays[0].frame));
         assert!(app.overlay_on_viewport(OverlayTarget::All, app.displays[1].frame));
         assert!(!app.overlay_on_viewport(OverlayTarget::Hidden, app.displays[0].frame));
+        // The bar and dock are per-host-window shell chrome, not a leftmost
+        // decoration. Every selected display gets its own bar and dock scene.
+        for display in &app.displays {
+            assert!(app.shell_chrome_visible(display.frame));
+            assert_eq!(
+                app.shell_bar_height_for(display.frame),
+                ::canvas::DESKTOP_BAR_HEIGHT
+            );
+            assert!(app.shell_dock_height_for(display.frame) > 0);
+        }
+        app.overlays.fpl_mark = OverlayTarget::Hidden;
+        assert!(!app.shell_chrome_visible(app.displays[0].frame));
+        assert_eq!(app.shell_bar_height_for(app.displays[0].frame), 0);
+        assert_eq!(app.shell_dock_height_for(app.displays[0].frame), 0);
     }
 
     #[test]
@@ -17100,6 +20982,7 @@ mod tests {
                     width: 1_920,
                     height: 1_200,
                 },
+                visible_frame: None,
                 primary: index == 0,
             })
             .collect();
@@ -17181,6 +21064,7 @@ mod tests {
     #[test]
     fn interaction_intents_update_authoritative_canvas_layout() {
         let mut app = test_app();
+        ensure_scene_surface(&mut app, "sample");
         app.document.layout = Layout::Canvas {
             placements: vec![Placement {
                 surface_id: "sample".into(),
@@ -17212,10 +21096,12 @@ mod tests {
             panic!("interaction replaced Canvas layout");
         };
         assert_eq!(app.document.focused_surface_id.as_deref(), Some("sample"));
+        let shell = f64::from(app.shell_bar_height_for(app.frame));
+        let content_height = f64::from(app.frame.height) - shell;
         assert_eq!(placements[0].bounds.x, 0.2);
-        assert_eq!(placements[0].bounds.y, 0.2);
+        assert!((f64::from(placements[0].bounds.y) - (160.0 - shell) / content_height).abs() < 1e-6);
         assert_eq!(placements[0].bounds.width, 0.4);
-        assert_eq!(placements[0].bounds.height, 0.4);
+        assert!((f64::from(placements[0].bounds.height) - 320.0 / content_height).abs() < 1e-6);
         assert!(app.runtime_revision > before);
     }
 
@@ -17235,6 +21121,8 @@ mod tests {
     #[test]
     fn window_relative_pointer_focuses_and_promotes_on_a_nonzero_display_origin() {
         let mut app = test_app();
+        ensure_scene_surface(&mut app, "lower");
+        ensure_scene_surface(&mut app, "upper");
         app.frame.x = 3_840;
         let window = iced::window::Id::unique();
         app.windows.insert(window, app.frame);
@@ -17289,6 +21177,7 @@ mod tests {
     #[test]
     fn pointer_on_second_display_uses_shared_virtual_desktop_coordinates() {
         let mut app = test_app();
+        ensure_scene_surface(&mut app, "right-surface");
         app.frame = Rect {
             x: 0,
             y: 0,
@@ -17356,6 +21245,7 @@ mod tests {
             content: SurfaceContent::Scene {
                 scene: Scene { nodes: Vec::new() },
             },
+            presentation: SurfacePresentation::Standard,
             inputs: Vec::new(),
         }];
         app.document.layout = Layout::Canvas {
@@ -17504,6 +21394,7 @@ mod tests {
             content: SurfaceContent::Scene {
                 scene: Scene { nodes: Vec::new() },
             },
+            presentation: SurfacePresentation::Standard,
             inputs: Vec::new(),
         });
         app.document.layout = Layout::Canvas {
@@ -17519,7 +21410,8 @@ mod tests {
             }],
         };
         let left = f64::from(INITIAL_FRAME.width) * 0.1;
-        let top = f64::from(INITIAL_FRAME.height) * 0.1;
+        let shell = f64::from(app.shell_bar_height_for(app.frame));
+        let top = shell + (f64::from(INITIAL_FRAME.height) - shell) * 0.1;
         for (offset, action) in [
             (8.0, WindowAction::Close),
             (26.0, WindowAction::Minimize),
@@ -17557,7 +21449,10 @@ mod tests {
             false
         );
         assert!(app.maximized_surfaces.contains("sample"));
-        app.cursor = Some(LogicalPoint { x: 44.0, y: 10.0 });
+        app.cursor = Some(LogicalPoint {
+            x: 44.0,
+            y: shell + 10.0,
+        });
         assert_eq!(
             app.hit_test_surface_control(),
             Some(("sample".into(), WindowAction::Maximize))
@@ -17569,11 +21464,11 @@ mod tests {
         );
         assert!(!app.maximized_surfaces.contains("sample"));
         assert_eq!(app.document.layout, original_layout);
-        assert_eq!(
+        assert!(
             app.transition
                 .as_ref()
-                .and_then(|transition| transition.from_placements.get("sample")),
-            Some(&[0.0, 0.0, 1.0, 1.0])
+                .is_some_and(|transition| transition.from_placements.contains_key("sample")),
+            "restore keeps the maximized geometry as the transition source"
         );
 
         // A widget that never asked for the quiet strip is still closable: the
@@ -17748,6 +21643,48 @@ mod tests {
     }
 
     #[test]
+    fn virtual_studio_topology_parses_as_three_exact_displays() {
+        let raw = r#"[
+            {"id":"left","name":"DELL U2415 (3)","frame":{"x":0,"y":0,"width":1920,"height":1200},"primary":true},
+            {"id":"middle","name":"DELL U2415 (2)","frame":{"x":1920,"y":0,"width":1920,"height":1200},"primary":false},
+            {"id":"portrait","name":"DELL U2415","frame":{"x":3840,"y":0,"width":1200,"height":1920},"primary":false}
+        ]"#;
+        let displays = platform::parse_virtual_displays(raw).expect("studio topology");
+        assert_eq!(displays.len(), 3);
+        assert_eq!(displays[0].frame.width, 1920);
+        assert_eq!(displays[2].frame.x, 3840);
+        assert_eq!(displays[2].frame.height, 1920);
+        assert!(platform::parse_virtual_displays("[]").is_err());
+    }
+
+    #[test]
+    fn a_records_projected_project_is_admitted_before_the_store_validates() {
+        let mut app = test_app();
+        app.switcher_projection = canvas_core::desktop_projection::ProjectionTree::from_catalog(
+            "avery",
+            "fpl",
+            "FPL",
+            vec![("projected".into(), "Projected".into())],
+            1,
+        )
+        .unwrap();
+        let reply = execute(
+            &mut app,
+            "switch-projected",
+            Command::WorkspaceSwitch {
+                name: "projected".into(),
+            },
+        );
+        assert!(
+            matches!(reply.outcome, Outcome::Ok { .. }),
+            "a projection-authorized project must not be refused as an unknown catalog id: {:?}",
+            reply.outcome
+        );
+        assert!(app.catalog.project("projected").is_ok());
+        assert_eq!(app.document.project_id, "projected");
+    }
+
+    #[test]
     fn project_workspace_switch_saves_outgoing_state_and_restores_it() {
         let mut app = test_app();
         let wrong = execute(
@@ -17844,7 +21781,10 @@ mod tests {
                     title: "Dashboard".into(),
                     content: SurfaceContent::LiveImage {
                         source_id: source_id.into(),
+                        fit: SurfaceFit::Cover,
+                        corner_radius: None,
                     },
+                    presentation: SurfacePresentation::Standard,
                     inputs: Vec::new(),
                 }],
                 layout: Layout::Surface {
@@ -18014,6 +21954,8 @@ mod tests {
             source: ContentSource::LiveImage {
                 source_id: "cam".into(),
                 path,
+                fit: SurfaceFit::Cover,
+                corner_radius: None,
                 seen: None,
             },
             handle: iced::widget::image::Handle::from_rgba(1, 1, vec![0, 0, 0, 0]),
@@ -18021,6 +21963,27 @@ mod tests {
             media_plan: live_plan(),
             upload_pixels: [1, 1],
         }
+    }
+
+    /// Put the test camera on screen. Visible-first decode is a property of the
+    /// active layout, so a decoded surface that was never placed is correctly
+    /// parked and must not claim a decoder.
+    fn show_live(app: &mut App, path: PathBuf) {
+        app.document.surfaces.push(Surface {
+            id: "cam".into(),
+            title: "Cam".into(),
+            content: SurfaceContent::LiveImage {
+                source_id: "cam".into(),
+                fit: SurfaceFit::Cover,
+                corner_radius: None,
+            },
+            presentation: SurfacePresentation::Standard,
+            inputs: Vec::new(),
+        });
+        *app.document.active_layout_mut() = Layout::Surface {
+            surface_id: "cam".into(),
+        };
+        app.decoded.insert("cam".into(), live_surface(path));
     }
 
     fn live_ready(handle: iced::widget::image::Handle, sha: Option<String>) -> PreparedFrame {
@@ -18045,7 +22008,7 @@ mod tests {
             let img: image::RgbImage = image::RgbImage::from_pixel(4, 4, image::Rgb([9, 9, 9]));
             img.save(&path).unwrap();
             let meta = std::fs::metadata(&path).unwrap();
-            app.decoded.insert("cam".into(), live_surface(path.clone()));
+            show_live(&mut app, path.clone());
             drop(app.reload_live_images());
             let stamp = app.live_pending.get("cam").copied().unwrap();
             assert_eq!(stamp.1, meta.len());
@@ -18111,7 +22074,7 @@ mod tests {
         let path = dir.join("cam.jpg");
         std::fs::write(&path, b"definitely not a jpeg").unwrap();
         let mut app = test_app();
-        app.decoded.insert("cam".into(), live_surface(path.clone()));
+        show_live(&mut app, path.clone());
         drop(app.reload_live_images());
         let stamp = app.live_pending.get("cam").copied().unwrap();
         app.apply_live_frame("cam", stamp, Err("decode failed".into()));
@@ -18121,6 +22084,57 @@ mod tests {
         drop(app.reload_live_images());
         assert!(app.live_pending.is_empty());
         assert_eq!(app.events.len(), events_after);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn hidden_live_sources_suspend_and_reconnect_without_replaying_stale_frames() {
+        let dir = std::env::temp_dir().join(format!(
+            "canvas-live-hidden-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cam.jpg");
+        image::RgbImage::from_pixel(4, 4, image::Rgb([9, 9, 9]))
+            .save(&path)
+            .unwrap();
+        let mut app = test_app();
+        show_live(&mut app, path.clone());
+        drop(app.reload_live_images());
+        assert!(
+            app.live_pending.contains_key("cam"),
+            "a visible source claims one decoder"
+        );
+        app.apply_live_frame(
+            "cam",
+            app.live_pending["cam"],
+            Ok(live_ready(
+                iced::widget::image::Handle::from_rgba(4, 4, vec![9; 64]),
+                Some("one".into()),
+            )),
+        );
+        *app.document.active_layout_mut() = Layout::Empty;
+        image::RgbImage::from_pixel(4, 4, image::Rgb([200, 10, 10]))
+            .save_with_format(&path, image::ImageFormat::Jpeg)
+            .unwrap();
+        drop(app.reload_live_images());
+        assert!(
+            app.live_pending.is_empty(),
+            "a parked source must not claim a decoder for bytes nobody can see"
+        );
+        assert_eq!(
+            app.decoded["cam"].snapshot.asset_sha256.as_deref(),
+            Some("one"),
+            "the retained frame is kept while parked"
+        );
+        *app.document.active_layout_mut() = Layout::Surface {
+            surface_id: "cam".into(),
+        };
+        drop(app.reload_live_images());
+        assert!(
+            app.live_pending.contains_key("cam"),
+            "revealing the source reconnects exactly one decoder"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -18135,6 +22149,7 @@ mod tests {
             id: "widget-meter".into(),
             title: "demo-meter".into(),
             content: SurfaceContent::Widget { spec: spec.clone() },
+            presentation: SurfacePresentation::Standard,
             inputs: Vec::new(),
         });
         app.document.layout = Layout::Surface {
@@ -18242,7 +22257,14 @@ mod tests {
             .unwrap();
         assert_eq!(summary.name, "ohmOS");
         assert_eq!(summary.status, "paused");
-        assert_eq!(summary.surface_count, 0);
+        assert_eq!(
+            summary.surface_count,
+            app.workspaces
+                .get("gh-1288853134")
+                .expect("the synced workspace is retained")
+                .surfaces
+                .len()
+        );
         assert!(!summary.active);
         assert_eq!(
             app.workspaces.get("dock").unwrap().background,

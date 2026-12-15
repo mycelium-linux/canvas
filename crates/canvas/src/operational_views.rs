@@ -141,6 +141,7 @@ pub fn materialize(name: &str, document: &WorkspaceDocument, fit: Fit) -> Result
             id: surface_id.clone(),
             title: widget_title(&placed.spec),
             content: SurfaceContent::Widget { spec: placed.spec },
+            presentation: crate::SurfacePresentation::Standard,
             inputs,
         };
         if let Some(existing) = next

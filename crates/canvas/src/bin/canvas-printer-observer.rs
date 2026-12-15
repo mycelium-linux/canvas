@@ -105,6 +105,7 @@ mod tests {
         })).unwrap();
         let mut event = Event {
             producer_id: "printer-one".into(),
+            destination: None,
             request_id: "test".into(),
             issued_at_unix_ms: 10000,
             kind: STATUS_KIND.into(),

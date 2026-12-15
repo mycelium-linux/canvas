@@ -1,0 +1,365 @@
+{
+  "schema_version": 3,
+  "definitions": {},
+  "projects": {
+    "eval": {
+      "schema_version": 1,
+      "id": "studio-visible",
+      "project_id": "eval",
+      "revision": 1,
+      "theme": {
+        "source": "project"
+      },
+      "background": {
+        "kind": "theme"
+      },
+      "chrome": {
+        "title": "always",
+        "canvas_padding": 16,
+        "surface_gap": 12
+      },
+      "surfaces": [
+        {
+          "id": "soil-hysteresis",
+          "title": "Soil \u00b7 Hysteresis workspace",
+          "content": {
+            "kind": "scene",
+            "scene": {
+              "nodes": []
+            }
+          },
+          "inputs": [],
+          "presentation": "standard"
+        }
+      ],
+      "layout": {
+        "kind": "canvas",
+        "placements": [
+          {
+            "surface_id": "soil-hysteresis",
+            "bounds": {
+              "x": 0.02,
+              "y": 0.04,
+              "width": 0.46,
+              "height": 0.9
+            },
+            "layer": 1
+          }
+        ]
+      },
+      "pages": [],
+      "active_page": 0,
+      "bindings": [],
+      "focused_surface_id": "soil-hysteresis"
+    },
+    "dock": {
+      "schema_version": 1,
+      "id": "studio-b",
+      "project_id": "dock",
+      "revision": 1,
+      "theme": {
+        "source": "project"
+      },
+      "background": {
+        "kind": "solid",
+        "color": [
+          24,
+          32,
+          48,
+          255
+        ]
+      },
+      "chrome": {
+        "title": "always",
+        "canvas_padding": 16,
+        "surface_gap": 12
+      },
+      "surfaces": [
+        {
+          "id": "dock-main",
+          "title": "Dock main",
+          "content": {
+            "kind": "scene",
+            "scene": {
+              "nodes": []
+            }
+          },
+          "inputs": [],
+          "presentation": "standard"
+        },
+        {
+          "id": "dock-side",
+          "title": "Dock side",
+          "content": {
+            "kind": "scene",
+            "scene": {
+              "nodes": []
+            }
+          },
+          "inputs": [],
+          "presentation": "standard"
+        }
+      ],
+      "layout": {
+        "kind": "canvas",
+        "placements": [
+          {
+            "surface_id": "dock-main",
+            "bounds": {
+              "x": 0.03,
+              "y": 0.05,
+              "width": 0.6,
+              "height": 0.88
+            },
+            "layer": 0
+          },
+          {
+            "surface_id": "dock-side",
+            "bounds": {
+              "x": 0.65,
+              "y": 0.05,
+              "width": 0.32,
+              "height": 0.88
+            },
+            "layer": 1
+          }
+        ]
+      },
+      "pages": [],
+      "active_page": 0,
+      "bindings": [],
+      "focused_surface_id": "dock-main"
+    },
+    "studio": {
+      "schema_version": 1,
+      "id": "studio-c",
+      "project_id": "studio",
+      "revision": 1,
+      "theme": {
+        "source": "project"
+      },
+      "background": {
+        "kind": "gradient",
+        "angle_degrees": 90.0,
+        "stops": [
+          {
+            "offset": 0.0,
+            "color": [
+              16,
+              48,
+              64,
+              255
+            ]
+          },
+          {
+            "offset": 1.0,
+            "color": [
+              96,
+              32,
+              24,
+              255
+            ]
+          }
+        ]
+      },
+      "chrome": {
+        "title": "always",
+        "canvas_padding": 16,
+        "surface_gap": 12
+      },
+      "surfaces": [
+        {
+          "id": "studio-a",
+          "title": "Studio A",
+          "content": {
+            "kind": "scene",
+            "scene": {
+              "nodes": []
+            }
+          },
+          "inputs": [],
+          "presentation": "standard"
+        },
+        {
+          "id": "studio-b",
+          "title": "Studio B",
+          "content": {
+            "kind": "scene",
+            "scene": {
+              "nodes": []
+            }
+          },
+          "inputs": [],
+          "presentation": "standard"
+        },
+        {
+          "id": "studio-c",
+          "title": "Studio C",
+          "content": {
+            "kind": "scene",
+            "scene": {
+              "nodes": []
+            }
+          },
+          "inputs": [],
+          "presentation": "standard"
+        }
+      ],
+      "layout": {
+        "kind": "canvas",
+        "placements": [
+          {
+            "surface_id": "studio-a",
+            "bounds": {
+              "x": 0.02,
+              "y": 0.04,
+              "width": 0.32,
+              "height": 0.92
+            },
+            "layer": 0
+          },
+          {
+            "surface_id": "studio-b",
+            "bounds": {
+              "x": 0.34,
+              "y": 0.04,
+              "width": 0.32,
+              "height": 0.92
+            },
+            "layer": 1
+          },
+          {
+            "surface_id": "studio-c",
+            "bounds": {
+              "x": 0.66,
+              "y": 0.04,
+              "width": 0.32,
+              "height": 0.92
+            },
+            "layer": 2
+          }
+        ]
+      },
+      "pages": [],
+      "active_page": 0,
+      "bindings": [],
+      "focused_surface_id": "studio-a"
+    },
+    "security": {
+      "schema_version": 1,
+      "id": "studio-image",
+      "project_id": "security",
+      "revision": 1,
+      "theme": {
+        "source": "project"
+      },
+      "background": {
+        "kind": "image",
+        "asset": {
+          "sha256": "ee09769ff6f3594a862c6d77ed56949d3fb4eefbb1a561bab684da95b8190302",
+          "media_type": "image/png",
+          "byte_length": 367971
+        },
+        "fit": "cover"
+      },
+      "chrome": {
+        "title": "always",
+        "canvas_padding": 16,
+        "surface_gap": 12
+      },
+      "surfaces": [
+        {
+          "id": "studio-a",
+          "title": "Studio A",
+          "content": {
+            "kind": "scene",
+            "scene": {
+              "nodes": []
+            }
+          },
+          "inputs": [],
+          "presentation": "standard"
+        },
+        {
+          "id": "studio-b",
+          "title": "Studio B",
+          "content": {
+            "kind": "scene",
+            "scene": {
+              "nodes": []
+            }
+          },
+          "inputs": [],
+          "presentation": "standard"
+        },
+        {
+          "id": "studio-c",
+          "title": "Studio C",
+          "content": {
+            "kind": "scene",
+            "scene": {
+              "nodes": []
+            }
+          },
+          "inputs": [],
+          "presentation": "standard"
+        }
+      ],
+      "layout": {
+        "kind": "canvas",
+        "placements": [
+          {
+            "surface_id": "studio-a",
+            "bounds": {
+              "x": 0.02,
+              "y": 0.04,
+              "width": 0.32,
+              "height": 0.92
+            },
+            "layer": 0
+          },
+          {
+            "surface_id": "studio-b",
+            "bounds": {
+              "x": 0.34,
+              "y": 0.04,
+              "width": 0.32,
+              "height": 0.92
+            },
+            "layer": 1
+          },
+          {
+            "surface_id": "studio-c",
+            "bounds": {
+              "x": 0.66,
+              "y": 0.04,
+              "width": 0.32,
+              "height": 0.92
+            },
+            "layer": 2
+          }
+        ]
+      },
+      "pages": [],
+      "active_page": 0,
+      "bindings": [],
+      "focused_surface_id": "studio-a"
+    }
+  },
+  "active_project_id": "eval",
+  "recent_project_ids": [],
+  "output_assignments": {},
+  "display_policy": {
+    "target": {
+      "kind": "all"
+    },
+    "overlays": {
+      "presence_rail": "leftmost",
+      "presence_preview": "leftmost",
+      "presence_orb": "hidden",
+      "system_hud": "hidden",
+      "fpl_mark": "leftmost",
+      "shortcut_help": "rightmost"
+    }
+  }
+}

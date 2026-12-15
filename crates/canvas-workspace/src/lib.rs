@@ -14,6 +14,7 @@ pub mod audio;
 pub mod background_shaders;
 pub mod chart;
 pub mod endpoint;
+pub mod focus;
 pub mod observer;
 pub mod session;
 pub mod view;
@@ -438,8 +439,39 @@ pub struct Surface {
     pub id: String,
     pub title: String,
     pub content: SurfaceContent,
+    /// How this surface presents its own frame. Standard keeps the workspace's
+    /// titlebar policy; chromeless is edge-to-edge content with no permanent
+    /// controls; immersive is borderless and shadowless. Policy still belongs
+    /// to the desktop owner -- this is only durable presentation intent.
+    #[serde(default, skip_serializing_if = "SurfacePresentation::is_standard")]
+    pub presentation: SurfacePresentation,
     #[serde(default)]
     pub inputs: Vec<InputPort>,
+}
+
+/// Per-surface presentation modes. The native host owns rendering and input
+/// plumbing; where a surface is allowed to move, dock, or take focus remains
+/// the Hysteresis/Soil policy owner's decision.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum SurfacePresentation {
+    /// Workspace titlebar policy applies (the existing behaviour).
+    #[default]
+    Standard,
+    /// Edge-to-edge content, rounded clipped corners, subtle shadow, and no
+    /// permanent controls. The surface remains a normal window for input and
+    /// Hysteresis placement.
+    Chromeless,
+    /// Borderless and shadowless. Reserved for a surface the policy owner has
+    /// deliberately made immersive.
+    Immersive,
+}
+
+impl SurfacePresentation {
+    pub const fn is_standard(&self) -> bool {
+        matches!(self, Self::Standard)
+    }
 }
 
 /// Surface kinds this build understands, plus everything it does not.
@@ -456,6 +488,25 @@ pub struct Surface {
 /// back untouched rather than destroying a widget it could not draw.
 ///
 /// Malformed *known* kinds still fail loudly; that is a mistake, not a version.
+/// How a native media surface fills the content rectangle the workspace
+/// allocated to it. Layout always owns the rectangle; this only chooses which
+/// part of the source pixels are sampled into that rectangle.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum SurfaceFit {
+    /// Fill the allocated rectangle and crop overflow. Use for interactive
+    /// desktops that should occupy their whole slot.
+    Cover,
+    /// Preserve the whole source frame and shrink-wrap the visible window to
+    /// it, leaving unused allocation as desktop. Default for camera and other
+    /// content surfaces; also preserves required attribution.
+    #[default]
+    Fit,
+    /// Fill the allocated rectangle without preserving source aspect.
+    Stretch,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -490,6 +541,12 @@ pub enum SurfaceContent {
     /// cannot steer the host at arbitrary files.
     LiveImage {
         source_id: String,
+        #[serde(default)]
+        fit: SurfaceFit,
+        /// Explicit corner policy. `None` uses the shell default; `Some(0.0)`
+        /// is a declared safe-fit that must not clip protected attribution.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        corner_radius: Option<f32>,
     },
     /// Hardware-decoded, transport-neutral video. The media edge publishes a
     /// fixed-size RGBA frame in the volatile runtime directory; Canvas owns
@@ -507,6 +564,22 @@ pub enum SurfaceContent {
         /// cursor in their camera state.
         #[serde(default, skip_serializing_if = "is_false")]
         timeline: bool,
+        #[serde(default)]
+        fit: SurfaceFit,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        corner_radius: Option<f32>,
+    },
+    /// A Spore or host producer presenting frames through the Soil WebGPU
+    /// bridge (`soil:canvas-gpu`). `source_id` names a host-held lease, never a
+    /// path, device handle, or swapchain. The host owns extent and composition.
+    Gpu {
+        source_id: String,
+        width: u32,
+        height: u32,
+        #[serde(default = "default_gpu_format")]
+        format: String,
+        #[serde(default)]
+        revision: u64,
     },
     /// Producer-owned pixels registered over Canvas's owner-local external
     /// surface socket. Dimensions, format, synchronization, and native handles
@@ -559,7 +632,7 @@ fn is_false(value: &bool) -> bool {
 }
 
 /// The `kind` tags this build can render. Anything else is a newer Canvas.
-const KNOWN_SURFACE_KINDS: [&str; 11] = [
+const KNOWN_SURFACE_KINDS: [&str; 12] = [
     "project_resource",
     "asset",
     "chart",
@@ -571,6 +644,7 @@ const KNOWN_SURFACE_KINDS: [&str; 11] = [
     "live_video",
     "external_surface",
     "prompt",
+    "gpu",
 ];
 
 impl SurfaceContent {
@@ -586,6 +660,7 @@ impl SurfaceContent {
             Self::Stream { .. } => "stream",
             Self::LiveImage { .. } => "live_image",
             Self::LiveVideo { .. } => "live_video",
+            Self::Gpu { .. } => "gpu",
             Self::ExternalSurface { .. } => "external_surface",
             Self::Prompt { .. } => "prompt",
             Self::Unsupported(raw) => raw
@@ -674,6 +749,10 @@ enum Known {
     },
     LiveImage {
         source_id: String,
+        #[serde(default)]
+        fit: SurfaceFit,
+        #[serde(default)]
+        corner_radius: Option<f32>,
     },
     LiveVideo {
         source_id: String,
@@ -683,6 +762,22 @@ enum Known {
         orbitable: bool,
         #[serde(default)]
         timeline: bool,
+        #[serde(default)]
+        fit: SurfaceFit,
+        #[serde(default)]
+        corner_radius: Option<f32>,
+    },
+    /// A Spore or host producer presenting frames through the Soil WebGPU
+    /// bridge (`soil:canvas-gpu`). `source_id` names a host-held lease, never a
+    /// path, device handle, or swapchain. The host owns extent and composition.
+    Gpu {
+        source_id: String,
+        width: u32,
+        height: u32,
+        #[serde(default = "default_gpu_format")]
+        format: String,
+        #[serde(default)]
+        revision: u64,
     },
     ExternalSurface {
         source_id: String,
@@ -712,19 +807,44 @@ impl Known {
             Self::Scene { scene } => SurfaceContent::Scene { scene },
             Self::Terminal { resource_id } => SurfaceContent::Terminal { resource_id },
             Self::Stream { url, matte } => SurfaceContent::Stream { url, matte },
-            Self::LiveImage { source_id } => SurfaceContent::LiveImage { source_id },
+            Self::LiveImage {
+                source_id,
+                fit,
+                corner_radius,
+            } => SurfaceContent::LiveImage {
+                source_id,
+                fit,
+                corner_radius,
+            },
             Self::LiveVideo {
                 source_id,
                 width,
                 height,
                 orbitable,
                 timeline,
+                fit,
+                corner_radius,
             } => SurfaceContent::LiveVideo {
                 source_id,
                 width,
                 height,
                 orbitable,
                 timeline,
+                fit,
+                corner_radius,
+            },
+            Self::Gpu {
+                source_id,
+                width,
+                height,
+                format,
+                revision,
+            } => SurfaceContent::Gpu {
+                source_id,
+                width,
+                height,
+                format,
+                revision,
             },
             Self::ExternalSurface { source_id } => SurfaceContent::ExternalSurface { source_id },
             Self::Prompt {
@@ -893,6 +1013,14 @@ pub enum NodeContent {
     Rect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ink: Option<SemanticInk>,
+        /// A literal colour, when the thing being drawn has one of its own.
+        ///
+        /// An application's icon is the application's colour; a launcher that
+        /// recolours it into a palette makes two builds of one app look like
+        /// different apps. Semantic inks stay the default so a theme still owns
+        /// everything a theme should own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rgb: Option<[u8; 3]>,
         #[serde(default = "default_scene_opacity")]
         opacity: f32,
         #[serde(default)]
@@ -903,6 +1031,8 @@ pub enum NodeContent {
         /// Absent in scenes written before ink existed, which draw as `Text`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ink: Option<SemanticInk>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rgb: Option<[u8; 3]>,
     },
     Image {
         asset: AssetRef,
@@ -920,6 +1050,10 @@ pub enum NodeContent {
 
 fn default_scene_opacity() -> f32 {
     1.0
+}
+
+fn default_gpu_format() -> String {
+    "rgba8".to_owned()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -962,15 +1096,37 @@ pub struct WorkspacePatch {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum PatchOperation {
-    UpsertSurface { surface: Surface },
-    RemoveSurface { surface_id: String },
-    SetLayout { layout: Layout },
-    SetTheme { theme: ThemeRef },
-    SetBackground { background: Background },
-    SetChrome { chrome: SurfaceChrome },
-    SetFocus { surface_id: Option<String> },
-    UpsertBinding { binding: DataBinding },
-    RemoveBinding { binding_id: String },
+    UpsertSurface {
+        surface: Surface,
+    },
+    RemoveSurface {
+        surface_id: String,
+    },
+    SetLayout {
+        layout: Layout,
+    },
+    SetTheme {
+        theme: ThemeRef,
+    },
+    SetBackground {
+        background: Background,
+    },
+    SetChrome {
+        chrome: SurfaceChrome,
+    },
+    SetSurfacePresentation {
+        surface_id: String,
+        presentation: SurfacePresentation,
+    },
+    SetFocus {
+        surface_id: Option<String>,
+    },
+    UpsertBinding {
+        binding: DataBinding,
+    },
+    RemoveBinding {
+        binding_id: String,
+    },
 }
 
 impl AssetRef {
@@ -1289,7 +1445,7 @@ impl WorkspaceDocument {
                         matte.validate().map_err(|e| Error(e.into()))?;
                     }
                 }
-                SurfaceContent::LiveImage { source_id } => {
+                SurfaceContent::LiveImage { source_id, .. } => {
                     check(
                         identifier(source_id),
                         format!("Invalid live image source id: {source_id}"),
@@ -1354,6 +1510,33 @@ impl WorkspaceDocument {
                     check(
                         frame_bytes.is_some_and(|bytes| bytes <= 64 * 1024 * 1024),
                         format!("Live video frame is too large: {width}x{height}"),
+                    )?;
+                }
+                SurfaceContent::Gpu {
+                    source_id,
+                    width,
+                    height,
+                    format,
+                    ..
+                } => {
+                    check(
+                        identifier(source_id),
+                        format!("Invalid GPU source id: {source_id}"),
+                    )?;
+                    check(
+                        (16..=4096).contains(width) && (16..=4096).contains(height),
+                        format!("Invalid GPU surface dimensions: {width}x{height}"),
+                    )?;
+                    check(
+                        matches!(format.as_str(), "rgba8" | "bgra8"),
+                        format!("Unsupported GPU frame format: {format}"),
+                    )?;
+                    let frame_bytes = u64::from(*width)
+                        .checked_mul(u64::from(*height))
+                        .and_then(|pixels| pixels.checked_mul(4));
+                    check(
+                        frame_bytes.is_some_and(|bytes| bytes <= 64 * 1024 * 1024),
+                        format!("GPU frame is too large: {width}x{height}"),
                     )?;
                 }
                 SurfaceContent::ExternalSurface { source_id } => {
@@ -1500,6 +1683,18 @@ impl WorkspaceDocument {
                     next.background.clone_from(background)
                 }
                 PatchOperation::SetChrome { chrome } => next.chrome = *chrome,
+                PatchOperation::SetSurfacePresentation {
+                    surface_id,
+                    presentation,
+                } => {
+                    if let Some(surface) = next
+                        .surfaces
+                        .iter_mut()
+                        .find(|surface| surface.id == *surface_id)
+                    {
+                        surface.presentation = *presentation;
+                    }
+                }
                 PatchOperation::SetFocus { surface_id } => {
                     next.focused_surface_id.clone_from(surface_id)
                 }
@@ -1621,8 +1816,8 @@ mod forward_compatibility_tests {
             json!({"kind": "project_resource", "resource_id": "code"}),
             json!({"kind": "terminal", "resource_id": "shell"}),
             json!({"kind": "stream", "url": "https://example.test/s"}),
-            json!({"kind": "live_image", "source_id": "door"}),
-            json!({"kind": "live_video", "source_id": "hyperspace", "width": 640, "height": 480}),
+            json!({"kind": "live_image", "source_id": "door", "fit": "fit"}),
+            json!({"kind": "live_video", "source_id": "hyperspace", "width": 640, "height": 480, "fit": "fit"}),
         ] {
             let content: SurfaceContent =
                 serde_json::from_value(value.clone()).expect("known kind parses");
@@ -1754,7 +1949,7 @@ mod tests {
             .surfaces
             .iter()
             .filter_map(|s| match &s.content {
-                SurfaceContent::LiveImage { source_id } => Some(source_id.as_str()),
+                SurfaceContent::LiveImage { source_id, .. } => Some(source_id.as_str()),
                 _ => None,
             })
             .collect();
@@ -1831,6 +2026,7 @@ mod tests {
                     content: SurfaceContent::ProjectResource {
                         resource_id: "docs".into(),
                     },
+                    presentation: SurfacePresentation::Standard,
                     inputs: vec![InputPort {
                         id: "presence".into(),
                         contract: "jarvis.presence.v1".into(),
@@ -1842,6 +2038,7 @@ mod tests {
                     content: SurfaceContent::Terminal {
                         resource_id: "shell".into(),
                     },
+                    presentation: SurfacePresentation::Standard,
                     inputs: vec![],
                 },
             ],
@@ -1906,6 +2103,55 @@ mod tests {
 
         let error = next.apply_patch(&patch, &catalog).unwrap_err();
         assert!(error.to_string().contains("revision"));
+    }
+
+    #[test]
+    fn surfaces_default_to_standard_and_presentation_is_patchable() {
+        let catalog = catalog();
+        let document = document();
+        assert!(
+            document
+                .surfaces
+                .iter()
+                .all(|surface| surface.presentation == SurfacePresentation::Standard)
+        );
+
+        let mut legacy = serde_json::to_value(&document).unwrap();
+        for surface in legacy["surfaces"].as_array_mut().unwrap() {
+            surface.as_object_mut().unwrap().remove("presentation");
+        }
+        let legacy = WorkspaceDocument::parse(&legacy.to_string(), &catalog).unwrap();
+        assert!(
+            legacy
+                .surfaces
+                .iter()
+                .all(|surface| surface.presentation == SurfacePresentation::Standard)
+        );
+
+        let patch = WorkspacePatch {
+            schema_version: SCHEMA_VERSION,
+            workspace_id: document.id.clone(),
+            base_revision: document.revision,
+            revision: document.revision + 1,
+            operations: vec![PatchOperation::SetSurfacePresentation {
+                surface_id: "browser".into(),
+                presentation: SurfacePresentation::Chromeless,
+            }],
+        };
+        let applied = document.apply_patch(&patch, &catalog).unwrap();
+        assert_eq!(
+            applied.surfaces[0].presentation,
+            SurfacePresentation::Chromeless
+        );
+        assert_eq!(
+            applied.surfaces[1].presentation,
+            SurfacePresentation::Standard
+        );
+        let encoded = serde_json::to_string(&applied).unwrap();
+        assert_eq!(
+            WorkspaceDocument::parse(&encoded, &catalog).unwrap(),
+            applied
+        );
     }
 
     #[test]
@@ -2132,6 +2378,7 @@ mod tests {
                     }],
                 },
             },
+            presentation: SurfacePresentation::Standard,
             inputs: vec![],
         });
         assert!(
@@ -2471,6 +2718,36 @@ mod surface_kind_parity_tests {
             json.get("session").is_none(),
             "unpinned must be absent: {json}"
         );
+    }
+
+    /// A Spore lease round-trips, and a frame format this build cannot import
+    /// is refused by name rather than drawn wrong.
+    #[test]
+    fn a_gpu_lease_roundtrips_and_defaults_its_format() {
+        let raw = serde_json::json!({
+            "kind": "gpu",
+            "source_id": "markdown",
+            "width": 1280,
+            "height": 720,
+            "revision": 7
+        });
+        let parsed: SurfaceContent = serde_json::from_value(raw).expect("parses");
+        assert_eq!(parsed.kind_tag(), "gpu");
+        assert!(matches!(
+            parsed,
+            SurfaceContent::Gpu {
+                width: 1280,
+                height: 720,
+                revision: 7,
+                ..
+            }
+        ));
+
+        let value = serde_json::to_value(&parsed).expect("serializes");
+        assert_eq!(value["kind"], "gpu");
+        assert_eq!(value["format"], "rgba8");
+        assert_eq!(value["source_id"], "markdown");
+        assert_eq!(value["revision"], 7);
     }
 
     /// A kind from a newer build still degrades to one placeholder tile rather

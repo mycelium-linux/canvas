@@ -10,6 +10,13 @@ use std::collections::HashMap;
 
 use std::sync::Arc;
 
+/// Image textures survive a bounded number of renderer trims after last use.
+/// `trim` runs after every window draw; without a grace period, a wallpaper
+/// hidden by a workspace switch (or an image used only by another display)
+/// was dropped immediately and had to be re-uploaded on return.
+const TRIM_GRACE_EPOCHS: u64 = 96;
+const MAX_RETAINED_IMAGES: usize = 64;
+
 pub struct Cache {
     atlas: Atlas,
     #[cfg(feature = "image")]
@@ -18,6 +25,8 @@ pub struct Cache {
     vector: crate::image::vector::Cache,
     #[cfg(all(feature = "image", not(target_arch = "wasm32")))]
     worker: Worker,
+    last_used: rustc_hash::FxHashMap<core::image::Id, u64>,
+    trim_epoch: u64,
 }
 
 impl Cache {
@@ -44,7 +53,14 @@ impl Cache {
             vector: crate::image::vector::Cache::default(),
             #[cfg(all(feature = "image", not(target_arch = "wasm32")))]
             worker,
+            last_used: rustc_hash::FxHashMap::default(),
+            trim_epoch: 0,
         }
+    }
+
+    fn touch(&mut self, id: core::image::Id) {
+        self.trim_epoch = self.trim_epoch.saturating_add(1);
+        let _ = self.last_used.insert(id, self.trim_epoch);
     }
 
     #[cfg(feature = "image")]
@@ -58,6 +74,7 @@ impl Cache {
         use crate::image::raster::Memory;
 
         let callback = Box::new(callback);
+        self.touch(handle.id());
 
         if let Some(callbacks) = self.raster.pending.get_mut(&handle.id()) {
             callbacks.push(callback);
@@ -99,6 +116,7 @@ impl Cache {
     ) -> Result<core::image::Allocation, core::image::Error> {
         use crate::image::raster::Memory;
 
+        self.touch(handle.id());
         if !self.raster.cache.contains(handle) {
             self.raster.cache.insert(handle, Memory::load(handle));
         }
@@ -209,6 +227,7 @@ impl Cache {
     ) -> Option<(&atlas::Entry, &Arc<wgpu::BindGroup>)> {
         use crate::image::raster::Memory;
 
+        self.touch(handle.id());
         self.receive();
 
         let memory = load_image(
@@ -232,7 +251,13 @@ impl Cache {
 
         let image = memory.host()?;
 
-        const MAX_SYNC_SIZE: usize = 2 * 1024 * 1024;
+        // Canvas backgrounds are desk-sized RGBA images: 1600x1000 is 6.4 MB.
+        // The old 2 MB cutoff pushed them through the async worker, which
+        // returns None for the current frame and leaves the window transparent
+        // until a later redraw — the yellow-wallpaper flash on every switch
+        // back to Theme. Keep the worker for genuinely huge images, but upload
+        // ordinary wallpapers and camera frames synchronously for this frame.
+        const MAX_SYNC_SIZE: usize = 16 * 1024 * 1024;
 
         // TODO: Concurrent Wasm support
         if image.len() < MAX_SYNC_SIZE || cfg!(target_arch = "wasm32") {
@@ -296,10 +321,42 @@ impl Cache {
         #[cfg(feature = "image")]
         {
             self.receive();
-            self.raster.cache.trim(&mut self.atlas, |_bind_group| {
+            // Publish last-use epochs before trimming so images drawn in this
+            // pass are fresh; retain recent ones for a bounded grace window.
+            self.trim_epoch = self.trim_epoch.saturating_add(1);
+            let epoch = self.trim_epoch;
+            let mut protected = rustc_hash::FxHashSet::default();
+            if self.raster.cache.len() > MAX_RETAINED_IMAGES {
+                let mut ages = self
+                    .last_used
+                    .iter()
+                    .map(|(id, used)| (*id, *used))
+                    .collect::<Vec<_>>();
+                ages.sort_by_key(|(_, used)| *used);
+                let excess = self.raster.cache.len().saturating_sub(MAX_RETAINED_IMAGES);
+                for (id, _) in ages.into_iter().take(excess) {
+                    let _ = protected.insert(id);
+                }
+            }
+            let last_used = &self.last_used;
+            self.raster.cache.trim_with(|id, active| {
+                if active {
+                    return true;
+                }
+                let recent = last_used
+                    .get(&id)
+                    .is_some_and(|used| epoch.saturating_sub(*used) <= TRIM_GRACE_EPOCHS);
+                recent && !protected.contains(&id)
+            }, &mut self.atlas, |_bind_group| {
                 #[cfg(not(target_arch = "wasm32"))]
                 self.worker.drop(_bind_group);
             });
+            let live = self
+                .raster
+                .cache
+                .ids()
+                .collect::<rustc_hash::FxHashSet<_>>();
+            self.last_used.retain(|id, _| live.contains(id));
         }
 
         #[cfg(feature = "svg")]

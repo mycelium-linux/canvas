@@ -75,9 +75,30 @@ pub struct ActorContext {
     pub timestamp_ms: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LauncherScope {
+    Canvas,
+    Workspaces,
+    Native,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    /// Open the application launcher, the way the dock's apps button would.
+    ///
+    /// A shell needs one way back that does not depend on the shell: chrome can
+    /// be closed, mis-drawn, or reloaded into a broken state, and the launcher is
+    /// how a person recovers from that without editing a workspace file.
+    OpenLauncher {
+        #[serde(default)]
+        scope: Option<LauncherScope>,
+    },
+    /// Open or close the keyboard project picker. It is the only surface that
+    /// reads the authorized Desktop/Project tree, so an agent or remote shell
+    /// needs one explicit way to reach it without synthesizing a key press.
+    OpenProjectPicker,
     ShellCatalog,
     ShellDockPins,
     ShellDockPin {
@@ -274,6 +295,20 @@ pub enum Command {
         surface_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         region: Option<Rect>,
+    },
+    /// Return the retained, renderer-neutral scene for one surface so a
+    /// browser can draw the same window instead of polling pixels.
+    SurfaceScene {
+        surface_id: String,
+    },
+    /// Activate a retained module control from a browser-scene renderer.
+    SurfaceActivate {
+        surface_id: String,
+        target_id: String,
+    },
+    /// Re-resolve one authored module without reloading its workspace.
+    ReloadModule {
+        surface_id: String,
     },
 }
 
@@ -683,6 +718,12 @@ pub enum ErrorCode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Receipt {
+    LauncherOpened {
+        scope: LauncherScope,
+    },
+    ProjectPickerShown {
+        open: bool,
+    },
     ShellCatalog {
         catalog: crate::shell_launcher::Catalog,
     },
@@ -821,6 +862,21 @@ pub enum Receipt {
         sha256: String,
         width: u32,
         height: u32,
+    },
+    SurfaceScene {
+        surface_id: String,
+        title: String,
+        scene: serde_json::Value,
+        buttons: serde_json::Value,
+        theme: serde_json::Value,
+        viewport: [f64; 2],
+    },
+    SurfaceActivated {
+        surface_id: String,
+        target_id: String,
+    },
+    ModuleReloaded {
+        surface_id: String,
     },
 }
 
@@ -1040,6 +1096,7 @@ impl ControlRequest {
             return Err("request_id must be 1–64 lowercase identifier characters".into());
         }
         match &self.command {
+            Command::OpenLauncher { .. } | Command::OpenProjectPicker => {}
             Command::ShellActivate {
                 catalog_revision,
                 entry_id,
@@ -1074,6 +1131,8 @@ impl ControlRequest {
                 }
             }
             Command::CloseSurface { surface_id }
+            | Command::SurfaceScene { surface_id }
+            | Command::ReloadModule { surface_id }
             | Command::Navigate { surface_id, .. }
             | Command::PatchView { surface_id, .. } => {
                 if !identifier(surface_id) {
@@ -1265,6 +1324,18 @@ impl ControlRequest {
                     return Err("invalid external surface or source id".into());
                 }
             }
+            Command::SurfaceActivate {
+                surface_id,
+                target_id,
+            } => {
+                if !identifier(surface_id)
+                    || target_id.is_empty()
+                    || target_id.len() > 128
+                    || target_id.chars().any(char::is_control)
+                {
+                    return Err("invalid surface activation".into());
+                }
+            }
             Command::ApplyDocument { .. }
             | Command::ApplyPatch { .. }
             | Command::Inspect
@@ -1373,6 +1444,11 @@ pub fn read_frame(reader: impl Read) -> Result<Vec<u8>, String> {
 
 #[cfg(unix)]
 pub fn socket_path() -> Result<PathBuf, String> {
+    if std::env::var_os("CANVAS_CONFIG_DIR").is_some() {
+        return canvas_core::runtime_root()
+            .map(|root| root.join("control.sock"))
+            .ok_or_else(|| "Canvas runtime root is unavailable".to_string());
+    }
     #[cfg(target_os = "macos")]
     let path = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -1865,6 +1941,8 @@ pub mod text {
         match &reply.outcome {
             Outcome::Ok { receipt } => {
                 let detail = match receipt {
+                    Receipt::LauncherOpened { scope } => format!("launcher={scope:?}"),
+                    Receipt::ProjectPickerShown { open } => format!("project_picker={open}"),
                     Receipt::Performance { metrics } => metrics.to_string(),
                     Receipt::DocumentSnapshot { snapshot, .. } => format!(
                         "project={} frame={},{},{},{} focus={} surfaces={} indicators={}",
@@ -2037,6 +2115,16 @@ pub mod text {
                             width,
                             height
                         )
+                    }
+                    Receipt::SurfaceScene { surface_id, .. } => {
+                        format!("surface scene={surface_id}")
+                    }
+                    Receipt::SurfaceActivated {
+                        surface_id,
+                        target_id,
+                    } => format!("surface={surface_id} activated={target_id}"),
+                    Receipt::ModuleReloaded { surface_id } => {
+                        format!("module reloaded={surface_id}")
                     }
                 };
                 format!("OK rev={} {}", reply.revision, detail)

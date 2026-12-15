@@ -14,6 +14,7 @@ fn catalog() -> Catalog {
                 choice: Choice::Workspace {
                     id: "studio".into(),
                 },
+                icon: None,
             },
             Entry {
                 id: "surface:surf".into(),
@@ -21,6 +22,7 @@ fn catalog() -> Catalog {
                 detail: "WINDOW · disconnected".into(),
                 available: false,
                 choice: Choice::Surface { id: "surf".into() },
+                icon: None,
             },
         ],
     }
@@ -158,6 +160,7 @@ fn shell_views_separate_workspaces_canvas_windows_and_native_apps() {
             choice: Choice::Application {
                 path: "/Applications/AAAA.app".into(),
             },
+            icon: None,
         },
     );
     c.entries.push(Entry {
@@ -166,6 +169,7 @@ fn shell_views_separate_workspaces_canvas_windows_and_native_apps() {
         detail: "WINDOW".into(),
         available: true,
         choice: Choice::Surface { id: "clock".into() },
+        icon: None,
     });
     let full_count = c.entries.len();
     l.accept(l.generation, Ok(c), 100);

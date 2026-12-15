@@ -459,6 +459,7 @@ mod tests {
             content: SurfaceContent::ProjectResource {
                 resource_id: resource_id.into(),
             },
+            presentation: crate::SurfacePresentation::Standard,
             inputs: Vec::new(),
         }
     }
@@ -482,6 +483,7 @@ mod tests {
                     content: SurfaceContent::Terminal {
                         resource_id: "shell".into(),
                     },
+                    presentation: crate::SurfacePresentation::Standard,
                     inputs: vec![InputPort {
                         id: "status".into(),
                         contract: "canvas.agent.attention.v1".into(),

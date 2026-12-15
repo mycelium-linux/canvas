@@ -31,6 +31,12 @@ pub const DESKTOP_LAUNCHER: Artifact = Artifact {
     source_path: "modules/desktop-launcher-v1.lua",
     source_fallback: include_str!("../../../config/modules/desktop-launcher-v1.lua"),
 };
+pub const DESKTOP_WINDOW: Artifact = Artifact {
+    manifest_path: "modules/desktop-window-v1.json",
+    manifest_fallback: include_str!("../../../config/modules/desktop-window-v1.json"),
+    source_path: "modules/desktop-window-v1.lua",
+    source_fallback: include_str!("../../../config/modules/desktop-window-v1.lua"),
+};
 pub const DESKTOP_DOCK: Artifact = Artifact {
     manifest_path: "modules/desktop-dock-v1.json",
     manifest_fallback: include_str!("../../../config/modules/desktop-dock-v1.json"),
@@ -84,9 +90,18 @@ impl Presentation {
                 .transpose()
                 .map(|value| value.unwrap_or_else(|| fallback.into()))
         };
+        // The widget library is executed inside the module's context, not
+        // prepended, so its identity is carried as a marker comment: the cache key
+        // hashes the source text, and an edited button must invalidate the scene
+        // it drew.
+        let source = format!(
+            "{}\n-- canvas-widgets {}",
+            read(artifact.source_path, artifact.source_fallback)?,
+            crate::lua_module::widget_fingerprint()
+        );
         self.refresh(
             &read(artifact.manifest_path, artifact.manifest_fallback)?,
-            &read(artifact.source_path, artifact.source_fallback)?,
+            &source,
             snapshot,
             theme,
         )
@@ -148,6 +163,46 @@ mod tests {
             now_ms: 1_768_000_000_000,
             values: Default::default(),
         }
+    }
+
+    #[test]
+    fn launcher_rows_draw_a_tinted_monogram() {
+        use crate::lua_module::ModuleInputValue as V;
+        let mut p = Presentation::default();
+        let mut s = snapshot();
+        s.values = std::collections::BTreeMap::from([
+            ("width".into(), V::Number(600.0)),
+            ("height".into(), V::Number(440.0)),
+            ("live".into(), V::Boolean(true)),
+            ("count".into(), V::Number(1.0)),
+            ("row0-title".into(), V::Text("Inbox".into())),
+            ("row0-detail".into(), V::Text("APP · 0.1.0".into())),
+            ("row0-available".into(), V::Boolean(true)),
+            ("row0-selected".into(), V::Boolean(true)),
+            ("row0-badge".into(), V::Text("I".into())),
+            ("row0-tint".into(), V::Text("#6ea8fe".into())),
+        ]);
+        p.refresh(
+            DESKTOP_LAUNCHER.manifest_fallback,
+            DESKTOP_LAUNCHER.source_fallback,
+            s,
+            theme(),
+        )
+        .expect("the launcher must render a row with a mark");
+        let scene = &p.retained().expect("scene").scene;
+        let mark = scene
+            .nodes
+            .iter()
+            .find(|node| node.id == "row0-mark")
+            .unwrap_or_else(|| panic!("a row with a tint has a mark; got {:?}", scene.nodes.iter().map(|n| n.id.clone()).collect::<Vec<_>>()));
+        let canvas_workspace::NodeContent::Rect { rgb, .. } = &mark.content else {
+            panic!("the mark is a rectangle");
+        };
+        assert_eq!(*rgb, Some([0x6e, 0xa8, 0xfe]));
+        assert!(
+            scene.nodes.iter().any(|node| node.id == "row0-glyph"),
+            "the monogram is drawn"
+        );
     }
 
     #[test]
@@ -333,6 +388,7 @@ mod tests {
             content: crate::SurfaceContent::ExternalSurface {
                 source_id: "native/simulator".into(),
             },
+            presentation: crate::SurfacePresentation::Standard,
             inputs: vec![],
         });
         assert_eq!(
