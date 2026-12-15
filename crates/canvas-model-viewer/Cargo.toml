@@ -6,7 +6,7 @@ license.workspace = true
 
 [dependencies]
 canvas-core.workspace = true
-fpl-gfx = { path = "../../../gfx", default-features = false, features = ["wgpu"] }
+fpl-gfx = { workspace = true, features = ["wgpu"] }
 canvas-widgets = { path = "../canvas-widgets", features = ["live"] }
 iced = { version = "0.14", default-features = false, features = ["wgpu", "canvas"] }
 wgpu = "27"

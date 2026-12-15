@@ -783,20 +783,14 @@ dependencies = [
 name = "canvas-web"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "axum",
- "canvas",
  "canvas-core",
  "console_error_panic_hook",
  "iced",
  "js-sys",
  "serde",
  "serde_json",
- "soil-input",
- "tokio",
  "toml",
  "wasm-bindgen",
- "wasm-bindgen-futures",
  "web-sys",
 ]
 
@@ -1865,6 +1859,7 @@ dependencies = [
 [[package]]
 name = "fpl-gfx"
 version = "0.1.0"
+source = "git+https://github.com/ajmwagar/gfx.git?rev=0d7c35b10a54f61d2d754eb79f20eab46bb6fc63#0d7c35b10a54f61d2d754eb79f20eab46bb6fc63"
 dependencies = [
  "bytemuck",
  "schemars",

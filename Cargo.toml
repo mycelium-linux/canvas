@@ -7,10 +7,7 @@ resolver = "2"
 [patch.crates-io]
 iced_wgpu = { path = "vendor/iced_wgpu" }
 
-# Local ecosystem development: one gfx identity for widgets and Coherence.
-[patch."https://github.com/ajmwagar/gfx.git"]
-fpl-gfx = { path = "../gfx" }
-
+# One pinned gfx identity for widgets, Coherence, native models and CI.
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
@@ -22,7 +19,7 @@ serde_json = "1"
 schemars = "1"
 canvas-core = { path = "crates/canvas-core" }
 canvas = { path = "crates/canvas" }
-fpl-gfx = { git = "https://github.com/ajmwagar/gfx.git", rev = "83b7d46593e892bc36fb0012d1d89cc850a0237c" }
+fpl-gfx = { git = "https://github.com/ajmwagar/gfx.git", rev = "0d7c35b10a54f61d2d754eb79f20eab46bb6fc63", default-features = false }
 coherence-native = { path = "vendor/coherence-native", default-features = false, features = ["gfx"] }
 anyhow = "1"
 axum = "0.8"

@@ -111,6 +111,14 @@ pub struct InteractionConfig {
     /// the embedded surface after it has been focused and promoted.
     pub top_bar_height: f64,
     pub snap_distance: f64,
+    /// Travel, in logical points, before a press becomes a drag.
+    ///
+    /// A click on a high-DPI display reports a point or two of movement, and a
+    /// surface that follows it is a window that jumps under a finger. Below this
+    /// distance the gesture stays a press so the content receives a click; the
+    /// threshold is logical, not physical, so the same finger travels the same
+    /// visual distance on every display.
+    pub press_deadzone: f64,
     /// Distance from a workspace edge at which a move gesture offers a
     /// half-screen or quarter-screen dock zone, like a desktop window manager.
     pub snap_zone_trigger: f64,
@@ -165,6 +173,9 @@ struct ActiveGesture {
     last_position: LogicalPoint,
     /// Half- or quarter-screen zone offered by the current move gesture.
     snap_zone: Option<LogicalRect>,
+    /// True once the pointer has travelled past `press_deadzone`. Until then the
+    /// gesture is a press, and a release is a click.
+    dragging: bool,
 }
 
 /// Stateful pointer capture with no renderer or document ownership.
@@ -254,6 +265,7 @@ impl InteractionEngine {
             current_bounds: surface.bounds,
             last_position: event.position,
             snap_zone: None,
+            dragging: false,
         });
         intents.push(InteractionIntent::CapturePointer {
             pointer_id: event.pointer_id,
@@ -301,7 +313,29 @@ impl InteractionEngine {
             return Ok(Vec::new());
         }
 
-        let next = manipulate(self.config, active, event.position);
+        // A press is not a drag until the pointer earns it. Without this a
+        // high-DPI click reports a point of movement and the surface lurches.
+        if !active.dragging {
+            let dx = event.position.x - active.origin.x;
+            let dy = event.position.y - active.origin.y;
+            active.last_position = event.position;
+            if dx.mul_add(dx, dy * dy) < self.config.press_deadzone * self.config.press_deadzone {
+                if release {
+                    // A click: focus already landed on press; nothing to move.
+                    self.active = None;
+                    return Ok(vec![InteractionIntent::ReleasePointer {
+                        pointer_id: event.pointer_id,
+                    }]);
+                }
+                return Ok(Vec::new());
+            }
+            active.dragging = true;
+        }
+
+        // Snap while moving as well as on release: the grid is part of the
+        // desk. What made this feel detached was not the quantisation but the
+        // un-reanchored correction, which `move_rect` now applies.
+        let next = manipulate(self.config, active, event.position, true);
         active.last_position = event.position;
         active.snap_zone = match active.region {
             HitRegion::TopBar | HitRegion::Body => snap_zone_for_move(self.config, event.position),
@@ -393,10 +427,10 @@ pub fn hit_test(
         let in_top_bar = point.y <= surface.bounds.y + top_bar_height
             && point.y >= surface.bounds.y - OUTER_RESIZE_MARGIN;
         // The north edge overlaps the title bar, and a title bar that resizes
-        // when you grab it is a title bar you cannot drag: the top edge follows
-        // the hand while the bottom stays still, which reads as the window
-        // jumping down on click. Inside the title bar the north handle is
-        // limited to the outermost few points; the sides keep their targets.
+        // when you grab it is a title bar you cannot drag: the window's top edge
+        // follows your hand while its bottom stays still, which reads as the
+        // window jumping down. Inside the title bar the north handle is limited
+        // to the outermost few points; the sides keep their generous targets.
         let north_band = if in_top_bar {
             (resize_handle_size * 0.4).max(3.0)
         } else {
@@ -421,7 +455,10 @@ pub fn hit_test(
             resize
         } else if in_top_bar {
             HitRegion::TopBar
+        } else if surface.bounds.contains(point) {
+            HitRegion::Body
         } else {
+            // Outside every edge band and outside the window: not this surface.
             HitRegion::Body
         };
         HitTarget {
@@ -435,9 +472,10 @@ fn manipulate(
     config: InteractionConfig,
     active: &mut ActiveGesture,
     point: LogicalPoint,
+    settle: bool,
 ) -> LogicalRect {
     match active.region {
-        HitRegion::TopBar | HitRegion::Body => move_rect(config, active, point),
+        HitRegion::TopBar | HitRegion::Body => move_rect(config, active, point, settle),
         HitRegion::Resize { handle } => resize_rect(config, active, point, handle),
     }
 }
@@ -524,33 +562,36 @@ fn move_rect(
     config: InteractionConfig,
     active: &mut ActiveGesture,
     point: LogicalPoint,
+    settle: bool,
 ) -> LogicalRect {
     let mut bounds = active.original_bounds;
     bounds.x += point.x - active.origin.x;
     bounds.y += point.y - active.origin.y;
-    bounds.x = snap_translation(
-        bounds.x,
-        bounds.width,
-        config.workspace_bounds.x,
-        config.workspace_bounds.right(),
-        config.grid_size,
-        config.snap_distance,
-    );
-    bounds.y = snap_translation(
-        bounds.y,
-        bounds.height,
-        config.workspace_bounds.y,
-        config.workspace_bounds.bottom(),
-        config.grid_size,
-        config.snap_distance,
-    );
+    if settle {
+        bounds.x = snap_translation(
+            bounds.x,
+            bounds.width,
+            config.workspace_bounds.x,
+            config.workspace_bounds.right(),
+            config.grid_size,
+            config.snap_distance,
+        );
+        bounds.y = snap_translation(
+            bounds.y,
+            bounds.height,
+            config.workspace_bounds.y,
+            config.workspace_bounds.bottom(),
+            config.grid_size,
+            config.snap_distance,
+        );
+    }
+    let intended = bounds;
     // A window may hang off the wall, but never entirely: a strip stays on
     // screen so it can be grabbed again. Full containment was worse than the
     // problem it solved — parking a window half off the edge is a normal thing
     // to want, and refusing it makes the desktop feel nailed down.
     let keep_x = MIN_VISIBLE_GRAB.min(bounds.width);
     let keep_y = MIN_VISIBLE_GRAB.min(bounds.height);
-    let intended = bounds;
     bounds.x = bounds.x.clamp(
         config.workspace_bounds.x - (bounds.width - keep_x),
         config.workspace_bounds.right() - keep_x,
@@ -559,10 +600,11 @@ fn move_rect(
         config.workspace_bounds.y - (bounds.height - keep_y),
         config.workspace_bounds.bottom() - keep_y,
     );
-    // Re-anchor whenever the window could not follow the pointer: without this
-    // the grab point keeps travelling with the hand, and dragging back does
-    // nothing until the pointer has retraced the distance the window was held
-    // back. That rubber band is what makes a drag feel like it fights you.
+    // Re-anchor whenever the window could not follow the pointer: at an edge,
+    // or on the frame the release snapped to. Without this the grab point keeps
+    // travelling with the hand, so dragging back produces no movement at all
+    // until the pointer has retraced the distance the window was held back —
+    // the rubber band that makes a drag feel like it is fighting you.
     active.origin.x += bounds.x - intended.x;
     active.origin.y += bounds.y - intended.y;
     bounds
@@ -648,6 +690,7 @@ fn resize_rect(
 /// How far outside a window a resize press may land and still grab its edge.
 const OUTER_RESIZE_MARGIN: f64 = 8.0;
 
+/// Whether `point` is inside `bounds` grown by `margin` on every side.
 fn within_margin(bounds: LogicalRect, point: LogicalPoint, margin: f64) -> bool {
     point.x >= bounds.x - margin
         && point.x <= bounds.right() + margin
@@ -662,8 +705,9 @@ fn resize_region(bounds: LogicalRect, point: LogicalPoint, handle: f64) -> HitRe
 /// Which edge of `bounds`, if any, the point is grabbing.
 ///
 /// `inside` is how far into the window counts as the edge; `outside` is how far
-/// beyond it does. The outside band is what makes an edge forgiving: a hand
-/// arriving from the desktop side still catches the edge it was aiming for.
+/// beyond it does. The outside band is what makes an edge forgiving: aiming at a
+/// window's border from the desktop side still grabs it, which is where a hand
+/// actually arrives from.
 fn resize_region_band(
     bounds: LogicalRect,
     point: LogicalPoint,
@@ -815,6 +859,11 @@ fn validate_config(config: InteractionConfig) -> Result<(), InteractionError> {
             "top bar height must be finite and fit within workspace bounds",
         ));
     }
+    if !config.press_deadzone.is_finite() || config.press_deadzone < 0.0 {
+        return Err(InteractionError(
+            "press deadzone must be finite and non-negative",
+        ));
+    }
     if !config.snap_distance.is_finite() || config.snap_distance < 0.0 {
         return Err(InteractionError(
             "snap distance must be finite and non-negative",
@@ -914,6 +963,7 @@ mod tests {
             resize_handle_size: 10.0,
             top_bar_height: 24.0,
             snap_distance: 8.0,
+            press_deadzone: 4.0,
             snap_zone_trigger: 40.0,
             grid_size: Some(50.0),
         }
@@ -1019,6 +1069,63 @@ mod tests {
     }
 
     #[test]
+    fn a_click_never_becomes_a_drag() {
+        // A high-DPI click reports a point or two of movement. Below the
+        // deadzone the gesture stays a press: no bounds, and the release is a
+        // click rather than the end of a drag.
+        let surfaces = vec![surface("card", rect(100.0, 100.0, 300.0, 200.0), 1)];
+        let mut engine = InteractionEngine::new(config()).unwrap();
+        engine
+            .handle(event(7, PointerPhase::Press, 200.0, 115.0), &surfaces)
+            .unwrap();
+
+        for (x, y) in [(200.8, 115.4), (201.9, 114.2), (202.2, 115.9)] {
+            assert!(
+                engine
+                    .handle(event(7, PointerPhase::Move, x, y), &surfaces)
+                    .unwrap()
+                    .is_empty(),
+                "a wobble below the deadzone must not move the surface"
+            );
+        }
+
+        let released = engine
+            .handle(event(7, PointerPhase::Release, 202.2, 115.9), &surfaces)
+            .unwrap();
+        assert_eq!(
+            released,
+            vec![InteractionIntent::ReleasePointer { pointer_id: 7 }],
+            "a click releases without a bounds change"
+        );
+        assert_eq!(engine.captured_pointer(), None);
+    }
+
+    #[test]
+    fn a_drag_past_the_deadzone_moves_from_the_origin() {
+        let surfaces = vec![surface("card", rect(100.0, 100.0, 300.0, 200.0), 1)];
+        let mut engine = InteractionEngine::new(config()).unwrap();
+        engine
+            .handle(event(8, PointerPhase::Press, 200.0, 115.0), &surfaces)
+            .unwrap();
+        assert!(
+            engine
+                .handle(event(8, PointerPhase::Move, 203.0, 115.0), &surfaces)
+                .unwrap()
+                .is_empty(),
+            "3 points is still a press with a 4 point deadzone"
+        );
+        assert_eq!(
+            engine
+                .handle(event(8, PointerPhase::Move, 210.0, 125.0), &surfaces)
+                .unwrap(),
+            vec![InteractionIntent::SetBounds {
+                surface_id: "card".to_owned(),
+                bounds: rect(110.0, 110.0, 300.0, 200.0),
+            }]
+        );
+    }
+
+    #[test]
     fn dragging_past_the_corner_keeps_a_grabbable_strip_on_screen() {
         // A window may hang off the wall — parking one half off the edge is a
         // normal thing to want — but it must never strand completely outside,
@@ -1047,10 +1154,12 @@ mod tests {
         let released = engine
             .handle(event(8, PointerPhase::Release, 2_000.0, 2_000.0), &surfaces)
             .unwrap();
-        assert!(released.iter().any(|intent| matches!(
-            intent,
-            InteractionIntent::SetBounds { .. }
-        )));
+        assert!(
+            released
+                .iter()
+                .any(|intent| matches!(intent, InteractionIntent::SetBounds { .. })),
+            "release still commits a position"
+        );
     }
 
     #[test]
@@ -1068,12 +1177,7 @@ mod tests {
         };
         assert_eq!(
             *bounds,
-            rect(
-                -300.0 + MIN_VISIBLE_GRAB,
-                -200.0 + MIN_VISIBLE_GRAB,
-                300.0,
-                200.0
-            ),
+            rect(-300.0 + MIN_VISIBLE_GRAB, -200.0 + MIN_VISIBLE_GRAB, 300.0, 200.0),
             "dragged fully off the wall, only the grab strip remains inside"
         );
     }
@@ -1318,6 +1422,8 @@ mod grab_tests {
 
     #[test]
     fn an_edge_can_be_grabbed_from_just_outside_the_window() {
+        // Seven points past the border is where a hand arrives from, and it must
+        // resize: aiming at a one-pixel rim is a game, not a gesture.
         assert_eq!(
             hit(93.0, 200.0),
             Some(HitRegion::Resize {
