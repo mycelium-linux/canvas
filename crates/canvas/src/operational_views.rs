@@ -553,6 +553,11 @@ fn widget_source(spec: &canvas_widgets::WidgetSpec) -> Result<Option<(String, St
             "Invalid operational widget source: {source}"
         )));
     };
+    // An owner-supplied snapshot is already materialized in the widget. It
+    // names its provenance for the reader but has no live binding to create.
+    if transport == "snapshot" {
+        return Ok(None);
+    }
     if transport != "prometheus" && transport != "sse" {
         return Err(Error(format!(
             "Unsupported operational widget transport: {transport}"

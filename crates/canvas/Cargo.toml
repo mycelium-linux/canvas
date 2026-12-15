@@ -112,3 +112,7 @@ required-features = ["lua-scenes"]
 name = "canvas-mcp"
 path = "src/bin/canvas-mcp.rs"
 required-features = ["mcp"]
+
+[[bin]]
+name = "canvas-mobile-canary"
+path = "src/bin/canvas-mobile-canary.rs"
