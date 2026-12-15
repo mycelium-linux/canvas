@@ -466,6 +466,7 @@ dependencies = [
  "canvas-workspace",
  "csv",
  "fpl-gfx",
+ "ghostty-vt",
  "iced",
  "iced_runtime",
  "image",
@@ -484,7 +485,6 @@ dependencies = [
  "soil-input",
  "soil-layout",
  "soil-scene",
- "soil-vt",
  "stream-descriptors",
  "subtle",
  "svgtypes",
@@ -2085,6 +2085,7 @@ dependencies = [
  "dirs",
  "ghostty-vt-sys",
  "int-enum",
+ "png",
 ]
 
 [[package]]
@@ -5268,13 +5269,6 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "soil-vt"
-version = "0.1.0"
-dependencies = [
- "ghostty-vt",
 ]
 
 [[package]]
