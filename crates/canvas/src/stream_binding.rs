@@ -686,6 +686,10 @@ const BUILT_IN_BINDERS: &[(&str, &str)] = &[
         include_str!("../../../config/binders/alfalfa-pulse-v1.lua"),
     ),
     (
+        "gaming-reservation-v1",
+        include_str!("../../../config/binders/gaming-reservation-v1.lua"),
+    ),
+    (
         "alfalfa-project-goals-v1",
         include_str!("../../../config/binders/alfalfa-project-goals-v1.lua"),
     ),
