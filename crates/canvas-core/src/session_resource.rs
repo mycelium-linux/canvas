@@ -325,6 +325,7 @@ pub enum ControllerProfile {
     TvRemote,
     Gamepad,
     Keyboard,
+    KeyboardMouse,
     Touch,
 }
 
@@ -341,6 +342,9 @@ pub enum ControllerAction {
     PlayPause,
     Home,
     Mute,
+    PointerMove,
+    PointerButton,
+    Scroll,
 }
 
 pub fn controller_actions(profile: ControllerProfile) -> &'static [ControllerAction] {
@@ -354,6 +358,21 @@ pub fn controller_actions(profile: ControllerProfile) -> &'static [ControllerAct
         ],
         ControllerProfile::Keyboard => &[
             DpadUp, DpadDown, DpadLeft, DpadRight, Confirm, Back, Menu, PlayPause, Home, Mute,
+        ],
+        ControllerProfile::KeyboardMouse => &[
+            DpadUp,
+            DpadDown,
+            DpadLeft,
+            DpadRight,
+            Confirm,
+            Back,
+            Menu,
+            PlayPause,
+            Home,
+            Mute,
+            PointerMove,
+            PointerButton,
+            Scroll,
         ],
         ControllerProfile::Touch => &[
             DpadUp, DpadDown, DpadLeft, DpadRight, Confirm, Back, PlayPause, Mute,

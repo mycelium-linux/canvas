@@ -209,6 +209,61 @@ pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeTaskNavigate(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeArcadeResolveLaunch(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    game_id: jni::objects::JString,
+    games: jni::objects::JString,
+    session: jni::objects::JString,
+    local_node: jni::objects::JString,
+    prefer_local: jni::sys::jboolean,
+) -> jni::sys::jstring {
+    let result = (|| -> Result<serde_json::Value, String> {
+        let game_id = String::from(env.get_string(&game_id).map_err(|e| e.to_string())?);
+        let games_json = String::from(env.get_string(&games).map_err(|e| e.to_string())?);
+        let session_json = String::from(env.get_string(&session).map_err(|e| e.to_string())?);
+        let local_node = String::from(env.get_string(&local_node).map_err(|e| e.to_string())?);
+        let games = canvas_core::arcade::GameCatalog::parse(&games_json)?;
+        let session = canvas_core::arcade::HostBinding::from_session_json(&session_json)?;
+        let revision = endpoint()
+            .lock()
+            .map_err(|_| "Presentation state unavailable")?
+            .snapshot()["revision"]
+            .as_u64()
+            .ok_or("Missing revision")?;
+        let raw = serde_json::to_string(&canvas_workspace::endpoint::Request {
+            schema_version: 1,
+            request_id: "arcade-resolve-launch".into(),
+            expected_revision: Some(revision),
+            command: canvas_workspace::endpoint::Command::ArcadeResolveLaunch {
+                game_id,
+                games,
+                session,
+                prefer_local: prefer_local != 0,
+                local_node,
+            },
+        })
+        .map_err(|error| error.to_string())?;
+        let reply: serde_json::Value =
+            serde_json::from_str(&dispatch(&raw)).map_err(|_| "Invalid Arcade receipt")?;
+        if reply["ok"] == true {
+            Ok(reply["data"].clone())
+        } else {
+            Err(reply["error"]
+                .as_str()
+                .unwrap_or("Arcade launch rejected")
+                .into())
+        }
+    })();
+    string(
+        &mut env,
+        result
+            .unwrap_or_else(|error| serde_json::json!({"error":error}))
+            .to_string(),
+    )
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeObserverFrame(
     env: jni::JNIEnv,
     _class: jni::objects::JClass,

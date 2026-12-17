@@ -10,6 +10,7 @@ use std::{
 pub use coherence_tokens;
 pub mod annotations;
 pub mod appearance;
+pub mod arcade;
 pub mod boot_budget;
 pub mod chunk;
 pub mod desktop;

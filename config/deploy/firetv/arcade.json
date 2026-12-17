@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "tv-arcade",
+  "project_id": "arcade",
+  "revision": 3,
+  "theme": {
+    "source": "project"
+  },
+  "chrome": {
+    "title": "focused",
+    "canvas_padding": 24,
+    "surface_gap": 12
+  },
+  "surfaces": [
+    {
+      "id": "arcade-0",
+      "title": "Games",
+      "content": {
+        "kind": "widget",
+        "spec": {
+          "schema_version": 2,
+          "id": "arcade-0",
+          "kind": "signal_view",
+          "title": "Games",
+          "refresh_ms": 2000,
+          "frame": {
+            "view": "task_deck",
+            "panel": {
+              "items": [
+                {
+                  "id": "space-game",
+                  "project": "Wii U",
+                  "title": "Space Game",
+                  "meta": "MIT · gamepad",
+                  "state": "active"
+                },
+                {
+                  "id": "freedoom",
+                  "project": "Retro",
+                  "title": "Freedoom: Phase 1",
+                  "meta": "BSD-3-Clause · gamepad",
+                  "state": "active"
+                },
+                {
+                  "id": "2048",
+                  "project": "Retro",
+                  "title": "2048",
+                  "meta": "CC0-1.0 · gamepad",
+                  "state": "active"
+                }
+              ],
+              "fresh": true
+            }
+          },
+          "data": {
+            "state": "ready",
+            "source": "agora-one host Spore dev.fungos.sunshine.managed",
+            "observed_at": null,
+            "window": null,
+            "detail": null,
+            "provenance": "host-catalog"
+          }
+        }
+      },
+      "inputs": []
+    }
+  ]
+}
