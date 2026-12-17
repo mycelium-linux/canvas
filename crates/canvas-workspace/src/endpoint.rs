@@ -97,6 +97,26 @@ pub enum Command {
     },
     /// Read admitted sessions and licence-gated adapter availability.
     SessionInspect,
+    /// Admit a metadata-only Arcade selection and return its Moonlight launch plan.
+    ArcadeLaunch {
+        game_id: String,
+        host: String,
+        port: u16,
+        app: String,
+    },
+    /// Resolve a backend-independent game against a host session snapshot and
+    /// return the typed launch plan. For the Moonlight backend the session is
+    /// admitted and its receipt is included; for a local display no network
+    /// session is created. The host command is returned for the host adapter.
+    ArcadeResolveLaunch {
+        game_id: String,
+        games: canvas_core::arcade::GameCatalog,
+        session: canvas_core::arcade::HostBinding,
+        #[serde(default)]
+        prefer_local: bool,
+        #[serde(default)]
+        local_node: String,
+    },
 }
 
 #[derive(Clone)]
@@ -134,7 +154,7 @@ impl Endpoint {
         let mut snapshot = serde_json::json!({
             "owner":self.owner, "revision":self.revision,
             "capabilities":["workspace_read", "workspace_import", "session_launch",
-                "session_attach", "session_detach", "session_inspect"],
+                "session_attach", "session_detach", "session_inspect", "arcade_resolve"],
             "catalog":self.session.as_ref().map(Workspaces::selector_projection),
             "palette":self.session.as_ref().and_then(|session| session.palette().ok().flatten()),
             "document":self.session.as_ref().and_then(Workspaces::document),
@@ -466,6 +486,60 @@ impl Endpoint {
             Command::SessionInspect => {
                 return serde_json::to_value(self.sessions.projection(now_ms()))
                     .map_err(|error| error.to_string());
+            }
+            Command::ArcadeLaunch {
+                game_id,
+                host,
+                port,
+                app,
+            } => {
+                let request = canvas_core::arcade::launch_request(
+                    &game_id,
+                    &host,
+                    port,
+                    &app,
+                    canvas_core::session_resource::DecodeProfile::default(),
+                )?;
+                let receipt = self
+                    .sessions
+                    .launch(&request, now_ms())
+                    .map_err(|error| error.to_string())?;
+                let mut value = serde_json::to_value(receipt).map_err(|error| error.to_string())?;
+                value["launch_plan"]["intent_extras"]["canvas_launch_package"] =
+                    serde_json::json!("com.limelight");
+                value["launch_plan"]["intent_extras"]["canvas_launch_activity"] =
+                    serde_json::json!("com.limelight.PcView");
+                self.revision = next_revision;
+                return Ok(value);
+            }
+            Command::ArcadeResolveLaunch {
+                game_id,
+                games,
+                session,
+                prefer_local,
+                local_node,
+            } => {
+                let resolved = canvas_core::arcade::resolve_launch(
+                    &games,
+                    &game_id,
+                    &session,
+                    &local_node,
+                    prefer_local,
+                )?;
+                let mut value = serde_json::json!({
+                    "resolution": resolved,
+                    "session": serde_json::Value::Null,
+                });
+                if let Some(request) = resolved.session_request() {
+                    let receipt = self
+                        .sessions
+                        .launch(&request, now_ms())
+                        .map_err(|error| error.to_string())?;
+                    value["session"] =
+                        serde_json::to_value(receipt).map_err(|error| error.to_string())?;
+                    self.revision = next_revision;
+                }
+                return Ok(value);
             }
             Command::Inspect => {}
             Command::ReadDocument => {
@@ -1457,5 +1531,54 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(endpoint.snapshot()["owner"], "tv");
+    }
+    #[test]
+    fn arcade_multistore_resolution_returns_typed_launch_plan() {
+        let games = r#"{
+          "schema":"canvas.arcade.games.v2",
+          "source":"fixture:endpoint@1",
+          "metadata_only":true,
+          "games":[
+            {"id":"fixture-epic","title":"Fixture Epic","platform":"Windows",
+             "license":"NOASSERTION","store":"epic","authorization":"account-authorization-required",
+             "controller":"gamepad","app":"Fixture Epic",
+             "content":{"kind":"proton","reference":"/fixture/game.exe",
+                        "save_root":"/fixture/saves","prefix":"/fixture/prefix",
+                        "launch_adapter":"proton"}}
+          ]
+        }"#;
+        let session = r#"{
+          "schema":"fungos.sunshine.session.v1",
+          "state":"running",
+          "host":{"name":"agora-one","instance":"arcade"},
+          "endpoints":[{"class":"lan","host":"192.168.2.67","port":48989}],
+          "capture":{"backend":"x11","display":":94"},
+          "video":{"resolution":"1920x1080","fps":60},
+          "capabilities":["moonlight","gpu.lease","saves.persistent","display.local"],
+          "gpu_lease":{"kind":"nvenc-session","exclusive":true,"ttl_ms":180000},
+          "apps":[{"name":"Fixture Epic","game_ids":["fixture-epic"],
+                   "command":["/host/bin/canvas-game-launch","proton","/fixture/prefix","/fixture/game.exe"],
+                   "launch_adapter":"proton","controller":"gamepad"}]
+        }"#;
+        let mut endpoint = Endpoint::new("fixture");
+        let reply = endpoint
+            .execute(Request {
+                schema_version: 1,
+                request_id: "arcade-resolve".into(),
+                expected_revision: Some(1),
+                command: Command::ArcadeResolveLaunch {
+                    game_id: "fixture-epic".into(),
+                    games: canvas_core::arcade::GameCatalog::parse(games).unwrap(),
+                    session: canvas_core::arcade::HostBinding::from_session_json(session).unwrap(),
+                    prefer_local: false,
+                    local_node: "agora-one".into(),
+                },
+            })
+            .unwrap();
+        assert_eq!(reply["resolution"]["launch_adapter"], "proton");
+        assert_eq!(reply["resolution"]["content_kind"], "proton");
+        assert_eq!(reply["resolution"]["gpu_lease"]["kind"], "nvenc-session");
+        assert_eq!(reply["resolution"]["backend"], "moonlight");
+        assert_eq!(reply["session"]["launch_plan"]["package"], "dev.fpl.canvas.tv");
     }
 }

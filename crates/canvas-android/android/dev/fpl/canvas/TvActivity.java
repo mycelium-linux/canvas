@@ -85,6 +85,7 @@ public final class TvActivity extends Activity {
     private static native void nativeMapManual(String id);
     static native String nativeMapKiosk(String id);
     private static native String nativeTaskNavigate(String id, String action);
+    private static native String nativeArcadeResolveLaunch(String gameId, String gamesJson, String sessionJson, String localNode, boolean preferLocal);
     static native float[] nativeSignalFrame(int width, int height, String frame, String appearance);
     static native String nativeSignalLabels(int width, int height, String frame);
     private static native String nativeTunerControl(String base, String channel, String surface, String directory);
@@ -1127,6 +1128,37 @@ public final class TvActivity extends Activity {
                 JSONObject result = new JSONObject(nativeTaskNavigate(surfaceId, action));
                 if (result.has("error")) throw new IllegalStateException(result.getString("error"));
                 if (taskPlot != null) taskPlot.invalidate();
+                if (surfaceId.startsWith("arcade") && action.equals("open") && result.optBoolean("handled", false)) {
+                    String selected = result.optString("selected", "");
+                    if (!selected.isEmpty()) {
+                        JSONObject games = arcadeAssetJson("arcade-games.json", 131072);
+                        JSONObject session = arcadeAssetJson("arcade-session.json", 65536);
+                        JSONObject receipt = new JSONObject(nativeArcadeResolveLaunch(selected,
+                            games.toString(), session.toString(), session.optString("node", "agora-one"), false));
+                        if (receipt.has("error")) throw new IllegalStateException(receipt.getString("error"));
+                        JSONObject resolution = receipt.optJSONObject("resolution");
+                        String backend = resolution == null ? "" : resolution.optString("backend", "");
+                        JSONObject sessionReceipt = receipt.optJSONObject("session");
+                        JSONObject plan = sessionReceipt == null ? null : sessionReceipt.optJSONObject("launch_plan");
+                        if ("moonlight".equals(backend)) {
+                            String pkg = plan == null ? "" : plan.optJSONObject("intent_extras").optString("canvas_launch_package", "");
+                            String activity = plan == null ? "" : plan.optJSONObject("intent_extras").optString("canvas_launch_activity", "");
+                            if (pkg.isEmpty()) throw new IllegalStateException("Arcade launch plan has no client package");
+                            Intent intent;
+                            if (!activity.isEmpty()) {
+                                String component = activity.startsWith(".") ? pkg + activity : activity;
+                                intent = new Intent().setComponent(new android.content.ComponentName(pkg, component));
+                            } else {
+                                intent = TvActivity.this.getPackageManager().getLaunchIntentForPackage(pkg);
+                            }
+                            if (intent == null) throw new IllegalStateException("Arcade client is not installed: " + pkg);
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            TvActivity.this.startActivity(intent);
+                        } else {
+                            footer.setText("Arcade title launched on host display");
+                        }
+                    }
+                }
                 return result.optBoolean("handled", false);
             } catch (Exception error) { footer.setText("Navigation unavailable: " + error.getMessage()); return false; }
         }
@@ -1633,6 +1665,17 @@ public final class TvActivity extends Activity {
             if(event.getAction()==KeyEvent.ACTION_DOWN) focusWorkspaceSelector();
             return true;
         });
+    }
+    private JSONObject arcadeAssetJson(String name, int max) throws Exception {
+        try (java.io.InputStream input = getAssets().open(name)) {
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[4096]; int count;
+            while ((count=input.read(buffer)) != -1) {
+                if (bytes.size()+count>max) throw new java.io.IOException(name + " exceeds limit");
+                bytes.write(buffer,0,count);
+            }
+            return new JSONObject(new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.UTF_8));
+        }
     }
     private JSONObject menuDescriptor() throws Exception {
         if (shellMenu != null) return shellMenu;
