@@ -522,7 +522,7 @@ fn widget_data(
         observed_at: observed,
         window,
         detail,
-        provenance: Provenance::Live,
+        provenance: Provenance::Snapshot,
     }
 }
 
@@ -929,6 +929,7 @@ mod tests {
             spec.data.source.as_deref(),
             Some("soil:records/scan theseus:agents")
         );
+        assert_eq!(spec.data.provenance, Provenance::Snapshot);
     }
 
     #[test]
@@ -968,6 +969,37 @@ mod tests {
         let mut value: Value = serde_json::from_str(&fixture()).unwrap();
         value["pages"][0]["widgets"] = serde_json::json!(["missing"]);
         assert!(project(&value.to_string()).is_err());
+    }
+
+    #[test]
+    fn imported_snapshot_status_survives_endpoint_snapshot_without_transient_frames() {
+        let document = project(&fixture()).unwrap();
+        let catalog = serde_json::json!({
+            "schema_version": 1,
+            "projects": [{
+                "id": document.project_id,
+                "name": "Hysteresis TV",
+                "theme": {"source": "coherence", "mode": "dark", "accent": "info"},
+                "resources": []
+            }]
+        });
+        let checkpoint = serde_json::json!({
+            "schema_version": 1,
+            "owner": "emulator",
+            "revision": 2,
+            "projection": {
+                "catalog": catalog,
+                "documents": [document.clone()],
+                "selected": document.project_id
+            }
+        });
+        let endpoint =
+            crate::endpoint::Endpoint::restore("emulator", &checkpoint.to_string()).unwrap();
+        let snapshot = endpoint.snapshot();
+        let surfaces = snapshot["document"]["surfaces"].as_array().unwrap();
+        let agents = surfaces.iter().find(|s| s["id"] == "agents").unwrap();
+        assert_eq!(agents["content"]["spec"]["data"]["state"], "ready");
+        assert_eq!(agents["content"]["spec"]["data"]["provenance"], "snapshot");
     }
 
     #[test]
