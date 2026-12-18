@@ -127,14 +127,14 @@ impl NormalizedRect {
             [self.x, self.y, self.width, self.height]
                 .iter()
                 .all(|value| value.is_finite())
-                && self.y >= 0.0
                 && self.width > 0.0
                 && self.height > 0.0
                 && self.width <= 1.0
                 && self.height <= 1.0
                 && self.x < 1.0
                 && self.x + self.width > 0.0
-                && self.y < 1.0,
+                && self.y < 1.0
+                && self.y + self.height > 0.0,
             "Canvas bounds must be a positive, reachable rectangle in normalized workspace space",
         )
     }
@@ -157,6 +157,35 @@ mod compatibility_tests {
             )
             .unwrap();
     }
+    #[test]
+    fn a_surface_may_overhang_an_edge_but_must_stay_reachable() {
+        let above = NormalizedRect {
+            x: 0.1,
+            y: -0.5,
+            width: 0.4,
+            height: 0.6,
+        };
+        let left = NormalizedRect {
+            x: -0.5,
+            y: 0.1,
+            width: 0.6,
+            height: 0.4,
+        };
+        above.validate().unwrap();
+        left.validate().unwrap();
+
+        let fully_above = NormalizedRect {
+            y: -0.6,
+            ..above
+        };
+        let fully_left = NormalizedRect {
+            x: -0.6,
+            ..left
+        };
+        assert!(fully_above.validate().is_err());
+        assert!(fully_left.validate().is_err());
+    }
+
     #[test]
     fn malformed_layouts_still_fail_loudly() {
         let layout = Layout::Surface {
