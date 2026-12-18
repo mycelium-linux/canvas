@@ -1441,7 +1441,7 @@ public final class TvActivity extends Activity {
             boolean stale = observedAt <= 0 || age < -5000 || age > staleAfter;
             String label = state.equals("ready") || state.equals("partial")
                 ? (stale ? "Stale" : "Live") : state;
-            String detail = data == null ? "" : data.optString("detail", "");
+            String detail = data == null || data.isNull("detail") ? "" : data.optString("detail", "");
             health.setText(label + (detail.isEmpty() ? "" : " · " + detail));
             health.setTextColor(label.equals("Live") ? normal : warning);
             rows.setAlpha(label.equals("Live") ? 1f : 0.5f);
