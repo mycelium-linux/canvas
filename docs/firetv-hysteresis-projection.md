@@ -51,9 +51,17 @@ printf 'hysteresis /path/to/hysteresis-projection.json\n' \
 
 It performs one `inspect` for the target revision, translates the bounded JSON
 (4 MiB max), then sends one revision-bound `workspace_import` with
-`activate: true`. Every write is transactional; invalid input or a stale target
+`activate: true` (or `activate: false` when the text command includes
+`--no-activate`). Every write is transactional; invalid input or a stale target
 revision leaves the previous TV workspace untouched. No ADB install or
 foreground change is performed by the command.
+
+For project scope, the canonical `selected_project` identity (for example
+`mycelium`) is used directly as the Canvas project/workspace identity rather
+than inventing a `hysteresis-tv-*` product project. Desktop scope retains a
+presentation-only transport id because desktop is not a canonical project. A
+dashboard/view collection is therefore a view on the existing canonical
+project, not a new project record.
 
 ## Transport and trust boundary
 

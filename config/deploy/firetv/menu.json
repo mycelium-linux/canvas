@@ -2,14 +2,15 @@
   "schema_version": 1,
   "page_rotation_ms": {
     "taig-simulator": 15000,
-    "hysteresis-tv-fpl-mu-gallery": 12000
+    "mycelium": 12000
   },
   "library_project": "studio",
   "include_unlisted": true,
   "hidden_projects": [
     "clock",
     "ipfs-reading",
-    "ipfs-hmm"
+    "ipfs-hmm",
+    "hysteresis-tv-fpl-mu-gallery"
   ],
   "items": [
     {
@@ -73,14 +74,8 @@
       ]
     },
     {
-      "id": "gallery",
-      "label": "Gallery",
-      "children": [
-        {
-          "label": "Mu Gallery",
-          "project_id": "hysteresis-tv-fpl-mu-gallery"
-        }
-      ]
+      "label": "Mycelium",
+      "project_id": "mycelium"
     }
   ]
 }

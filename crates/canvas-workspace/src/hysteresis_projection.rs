@@ -783,12 +783,20 @@ fn fallback_layout(surface_ids: &[String]) -> Layout {
 }
 
 fn projection_project_id(scope: &str, desktop: &str, selected_project: Option<&str>) -> String {
+    // Project scope uses the canonical project identity directly. The Hysteresis
+    // runtime presents canonical projects; a dashboard/view collection must not
+    // invent a synthetic product project such as `hysteresis-tv-*`. Desktop scope
+    // is not a project and retains a presentation-only transport id.
     let scope_part = if scope == "project" {
         selected_project.unwrap_or("unknown")
     } else {
         "desktop"
     };
-    let mut slug = format!("hysteresis-tv-{}-{scope_part}", desktop);
+    let mut slug = if scope == "project" {
+        scope_part.to_owned()
+    } else {
+        format!("hysteresis-tv-{}-{scope_part}", desktop)
+    };
     slug = slug
         .chars()
         .map(|character| {
@@ -1008,8 +1016,8 @@ mod tests {
     #[test]
     fn projects_canonical_mu_widgets_and_pages_for_existing_tv() {
         let document = project(&fixture()).unwrap();
-        assert_eq!(document.id, "hysteresis-tv-fpl-verk-social-1");
-        assert_eq!(document.project_id, "hysteresis-tv-fpl-verk-social-1");
+        assert_eq!(document.id, "verk-social-1");
+        assert_eq!(document.project_id, "verk-social-1");
         assert_eq!(document.revision, 900);
         assert_eq!(document.surfaces.len(), 4);
         assert_eq!(document.pages.len(), 1);
@@ -1138,9 +1146,10 @@ mod tests {
             "../../../config/deploy/firetv/mu-gallery.json"
         ))
         .unwrap();
-        assert_eq!(document.id, "hysteresis-tv-fpl-mu-gallery");
-        assert_eq!(document.pages.len(), 4);
-        assert_eq!(document.surfaces.len(), 20);
+        assert_eq!(document.id, "mycelium");
+        assert_eq!(document.project_id, "mycelium");
+        assert_eq!(document.pages.len(), 5);
+        assert_eq!(document.surfaces.len(), 23);
         let mut kinds = BTreeSet::new();
         for surface in &document.surfaces {
             let SurfaceContent::Widget { spec } = &surface.content else {
@@ -1174,16 +1183,22 @@ mod tests {
         };
         assert_eq!(spec.data.provenance, Provenance::Sample);
         assert!(spec.data.source.as_deref().unwrap().starts_with("FIXTURE"));
-        let tree = document
+        let summary = document
             .surfaces
             .iter()
-            .find(|surface| surface.id == "tree")
+            .find(|surface| surface.id == "project-summary")
             .unwrap();
-        let SurfaceContent::Widget { spec } = &tree.content else {
+        let SurfaceContent::Widget { spec } = &summary.content else {
             panic!()
         };
         assert_eq!(spec.data.provenance, Provenance::Snapshot);
-        assert!(spec.data.source.as_deref().unwrap().contains("Authorized"));
+        assert!(
+            spec.data
+                .source
+                .as_deref()
+                .unwrap()
+                .contains("fpl/avery/marbles")
+        );
         for layout in document.layouts() {
             let Layout::Canvas { placements } = layout else {
                 panic!("gallery pages must tile");

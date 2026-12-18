@@ -1,72 +1,88 @@
-# Mu Gallery project — canonical widget coverage and renderer parity
+# Mycelium project views — canonical widget coverage and renderer parity
 
-Date: 2026-12-18. Canonical project bundle:
-`config/deploy/firetv/mu-gallery.json` (`fpl.hysteresis.workspace@1`, project
-`mu-gallery`, derived FireTV project ID `hysteresis-tv-fpl-mu-gallery`).
-The same bundle is rendered by the existing Soil `mu_mobile.soil` web view and
-translated by `canvas_workspace::hysteresis_projection` into the existing
-FireTV workspace endpoint. No duplicate app, Python generator, or bespoke
-Android gallery Activity is introduced.
+Date: 2026-12-18. Canonical project:
+`marbles.project@1` entity `project/["mycelium"]` in Records book
+`fpl/avery/marbles`, revision
+`blake3:626ad64e892ec2e08d7fdca03d7faeccb7f6bafa0494fac5717de1f1a973ccaa`.
+Marbles tracker project key is `mycelium` (1:1 with that canonical project ID).
+No new project record or duplicate tracker was created.
 
-## Pages (5, 4 tiled surfaces each, kiosk 12 s)
+`config/deploy/firetv/mu-gallery.json` is a Hysteresis view/page collection
+for that existing project (`fpl.hysteresis.workspace@1`, `selected_project:
+mycelium`). For project scope the transport adapter now uses the canonical
+project ID directly (`mycelium`); no `hysteresis-tv-*` product identity is
+invented. The kiosk interval in `config/deploy/firetv/menu.json` is an opt-in
+display preference for project `mycelium` (`12000` ms), not a new project type.
 
-1. `overview` — **Overview · KPIs & Status**: `fleet-status` (FIXTURE), real
-   `project-summary` (authorized snapshot), `deployment-note` (authorized
-   receipt note), `recent-events` (FIXTURE).
-2. `charts-line` — **Charts · Line & Sparkline**: real `marbles-activity`
-   (authorized snapshot 14-day line), `throughput` (`time_series` FIXTURE),
-   `gallery-line` / `gallery-function` (bounded FIXTURE previews derived from
-   existing `lib/mu.soil` Mu Gallery/Journals specs).
-3. `charts-bars` — **Charts · Bars & Scatter**: real `project-bars`
-   (authorized snapshot counts), `gallery-bars` / `gallery-scatter` (FIXTURE
-   previews from existing Mu Gallery source; scatter presents as bar rows on
-   both shared renderers), `runtimes` (`ranked_bar` FIXTURE).
-4. `tables` — **Lists · Status · Rich Card**: real `tree`, `child`, `agents`
-   (8 of 24 observed agents shown) from the authorized snapshot; `ops-rich-code`
-   (`rich_card` FIXTURE).
-5. `coverage` — **Coverage · Supported & Unavailable**: explicit supported
-   kinds, explicit unavailable kinds (grouped), coverage policy, and kiosk
-   controls.
+## Views (6 tiled pages, 24 placements, 23 unique surfaces)
 
-Fixtures reuse existing `config/widgets/*.json` specs and existing
-`lib/mu.soil` Mu Gallery/Journals specs. Every fixture title/source begins with
-`FIXTURE`; `data.provenance=sample` so Android labels it `Sample` instead of
-claiming live telemetry. Real pages use the existing authorized Hysteresis/Mu
-snapshot (`read 2026-12-18T00:15:06Z`) and are labelled `Stale` honestly while
-cached.
+1. `overview` — **Mycelium · project overview**: canonical `project-summary`
+   (Records/Marbles/VFS/ACL), real `mycelium-tasks-list` (actual project tasks),
+   real `project-bars` (388 project issues: 338 open, 39 review, 8 blocked,
+   1 in_progress, 2 deferred), and `deployment-note` (canonical model/ACL note).
+2. `resources` — **Mycelium · resources**: `mycelium-resources` (typed
+   associations), `mycelium-images` (Loam Images), `mycelium-repositories`
+   (source references), `mycelium-unavailable` (explicit missing associations).
+3. `charts-line` — real `marbles-activity` retained from the existing
+   Hysteresis snapshot; `throughput` and `gallery-line`/`gallery-function`
+   labelled FIXTURE previews from existing Mu Gallery/Journals sources.
+4. `charts-bars` — real `project-bars`; `gallery-bars`/`gallery-scatter`
+   FIXTURE previews; `runtimes` ranked-bar FIXTURE.
+5. `tables` — existing FPL `agents` status widget (reused, read-only), plus
+   `fleet-status`, `recent-events`, `ops-rich-code` labelled FIXTURE examples.
+6. `coverage` — explicit supported/unavailable kinds, fixture policy, and
+   kiosk/display controls.
+
+Existing canonical project metadata, task, activity and agent widgets are
+reused; the gallery adds views without replacing the canonical project model.
+
+## Typed project resource associations
+
+All references reuse existing project linkage/ACL artifacts; references never
+grant access, and paths do not infer ownership. Missing associations are shown
+explicitly unavailable. This is a view-level clarification, not a full project
+model migration or a new registry.
+
+| Association | Actual authorized source | View state |
+| --- | --- | --- |
+| Project + Marbles tracker | `fpl/avery/marbles` `project/["mycelium"]` revision `blake3:626ad64e...`; 388 issues read 2026-12-18T19:28:13Z | Shown |
+| Records | same `fpl/avery/marbles` book/entity | Shown |
+| VFS | `vfs://fpl/projects/fpl/mycelium/image-links.json`; authorized FPL Desktop only | Shown; path grants nothing |
+| Loam Images | `mycelium.project_image_link.v1` link `dev` (`fpl-dev`), `link_grants_access=false`, CID `blake3:b10f71a8...`; fixture artifacts `vfs://fpl/artifacts/projects/mycelium/mycelium-3iy2/live-image-session.json` (CID `blake3:1cc327d7...`) and `mycelium-bgrp` (CID `blake3:238ee05d...`) | Shown; prod/other desktop denied |
+| Repositories | existing artifact `identity.repository_refs`: `mycelium-linux/mycelium` (PR 100), `mycelium-linux/canvas` (PR 39), `mycelium-linux/loam` (PR 265/266) | Source identity shown; branches/commits unavailable as typed project linkage |
+| Spores | no authorized typed Spore package identity/version/install reference in existing project linkage | Explicit unavailable |
+| Agents | existing FPL observed `agents` status_list widget from `theseus:agents` snapshot | Shown; fleet source, not inferred project ownership |
+| Hysteresis views | these 6 project views plus preserved standard project widgets | Shown |
 
 ## Canonical widget inventory (47 `canvas_widgets::WidgetKind` values)
 
-| Group | Canonical kinds | Shared Mu project status | Responsible renderer / note |
+| Group | Canonical kinds | Shared view status | Responsible renderer / note |
 | --- | --- | --- | --- |
 | Supported shared | `status_list`, `event_log`, `rich_card`, `time_series`, `ranked_bar` | **Supported** | Same JSON spec consumed by Soil `mu_mobile.soil` and Android native (`StatusListView`, `RichCardView`, `TrendView`, `RankedBarView`) |
-| Mu Gallery dialect | `soil.mu.plot.v1` kinds `bars`, `line`, `scatter`, `function` | **Supported / partial** | Web renders bars/scatter as bar rows and line/function as line rows; Android maps bars/scatter to `ranked_bar`, line/function to `time_series` (shared presentation parity) |
-| Charts not supported by shared renderers | `pie_chart`, `stacked_bar`, `sankey`, `hierarchy`, `metric_board`, `distribution`, `histogram`, `heatmap`, `spectral_waterfall`, `quant`, `chart`, `rate_bars` | **Unavailable (explicit)** | Native desktop has visuals; shared Mu/Android shell lacks renderers; named on coverage page |
-| Tables / trees / timelines | `table`, `span_timeline` (Gantt/flame/waterfall), `state_timeline`, `dag_graph`, `neural_graph`, `network_topology`, `spatial_tracks` | **Unavailable (explicit)** | Named on coverage page; `status_list` rows cover tree/list content honestly |
-| Controls / inputs | `approval_card`, `command_palette`, `launcher`, `module`, `wiki_race_hud`, `wiki_race_trace` | **Unavailable (explicit)** | No fake controls; named on coverage page |
-| Media / sensors | `media_card`, `media_transport`, `model_telemetry`, `lyrics_display`, `cdg_viewer`, `daw_deck`, `mix_field`, `meter`, `gauge`, `stat`, `ticker`, `clock`, `text`, `status`, `signal_view`, `hyperspace_shader` | **Unavailable on shared Mu project** | Some have native Android-only renderers (`clock`, `signal_view`, PDF/stream/boids/aquarium/conways content); not in shared Mu web definition yet and listed explicitly |
-| Native-only content kinds (not WidgetKind) | `asset`/PDF, `stream`, `conways`, `scene` | **Unavailable on shared Mu project** | Existing FireTV workspaces retain them; this gallery does not invent network streams or assets |
+| Mu Gallery dialect | `soil.mu.plot.v1` kinds `bars`, `line`, `scatter`, `function` | **Supported / partial** | Web renders bars/scatter as bar rows and line/function as SVG sparklines; Android maps bars/scatter to `ranked_bar`, line/function to `time_series` |
+| Charts unavailable on shared views | `pie_chart`, `stacked_bar`, `sankey`, `hierarchy`, `metric_board`, `distribution`, `histogram`, `heatmap`, `spectral_waterfall`, `quant`, `chart`, `rate_bars` | **Unavailable (explicit)** | Named on coverage view |
+| Tables / trees / timelines | `table`, `span_timeline` (Gantt/flame/waterfall), `state_timeline`, `dag_graph`, `neural_graph`, `network_topology`, `spatial_tracks` | **Unavailable (explicit)** | Named on coverage view; `status_list` rows cover lists honestly |
+| Controls / inputs | `approval_card`, `command_palette`, `launcher`, `module`, `wiki_race_hud`, `wiki_race_trace` | **Unavailable (explicit)** | No fake controls |
+| Media / sensors | `media_card`, `media_transport`, `model_telemetry`, `lyrics_display`, `cdg_viewer`, `daw_deck`, `mix_field`, `meter`, `gauge`, `stat`, `ticker`, `clock`, `text`, `status`, `signal_view`, `hyperspace_shader` | **Unavailable on shared Mu view** | Existing native-only workspaces remain untouched; named explicitly |
+| Native-only content kinds | `asset`/PDF, `stream`, `conways`, `scene` | **Unavailable on shared Mu view** | Existing retained workspaces untouched |
 
-### Renderer parity details
+## Fixtures and freshness
 
-- **Web Mu (`crates/canvas-web/mobile/mu_mobile.soil`)**: renders
-  `status_list`, `event_log`, `rich_card`, `time_series` (normalized to an
-  SVG line sparkline with min/max/range), `ranked_bar`, and
-  `soil.mu.plot.v1` `bars`/`line`/`scatter`/`function` (line and function use
-  the SVG sparkline; scatter uses bar rows as the shared fallback).
-  Page tabs and `page N / M` indicator are visible; unsupported specs show an
-  explicit unavailable message, never fake data.
-- **FireTV Android (`crates/canvas-android/android/dev/fpl/canvas`)**:
-  `StatusListView` renders `status_list`, `time_series`, and `event_log`;
-  `RichCardView` renders `rich_card`; `RankedBarView` renders `ranked_bar`.
-  `provenance=sample` shows `Sample`; stale real snapshot shows `Stale`.
-  Existing native `signal_view`/clock/toy/PDF/stream workspaces are untouched.
-- **Kiosk rotation**: existing `menu.json page_rotation_ms` is extended with
-  only this project (`hysteresis-tv-fpl-mu-gallery`: 12000 ms). Existing
-  `taig-simulator` remains 15000 ms. `PageRotation` adds pause/resume, manual
-  `step` override, and the Android shell shows `page N / 5 · Paused`, handles
-  Play/Pause to pause/resume, Rewind/Fast-forward to step pages, and retains
-  the existing D-pad workspace-menu page buttons as manual overrides.
-- **Preserved workspaces**: new project is additive; the 16 existing retained
-  workspaces plus Social-1 stay in the catalog. No visible workspace was
-  switched during validation.
+Fixtures reuse existing `config/widgets/*.json` specs and existing
+`lib/mu.soil` Mu Gallery/Journals sources. Every fixture title/source begins
+`FIXTURE`; `provenance=sample` so Android labels it `Sample`. Canonical project
+data is an authorized snapshot observed 2026-12-18T19:28:13Z; existing
+Hysteresis activity/agent widgets retain their own observed_at
+2026-12-18T00:15:06Z. Cached data is honestly labelled `Stale`; no timestamp or
+live telemetry is fabricated.
+
+## Kiosk / presentation
+
+`config/deploy/firetv/menu.json` sets `page_rotation_ms["mycelium"] = 12000`;
+existing `taig-simulator` remains 15000. `PageRotation` supports pause/resume
+and manual step override; FireTV handles Play/Pause, Rewind/Fast-forward, shows
+`page N / 6` plus `Paused`, and retains D-pad view buttons as overrides. Menu
+item is `Mycelium` mapping to project ID `mycelium`; there is no standalone
+Gallery project. The prior synthetic transport workspace
+`hysteresis-tv-fpl-mu-gallery` remains only as a hidden retired catalog alias
+on the previously deployed TV; it is not a product project or menu item.
