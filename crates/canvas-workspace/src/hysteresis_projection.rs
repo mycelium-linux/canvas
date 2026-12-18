@@ -20,8 +20,8 @@ use crate::{
     SurfaceContent, ThemeRef, WorkspaceDocument,
 };
 use canvas_widgets::{
-    MetricSeries, NodeSummaryItem, Provenance, SeriesPoint, StatusLevel, WIDGET_SCHEMA_VERSION,
-    WidgetData, WidgetDataState, WidgetKind, WidgetSpec,
+    BarValue, EventEntry, MetricSeries, NodeSummaryItem, Provenance, RichCardFormat, SeriesPoint,
+    StatusLevel, WIDGET_SCHEMA_VERSION, WidgetData, WidgetDataState, WidgetKind, WidgetSpec,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -256,11 +256,37 @@ fn translate_surface(
             "Hysteresis widget {widget_id} spec is not an object"
         ))
     })?;
-    let schema = require_string(object, "schema")?;
-    let kind = require_string(object, "kind")?;
     let title = optional_string(object, "title")?
         .filter(|value| !value.trim().is_empty())
+        .or(optional_string(object, "label")?)
+        .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| widget_id.to_owned());
+    if object.contains_key("schema_version") {
+        let mut parsed: WidgetSpec = serde_json::from_value(Value::Object(object.clone()))
+            .map_err(|error| {
+                crate::Error(format!(
+                    "Invalid Canvas widget spec for Hysteresis widget {widget_id}: {error}"
+                ))
+            })?;
+        parsed.id = widget_id.to_owned();
+        if parsed.refresh_ms.is_none() {
+            parsed.refresh_ms = workspace_refresh_ms.or(Some(15_000));
+        }
+        parsed.validate().map_err(|error| {
+            crate::Error(format!(
+                "Invalid Canvas widget spec for Hysteresis widget {widget_id}: {error}"
+            ))
+        })?;
+        return Ok(Surface {
+            id: widget_id.to_owned(),
+            title: bound_text(&title, 128),
+            content: SurfaceContent::Widget { spec: parsed },
+            presentation: Default::default(),
+            inputs: Vec::new(),
+        });
+    }
+    let schema = require_string(object, "schema")?;
+    let kind = require_string(object, "kind")?;
     let source = optional_string(object, "source")?;
     let observed = object
         .get("data")
@@ -320,7 +346,7 @@ fn translate_surface(
                 data,
             )
         }
-        ("soil.mu.plot.v1", "line") => {
+        ("soil.mu.plot.v1", "line" | "function") => {
             let series = object
                 .get("series")
                 .and_then(Value::as_array)
@@ -404,40 +430,129 @@ fn translate_surface(
                 data,
             )
         }
-        ("soil.mu.plot.v1", "bars") => {
-            let table = object
-                .get("table")
+        ("soil.mu.plot.v1", "bars" | "scatter") => {
+            let series = object
+                .get("series")
+                .and_then(Value::as_array)
+                .and_then(|items| items.first())
+                .and_then(Value::as_object)
+                .ok_or_else(|| {
+                    crate::Error(format!(
+                        "Hysteresis {kind} widget {widget_id} has no first series"
+                    ))
+                })?;
+            let points = series
+                .get("points")
                 .and_then(Value::as_array)
                 .ok_or_else(|| {
                     crate::Error(format!(
-                        "Hysteresis bars widget {widget_id} has no table rows to present natively"
+                        "Hysteresis {kind} widget {widget_id} has no points array"
                     ))
                 })?;
-            if table.len() > MAX_TABLE_ROWS {
+            if points.is_empty() || points.len() > MAX_TABLE_ROWS {
                 return Err(crate::Error(format!(
-                    "Hysteresis bars widget {widget_id} exceeds {MAX_TABLE_ROWS} table rows"
+                    "Hysteresis {kind} widget {widget_id} requires 1-{MAX_TABLE_ROWS} points"
                 )));
             }
-            let mut nodes = Vec::with_capacity(table.len());
-            for row in table {
-                let row = row.as_object().ok_or_else(|| {
+            let mut bars = Vec::with_capacity(points.len());
+            for point in points {
+                let point = point.as_object().ok_or_else(|| {
                     crate::Error(format!(
-                        "Hysteresis table row in {widget_id} is not an object"
+                        "Hysteresis {kind} point in {widget_id} is not an object"
                     ))
                 })?;
-                let label = optional_string(row, "label")?.unwrap_or_default();
-                let x = scalar_text(row.get("x"));
-                let y = scalar_text(row.get("y"));
-                let detail = match (x.is_empty(), y.is_empty()) {
-                    (false, false) => format!("{x} · {y}"),
-                    (false, true) => x,
-                    (true, false) => y,
-                    (true, true) => "—".to_owned(),
+                let value = point.get("y").and_then(Value::as_f64).ok_or_else(|| {
+                    crate::Error(format!(
+                        "Hysteresis {kind} point in {widget_id} has no numeric y"
+                    ))
+                })?;
+                if !value.is_finite() || value < 0.0 {
+                    return Err(crate::Error(format!(
+                        "Hysteresis {kind} point in {widget_id} must be finite and non-negative"
+                    )));
+                }
+                let label = optional_string(point, "label")?
+                    .or(optional_string(point, "id")?)
+                    .unwrap_or_else(|| scalar_text(point.get("x")));
+                let label = if label.is_empty() {
+                    "—".to_owned()
+                } else {
+                    label
                 };
-                nodes.push(NodeSummaryItem {
-                    label: bound_text(if label.is_empty() { "—" } else { &label }, 128),
-                    state: StatusLevel::Neutral,
-                    detail: Some(bound_text(&detail, 128)),
+                bars.push(BarValue {
+                    label: bound_text(&label, 128),
+                    value,
+                    state: None,
+                });
+            }
+            let unit = optional_string(object, "y-label")?
+                .filter(|value| !value.trim().is_empty())
+                .map(|value| bound_text(&value, 128));
+            let data = widget_data(
+                object,
+                source.as_deref(),
+                observed.as_deref(),
+                workspace_refresh_ms,
+            );
+            (
+                WidgetKind::RankedBar {
+                    title: bound_text(&title, 128),
+                    bars,
+                    unit,
+                },
+                data,
+            )
+        }
+        ("soil.mu.rich_card.v1", "rich_card") => {
+            let body = require_string(object, "body")?;
+            let data = widget_data(
+                object,
+                source.as_deref(),
+                observed.as_deref(),
+                workspace_refresh_ms,
+            );
+            (
+                WidgetKind::RichCard {
+                    title: bound_text(&title, 128),
+                    format: RichCardFormat::Markdown,
+                    body: bound_text(&body, 4096),
+                    language: None,
+                    citations: Vec::new(),
+                },
+                data,
+            )
+        }
+        ("soil.mu.event_log.v1", "event_log") => {
+            let entries = object
+                .get("entries")
+                .and_then(Value::as_array)
+                .ok_or_else(|| {
+                    crate::Error(format!(
+                        "Hysteresis event_log widget {widget_id} has no entries array"
+                    ))
+                })?;
+            if entries.len() > 256 {
+                return Err(crate::Error(format!(
+                    "Hysteresis event_log widget {widget_id} exceeds 256 entries"
+                )));
+            }
+            let mut mapped = Vec::with_capacity(entries.len());
+            for entry in entries {
+                let entry = entry.as_object().ok_or_else(|| {
+                    crate::Error(format!(
+                        "Hysteresis event_log entry in {widget_id} is not an object"
+                    ))
+                })?;
+                let message = require_string(entry, "message")?;
+                let timestamp = optional_string(entry, "timestamp")?.unwrap_or_default();
+                let level = entry
+                    .get("level")
+                    .and_then(Value::as_str)
+                    .unwrap_or("neutral");
+                mapped.push(EventEntry {
+                    timestamp: bound_text(&timestamp, 64),
+                    message: bound_text(&message, 128),
+                    level: status_level(level),
                 });
             }
             let data = widget_data(
@@ -447,9 +562,12 @@ fn translate_surface(
                 workspace_refresh_ms,
             );
             (
-                WidgetKind::StatusList {
+                WidgetKind::EventLog {
                     title: bound_text(&title, 128),
-                    nodes,
+                    entries: mapped,
+                    query: None,
+                    paused: false,
+                    follow: true,
                 },
                 data,
             )
@@ -516,13 +634,24 @@ fn widget_data(
         .filter(|value| !value.is_empty())
         .map(|value| bound_text(value, 128));
     let _ = refresh_ms;
+    let provenance = raw
+        .and_then(|data| data.get("provenance"))
+        .and_then(Value::as_str)
+        .map(|value| match value {
+            "live" => Provenance::Live,
+            "demo" => Provenance::Demo,
+            "sample" => Provenance::Sample,
+            "snapshot" => Provenance::Snapshot,
+            _ => Provenance::Snapshot,
+        })
+        .unwrap_or(Provenance::Snapshot);
     WidgetData {
         state,
         source,
         observed_at: observed,
         window,
         detail,
-        provenance: Provenance::Snapshot,
+        provenance,
     }
 }
 
@@ -891,17 +1020,18 @@ mod tests {
         let SurfaceContent::Widget { spec } = &tree.content else {
             panic!("expected widget surface");
         };
-        assert!(matches!(spec.kind, WidgetKind::StatusList { .. }));
+        assert!(matches!(spec.kind, WidgetKind::RankedBar { .. }));
         assert_eq!(spec.data.state, WidgetDataState::Ready);
         assert_eq!(
             spec.data.observed_at.as_deref(),
             Some("2026-12-17T23:35:49.000Z")
         );
-        let WidgetKind::StatusList { nodes, .. } = &spec.kind else {
+        let WidgetKind::RankedBar { bars, .. } = &spec.kind else {
             panic!()
         };
-        assert_eq!(nodes[0].label, "FPL Desktop");
-        assert_eq!(nodes[1].detail.as_deref(), Some("3 · rollup · 3 issues"));
+        assert_eq!(bars[0].label, "verk rollup");
+        assert_eq!(bars[1].label, "exact");
+        assert_eq!(bars[1].value, 3.0);
 
         let activity = document
             .surfaces
@@ -1000,6 +1130,66 @@ mod tests {
         let agents = surfaces.iter().find(|s| s["id"] == "agents").unwrap();
         assert_eq!(agents["content"]["spec"]["data"]["state"], "ready");
         assert_eq!(agents["content"]["spec"]["data"]["provenance"], "snapshot");
+    }
+
+    #[test]
+    fn mu_gallery_project_projects_all_pages_and_shared_widget_kinds() {
+        let document = project(include_str!(
+            "../../../config/deploy/firetv/mu-gallery.json"
+        ))
+        .unwrap();
+        assert_eq!(document.id, "hysteresis-tv-fpl-mu-gallery");
+        assert_eq!(document.pages.len(), 4);
+        assert_eq!(document.surfaces.len(), 20);
+        let mut kinds = BTreeSet::new();
+        for surface in &document.surfaces {
+            let SurfaceContent::Widget { spec } = &surface.content else {
+                panic!("expected widget surface");
+            };
+            kinds.insert(match &spec.kind {
+                WidgetKind::StatusList { .. } => "status_list",
+                WidgetKind::EventLog { .. } => "event_log",
+                WidgetKind::RichCard { .. } => "rich_card",
+                WidgetKind::TimeSeries { .. } => "time_series",
+                WidgetKind::RankedBar { .. } => "ranked_bar",
+                _ => "other",
+            });
+        }
+        for expected in [
+            "status_list",
+            "event_log",
+            "rich_card",
+            "time_series",
+            "ranked_bar",
+        ] {
+            assert!(kinds.contains(expected), "missing {expected}: {kinds:?}");
+        }
+        let fleet = document
+            .surfaces
+            .iter()
+            .find(|surface| surface.id == "fleet-status")
+            .unwrap();
+        let SurfaceContent::Widget { spec } = &fleet.content else {
+            panic!()
+        };
+        assert_eq!(spec.data.provenance, Provenance::Sample);
+        assert!(spec.data.source.as_deref().unwrap().starts_with("FIXTURE"));
+        let tree = document
+            .surfaces
+            .iter()
+            .find(|surface| surface.id == "tree")
+            .unwrap();
+        let SurfaceContent::Widget { spec } = &tree.content else {
+            panic!()
+        };
+        assert_eq!(spec.data.provenance, Provenance::Snapshot);
+        assert!(spec.data.source.as_deref().unwrap().contains("Authorized"));
+        for layout in document.layouts() {
+            let Layout::Canvas { placements } = layout else {
+                panic!("gallery pages must tile");
+            };
+            assert_eq!(placements.len(), 4);
+        }
     }
 
     #[test]

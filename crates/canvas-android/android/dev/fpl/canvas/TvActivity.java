@@ -109,6 +109,7 @@ public final class TvActivity extends Activity {
     private final java.util.Map<String, StreamTileView> extraStreams = new java.util.HashMap<>();
     private final PageRotation pageRotation = new PageRotation();
     private int rotationInterval = 5000;
+    private int currentPageCount = 1, currentPageIndex = 0;
     private final java.util.Map<String, View> panelCache = new java.util.HashMap<>();
     private String renderedWorkspace = "";
     private int renderedPage = -1;
@@ -1414,6 +1415,29 @@ public final class TvActivity extends Activity {
                 rows.addView(new TrendView(spec, palette), new LinearLayout.LayoutParams(-1, -1));
                 updateHealth(); return;
             }
+            if (spec.optString("kind").equals("event_log")) {
+                JSONArray entries = spec.optJSONArray("entries");
+                if (entries != null) for (int i = 0; i < entries.length(); i++) {
+                    JSONObject entry = entries.optJSONObject(i);
+                    if (entry == null) continue;
+                    LinearLayout row = new LinearLayout(TvActivity.this); row.setGravity(Gravity.CENTER_VERTICAL);
+                    TextView label = new TextView(TvActivity.this); label.setTextSize(17);
+                    label.setTextColor(Color.parseColor(palette.getString("text_muted")));
+                    label.setText(entry.optString("message", "—"));
+                    label.setMaxLines(2); label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    row.addView(label, new LinearLayout.LayoutParams(0, -2, 0.58f));
+                    TextView value = new TextView(TvActivity.this);
+                    String level = entry.optString("level", "neutral");
+                    value.setTextColor(Color.parseColor(palette.getString(level.equals("good") ? "success"
+                        : level.equals("warning") ? "warning" : level.equals("critical") ? "danger" : "text")));
+                    String detail = entry.optString("timestamp", "") + " · " + level;
+                    value.setTextSize(16); value.setText(detail); value.setMaxLines(2);
+                    value.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    row.addView(value, new LinearLayout.LayoutParams(0, -2, 0.42f));
+                    rows.addView(row, new LinearLayout.LayoutParams(-1, 0, 1));
+                }
+                updateHealth(); return;
+            }
             JSONArray nodes = spec.getJSONArray("nodes");
             for (int i = 0; i < nodes.length(); i++) {
                 JSONObject node = nodes.getJSONObject(i);
@@ -1437,14 +1461,17 @@ public final class TvActivity extends Activity {
         }
         private void updateHealth() {
             String state = data == null ? "loading" : data.optString("state", "loading");
+            String provenance = data == null ? "live" : data.optString("provenance", "live");
+            boolean sample = provenance.equals("sample") || provenance.equals("demo");
             long age = System.currentTimeMillis() - observedAt;
-            boolean stale = observedAt <= 0 || age < -5000 || age > staleAfter;
-            String label = state.equals("ready") || state.equals("partial")
-                ? (stale ? "Stale" : "Live") : state;
+            boolean stale = !sample && (observedAt <= 0 || age < -5000 || age > staleAfter);
+            String label = sample
+                ? (provenance.equals("demo") ? "Demo" : "Sample")
+                : (state.equals("ready") || state.equals("partial") ? (stale ? "Stale" : "Live") : state);
             String detail = data == null || data.isNull("detail") ? "" : data.optString("detail", "");
             health.setText(label + (detail.isEmpty() ? "" : " · " + detail));
-            health.setTextColor(label.equals("Live") ? normal : warning);
-            rows.setAlpha(label.equals("Live") ? 1f : 0.5f);
+            health.setTextColor(label.equals("Live") || label.equals("Sample") ? normal : warning);
+            rows.setAlpha(label.equals("Live") || label.equals("Sample") ? 1f : 0.5f);
         }
         @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); updates.post(freshness); }
         @Override protected void onDetachedFromWindow() { updates.removeCallbacks(freshness); super.onDetachedFromWindow(); }
@@ -1584,6 +1611,26 @@ public final class TvActivity extends Activity {
                 selector.getChildAt(i).requestFocus(); break;
             }
             return true;
+        }
+        if (workspaceMode && rotationInterval >= 5000 && currentPageCount > 1) {
+            long now = android.os.SystemClock.uptimeMillis();
+            if (key == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && event.getRepeatCount() == 0) {
+                boolean paused = pageRotation.togglePause(now, rotationInterval);
+                showStatus((paused ? "Kiosk paused · " : "Kiosk resumed · ") + (currentPageIndex + 1) + " / " + currentPageCount);
+                lastProjection = "";
+                refreshWorkspace();
+                return true;
+            }
+            if ((key == KeyEvent.KEYCODE_MEDIA_REWIND || key == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) && event.getRepeatCount() == 0) {
+                int next = pageRotation.step(now, rotationInterval, currentPageCount - 1, currentPageIndex,
+                    key == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD ? 1 : -1);
+                if (next >= 0) {
+                    String error = nativeSelectPage(next);
+                    if (error == null || error.isEmpty()) { lastProjection = ""; refreshWorkspace(); }
+                    else showStatus("Kiosk page override failed: " + error);
+                    return true;
+                }
+            }
         }
         if (key == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
             if (video.isPlaying()) video.pause(); else video.start();
@@ -1809,7 +1856,8 @@ public final class TvActivity extends Activity {
             int selectedPage=projection.getJSONObject("document").optInt("active_page",0);
             if(pageChoices!=null && selectedPage>0 && selectedPage<=pageChoices.length()) pageName=pageChoices.getJSONObject(selectedPage-1).getString("name");
             if(pageChoices!=null && pageChoices.length()>0) {
-                TextView page=new TextView(this);page.setText(pageName);page.setTextSize(ShellChrome.textSize());page.setGravity(Gravity.CENTER_VERTICAL);page.setTextColor(Color.parseColor(palette.getString("text_muted")));page.setPadding(dp(ShellChrome.barPadding()),0,0,0);
+                String indicator = " · " + (selectedPage + 1) + " / " + (pageChoices.length() + 1) + (pageRotation.paused() ? " · Paused" : "");
+                TextView page=new TextView(this);page.setText(pageName + indicator);page.setTextSize(ShellChrome.textSize());page.setGravity(Gravity.CENTER_VERTICAL);page.setTextColor(Color.parseColor(palette.getString("text_muted")));page.setPadding(dp(ShellChrome.barPadding()),0,0,0);
                 selector.addView(page,new LinearLayout.LayoutParams(-2,barHeight()));
             }
             View flexible=new View(this);selector.addView(flexible,new LinearLayout.LayoutParams(0,barHeight(),1));
@@ -1923,6 +1971,10 @@ public final class TvActivity extends Activity {
             android.util.Log.i("CanvasRetained", "rebuild workspace=" + currentWorkspaceId);
             frame.setBackgroundColor(Color.parseColor(palette.getString("background")));
             JSONObject document = projection.getJSONObject("document");
+            currentPageIndex = document.optInt("active_page", 0);
+            JSONArray docPages = document.optJSONArray("pages");
+            currentPageCount = 1 + (docPages == null ? 0 : docPages.length());
+            if (currentPageIndex < 0 || currentPageIndex >= currentPageCount) currentPageIndex = 0;
             JSONObject backgroundSpec = document.optJSONObject("background");
             themeWallpaper.setVisibility(backgroundSpec == null || "theme".equals(backgroundSpec.optString("kind"))
                 ? View.VISIBLE : View.GONE);
@@ -2027,9 +2079,14 @@ public final class TvActivity extends Activity {
                     richCards.put(surface.getString("id"), card);
                 } else if (content.getString("kind").equals("widget")
                     && (content.getJSONObject("spec").getString("kind").equals("status_list")
-                        || content.getJSONObject("spec").getString("kind").equals("time_series"))) {
+                        || content.getJSONObject("spec").getString("kind").equals("time_series")
+                        || content.getJSONObject("spec").getString("kind").equals("event_log"))) {
                     StatusListView list = new StatusListView(content.getJSONObject("spec"), palette);
                     frame.addView(list, geometry); widgets.add(list); statusLists.put(surface.getString("id"), list);
+                } else if (content.getString("kind").equals("widget")
+                    && content.getJSONObject("spec").getString("kind").equals("ranked_bar")) {
+                    RankedBarView bars = new RankedBarView(this, content.getJSONObject("spec"), palette);
+                    frame.addView(bars, geometry); widgets.add(bars);
                 } else if (content.getString("kind").equals("widget")
                     && (content.getJSONObject("spec").getString("kind").equals("boids")
                         || content.getJSONObject("spec").getString("kind").equals("aquarium"))) {

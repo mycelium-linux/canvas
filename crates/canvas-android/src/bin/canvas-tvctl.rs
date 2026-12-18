@@ -125,9 +125,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let text_mode = !raw.trim_start().starts_with('{');
     let mut request: Request = if text_mode {
-        let words: Vec<&str> = raw.split_whitespace().collect();
+        let all_words: Vec<&str> = raw.split_whitespace().collect();
+        let (words, activate) = if all_words.last() == Some(&"--no-activate") {
+            (&all_words[..all_words.len() - 1], false)
+        } else {
+            (&all_words[..], true)
+        };
         let command =
-            match words.as_slice() {
+            match words {
                 ["inspect"] | ["workspace", "list"] => PresentationCommand::Inspect,
                 ["doc"] => PresentationCommand::ReadDocument,
                 ["workspace", "switch", name] => PresentationCommand::WorkspaceSwitch {
@@ -153,7 +158,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let document = canvas_workspace::hysteresis_projection::project(&input)?;
                     PresentationCommand::WorkspaceImport {
                         document: Box::new(document),
-                        activate: true,
+                        activate,
                     }
                 }
                 ["session", "inspect"] | ["session", "list"] => {
@@ -178,7 +183,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 _ => return Err(
-                    "Use inspect, doc, workspace list/read/switch/install, hysteresis PATH, session list/launch/attach/detach, or presentation JSON"
+                    "Use inspect, doc, workspace list/read/switch/install, hysteresis PATH [--no-activate], session list/launch/attach/detach, or presentation JSON"
                         .into(),
                 ),
             };

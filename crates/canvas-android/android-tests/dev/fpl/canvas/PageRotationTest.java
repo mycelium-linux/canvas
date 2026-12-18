@@ -26,6 +26,24 @@ public final class PageRotationTest {
         r.defer(47000, 15000);
         expect(r.due(61999, 15000, 2, 1) == -1);
         expect(r.due(62000, 15000, 2, 1) == 2);
-        System.out.println("Page rotation boundary, wrap, disable, manual defer, slow cadence and workspace reset passed");
+        // Kiosk pause/resume and D-pad/media override.
+        expect(!r.paused());
+        expect(r.step(1000, 12000, 4, 0, 1) == 1);
+        expect(r.due(12999, 12000, 4, 1) == -1);
+        expect(r.due(13000, 12000, 4, 1) == 2);
+        expect(r.togglePause(14000, 12000));
+        expect(r.paused());
+        expect(r.due(30000, 12000, 4, 2) == -1);
+        expect(!r.togglePause(30000, 12000));
+        expect(!r.paused());
+        expect(r.due(41999, 12000, 4, 2) == -1);
+        expect(r.due(42000, 12000, 4, 2) == 3);
+        expect(r.step(43000, 12000, 4, 0, -1) == 4);
+        expect(r.step(44000, 9000, 4, 4, 1) == 0);
+        expect(r.enter("reset", 45000, 12000));
+        expect(!r.paused());
+        expect(r.due(56999, 12000, 4, 0) == -1);
+        expect(r.due(57000, 12000, 4, 0) == 1);
+        System.out.println("Page rotation boundary, wrap, disable, manual defer, pause/resume, override, slow cadence and workspace reset passed");
     }
 }

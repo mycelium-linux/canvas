@@ -1,9 +1,16 @@
 {
   "schema_version": 1,
-  "page_rotation_ms": {"taig-simulator": 15000},
+  "page_rotation_ms": {
+    "taig-simulator": 15000,
+    "hysteresis-tv-fpl-mu-gallery": 12000
+  },
   "library_project": "studio",
   "include_unlisted": true,
-  "hidden_projects": ["clock", "ipfs-reading", "ipfs-hmm"],
+  "hidden_projects": [
+    "clock",
+    "ipfs-reading",
+    "ipfs-hmm"
+  ],
   "items": [
     {
       "label": "Home",
@@ -62,6 +69,16 @@
         {
           "label": "Life",
           "project_id": "conways"
+        }
+      ]
+    },
+    {
+      "id": "gallery",
+      "label": "Gallery",
+      "children": [
+        {
+          "label": "Mu Gallery",
+          "project_id": "hysteresis-tv-fpl-mu-gallery"
         }
       ]
     }
