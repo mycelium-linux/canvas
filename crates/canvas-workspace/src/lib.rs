@@ -17,6 +17,7 @@ pub mod dashboard;
 pub mod endpoint;
 pub mod focus;
 pub mod hysteresis_projection;
+pub mod mu_surface;
 pub mod observer;
 pub mod session;
 pub mod view;
