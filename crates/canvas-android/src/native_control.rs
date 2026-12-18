@@ -306,10 +306,12 @@ pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeObserverState(
     let value = value.map(|frame| {
         let popup = crate::reactor::popup_descriptor(frame.activity, frame.caption.as_deref());
         let mut value = serde_json::to_value(frame).expect("display observation is serializable");
-        value
-            .as_object_mut()
-            .expect("display observation is an object")
-            .insert("popup".into(), popup);
+        if !popup.is_null() {
+            value
+                .as_object_mut()
+                .expect("display observation is an object")
+                .insert("popup".into(), popup);
+        }
         value
     });
     string(

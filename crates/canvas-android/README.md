@@ -324,11 +324,15 @@ cargo build --manifest-path crates/canvas-android/Cargo.toml \
   --bin canvas-tvctl --features shared-workspaces
 printf 'inspect\n' | canvas-tvctl 192.168.2.97:5555
 printf 'workspace install config/deploy/firetv/workspaces.json\n' | canvas-tvctl 192.168.2.97:5555
+printf 'hysteresis /path/to/hysteresis-projection.json\n' | canvas-tvctl 192.168.2.97:5555
 printf 'workspace switch clock\n' | canvas-tvctl 192.168.2.97:5555
 printf 'workspace switch television\n' | canvas-tvctl 192.168.2.97:5555
 ```
 
-The source `canvasctl --android ADB_SERIAL` delegates to this controller.
+`hysteresis PATH` translates the canonical `fpl.hysteresis.workspace@1` Mu
+bundle into a workspace document and sends one revision-bound
+`workspace_import`; see `docs/firetv-hysteresis-projection.md`. The source
+`canvasctl --android ADB_SERIAL` delegates to this controller.
 Existing installed desktop CLIs must be upgraded before using that option;
 the standalone controller is installed on Neo and avoids any local-catalog
 fallback. Text mutations inspect the same explicit TV target first. JSON

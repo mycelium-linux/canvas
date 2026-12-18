@@ -404,6 +404,9 @@ public final class TvActivity extends Activity {
                     active=false;hideAt=0;
                 } else {
                     JSONObject state=new JSONObject(raw);
+                    if(!state.has("popup") || state.isNull("popup")){
+                        active=false;hideAt=0;chrome=null;setVisibility(View.GONE);return;
+                    }
                     JSONObject next=state.getJSONObject("popup");
                     boolean nextActive=!state.getString("activity").equals("hidden");
                     if(active && !nextActive)hideAt=now+Math.round(next.getDouble("linger_seconds")*1000);
