@@ -148,6 +148,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     serde_json::from_str::<Request>(&input)?.command
                 }
+                ["hysteresis", path] | ["hysteresis", "install", path] => {
+                    let input = read_bounded(path)?;
+                    let document = canvas_workspace::hysteresis_projection::project(&input)?;
+                    PresentationCommand::WorkspaceImport {
+                        document: Box::new(document),
+                        activate: true,
+                    }
+                }
                 ["session", "inspect"] | ["session", "list"] => {
                     PresentationCommand::SessionInspect
                 }
@@ -170,7 +178,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 _ => return Err(
-                    "Use inspect, doc, workspace list/read/switch/install, session list/launch/attach/detach, or presentation JSON"
+                    "Use inspect, doc, workspace list/read/switch/install, hysteresis PATH, session list/launch/attach/detach, or presentation JSON"
                         .into(),
                 ),
             };
@@ -188,6 +196,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         && matches!(
             request.command,
             PresentationCommand::Install { .. }
+                | PresentationCommand::WorkspaceImport { .. }
                 | PresentationCommand::WorkspaceSwitch { .. }
                 | PresentationCommand::SessionLaunch { .. }
                 | PresentationCommand::SessionAttach { .. }
