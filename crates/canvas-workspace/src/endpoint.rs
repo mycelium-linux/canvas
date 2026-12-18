@@ -293,6 +293,11 @@ impl Endpoint {
             owner: String,
             revision: u64,
             projection: Option<Projection>,
+            /// 0.1.71 FireTV checkpoints carried the retired ambient room
+            /// selection. Accept and ignore it so an in-place upgrade keeps
+            /// the existing catalog and workspaces instead of refusing boot.
+            #[serde(default, rename = "ambient_room")]
+            _ambient_room: Option<String>,
             #[serde(default)]
             session_resources: Option<SessionProjection>,
         }
@@ -1348,6 +1353,16 @@ mod tests {
         assert_eq!(endpoint.checkpoint(), before);
     }
     #[test]
+    fn restore_accepts_legacy_ambient_room_checkpoint() {
+        let endpoint = Endpoint::restore(
+            "firetv-omni",
+            r#"{"schema_version":1,"owner":"firetv-omni","revision":18550,"projection":null,"ambient_room":"main_room"}"#,
+        )
+        .expect("legacy checkpoint should restore");
+        assert_eq!(endpoint.snapshot()["revision"], 18550);
+    }
+
+    #[test]
     fn real_tv_install_switch_patch_and_restart_use_one_session() {
         let mut endpoint = Endpoint::new("firetv-omni");
         let raw = include_str!("../../../config/deploy/firetv/workspaces.json");
@@ -1579,6 +1594,9 @@ mod tests {
         assert_eq!(reply["resolution"]["content_kind"], "proton");
         assert_eq!(reply["resolution"]["gpu_lease"]["kind"], "nvenc-session");
         assert_eq!(reply["resolution"]["backend"], "moonlight");
-        assert_eq!(reply["session"]["launch_plan"]["package"], "dev.fpl.canvas.tv");
+        assert_eq!(
+            reply["session"]["launch_plan"]["package"],
+            "dev.fpl.canvas.tv"
+        );
     }
 }
