@@ -1,0 +1,52 @@
+{
+  "data": {
+    "detail": "4 scheduled · 0 unscheduled · 4 dependency edges · 0 diagnostics · critical path A → C → D",
+    "provenance": "sample",
+    "source": "fixture/redux-acceptance",
+    "state": "ready"
+  },
+  "id": "redux-gantt-fixture",
+  "kind": "span_timeline",
+  "schema_version": 2,
+  "spans": [
+    {
+      "detail": "planned/estimated · A · status=unknown · float=0 · critical-path",
+      "end": 2,
+      "id": "A:planned",
+      "label": "A · 2d",
+      "lane": "A · A · 2d",
+      "start": 0,
+      "state": "warning"
+    },
+    {
+      "detail": "planned/estimated · B · status=unknown · float=1",
+      "end": 5,
+      "id": "B:planned",
+      "label": "B · 3d",
+      "lane": "B · B · 3d",
+      "start": 2,
+      "state": "neutral"
+    },
+    {
+      "detail": "planned/estimated · C · status=unknown · float=0 · critical-path",
+      "end": 6,
+      "id": "C:planned",
+      "label": "C · 4d",
+      "lane": "C · C · 4d",
+      "start": 2,
+      "state": "warning"
+    },
+    {
+      "detail": "planned/estimated · D · status=unknown · float=0 · critical-path",
+      "end": 7,
+      "id": "D:planned",
+      "label": "D · 1d",
+      "lane": "D · D · 1d",
+      "start": 6,
+      "state": "warning"
+    }
+  ],
+  "style": "gantt",
+  "title": "Redux acceptance fixture · A/B/C/D (7d, critical A→C→D)",
+  "unit": "days"
+}

@@ -156,7 +156,10 @@ fn content(content: &soil_scene::Content) -> NodeContent {
         | From::Polyline(_)
         | From::Shader(_)
         | From::GpuDense(_)
-        | From::GpuPoints3D(_) => NodeContent::Group,
+        | From::GpuPoints3D(_)
+        | From::Mesh(_)
+        | From::Camera(_)
+        | From::Light(_) => NodeContent::Group,
     }
 }
 
