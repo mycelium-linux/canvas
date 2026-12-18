@@ -1,0 +1,606 @@
+{
+  "schema_version": 3,
+  "definitions": {
+    "redux-fixture": {
+      "project_id": "redux-fixture",
+      "name": "Redux · Mu Gantt/DAG fixture",
+      "status": "active",
+      "theme": {
+        "source": "coherence",
+        "mode": "dark",
+        "accent": "brand"
+      }
+    },
+    "vfs-live": {
+      "project_id": "vfs-live",
+      "name": "VFS · live canonical Marbles project",
+      "status": "active",
+      "theme": {
+        "source": "coherence",
+        "mode": "dark",
+        "accent": "info"
+      }
+    }
+  },
+  "projects": {
+    "redux-fixture": {
+      "schema_version": 1,
+      "id": "redux-fixture-workspace",
+      "project_id": "redux-fixture",
+      "revision": 1,
+      "theme": {
+        "source": "project"
+      },
+      "background": {
+        "kind": "theme"
+      },
+      "chrome": {
+        "title": "always",
+        "canvas_padding": 16,
+        "surface_gap": 12
+      },
+      "surfaces": [
+        {
+          "id": "redux-gantt",
+          "title": "Redux acceptance fixture · A/B/C/D (7d, critical A→C→D)",
+          "content": {
+            "kind": "widget",
+            "spec": {
+              "data": {
+                "detail": "4 scheduled · 0 unscheduled · 4 dependency edges · 0 diagnostics · critical path A → C → D",
+                "provenance": "sample",
+                "source": "fixture/redux-acceptance",
+                "state": "ready"
+              },
+              "id": "redux-gantt-fixture",
+              "kind": "span_timeline",
+              "schema_version": 2,
+              "spans": [
+                {
+                  "detail": "planned/estimated · A · status=unknown · float=0 · critical-path",
+                  "end": 2,
+                  "id": "A:planned",
+                  "label": "A · 2d",
+                  "lane": "A · A · 2d",
+                  "start": 0,
+                  "state": "warning"
+                },
+                {
+                  "detail": "planned/estimated · B · status=unknown · float=1",
+                  "end": 5,
+                  "id": "B:planned",
+                  "label": "B · 3d",
+                  "lane": "B · B · 3d",
+                  "start": 2,
+                  "state": "neutral"
+                },
+                {
+                  "detail": "planned/estimated · C · status=unknown · float=0 · critical-path",
+                  "end": 6,
+                  "id": "C:planned",
+                  "label": "C · 4d",
+                  "lane": "C · C · 4d",
+                  "start": 2,
+                  "state": "warning"
+                },
+                {
+                  "detail": "planned/estimated · D · status=unknown · float=0 · critical-path",
+                  "end": 7,
+                  "id": "D:planned",
+                  "label": "D · 1d",
+                  "lane": "D · D · 1d",
+                  "start": 6,
+                  "state": "warning"
+                }
+              ],
+              "style": "gantt",
+              "title": "Redux acceptance fixture · A/B/C/D (7d, critical A→C→D)",
+              "unit": "days"
+            }
+          },
+          "inputs": [],
+          "presentation": "standard"
+        },
+        {
+          "id": "redux-dag",
+          "title": "Redux acceptance fixture · A/B/C/D (7d, critical A→C→D)",
+          "content": {
+            "kind": "widget",
+            "spec": {
+              "data": {
+                "detail": "4 nodes · 4 prerequisite edges · parent membership separate · critical path A → C → D",
+                "provenance": "sample",
+                "source": "fixture/redux-acceptance",
+                "state": "ready"
+              },
+              "edges": [
+                {
+                  "activity": 0,
+                  "from": "A",
+                  "heat": 0.5,
+                  "to": "B"
+                },
+                {
+                  "activity": 0.8,
+                  "from": "A",
+                  "heat": 1,
+                  "to": "C"
+                },
+                {
+                  "activity": 0,
+                  "from": "B",
+                  "heat": 0.5,
+                  "to": "D"
+                },
+                {
+                  "activity": 0.8,
+                  "from": "C",
+                  "heat": 1,
+                  "to": "D"
+                }
+              ],
+              "id": "redux-dag-fixture",
+              "kind": "dag_graph",
+              "nodes": [
+                {
+                  "detail": "unknown · scheduled · planned=0..2 · actual=?..?",
+                  "group": null,
+                  "heat": 1,
+                  "id": "A",
+                  "label": "A · 2d",
+                  "state": "warning"
+                },
+                {
+                  "detail": "unknown · scheduled · planned=2..5 · actual=?..?",
+                  "group": null,
+                  "heat": 0.6,
+                  "id": "B",
+                  "label": "B · 3d",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "unknown · scheduled · planned=2..6 · actual=?..?",
+                  "group": null,
+                  "heat": 1,
+                  "id": "C",
+                  "label": "C · 4d",
+                  "state": "warning"
+                },
+                {
+                  "detail": "unknown · scheduled · planned=6..7 · actual=?..?",
+                  "group": null,
+                  "heat": 1,
+                  "id": "D",
+                  "label": "D · 1d",
+                  "state": "warning"
+                }
+              ],
+              "schema_version": 2,
+              "title": "Redux acceptance fixture · A/B/C/D (7d, critical A→C→D)"
+            }
+          },
+          "inputs": [],
+          "presentation": "standard"
+        }
+      ],
+      "layout": {
+        "kind": "canvas",
+        "placements": [
+          {
+            "surface_id": "redux-gantt",
+            "bounds": {
+              "x": 0.02,
+              "y": 0.03,
+              "width": 0.96,
+              "height": 0.46
+            },
+            "layer": 0
+          },
+          {
+            "surface_id": "redux-dag",
+            "bounds": {
+              "x": 0.02,
+              "y": 0.51,
+              "width": 0.96,
+              "height": 0.46
+            },
+            "layer": 1
+          }
+        ]
+      },
+      "pages": [],
+      "active_page": 0,
+      "bindings": [],
+      "focused_surface_id": "redux-gantt"
+    },
+    "vfs-live": {
+      "schema_version": 1,
+      "id": "vfs-live-workspace",
+      "project_id": "vfs-live",
+      "revision": 1,
+      "theme": {
+        "source": "project"
+      },
+      "background": {
+        "kind": "theme"
+      },
+      "chrome": {
+        "title": "always",
+        "canvas_padding": 16,
+        "surface_gap": 12
+      },
+      "surfaces": [
+        {
+          "id": "redux-unscheduled",
+          "title": "VFS project · canonical Marbles live snapshot · unscheduled",
+          "content": {
+            "kind": "widget",
+            "spec": {
+              "data": {
+                "detail": "13 unscheduled records; showing first 13",
+                "provenance": "live",
+                "source": "fpl/avery/marbles",
+                "state": "partial"
+              },
+              "id": "redux-gantt-live-vfs-unscheduled",
+              "kind": "status_list",
+              "nodes": [
+                {
+                  "detail": "open · \"unresolved_prerequisite\"",
+                  "label": "vfs-elastic-membership-20261208 · Bounded elastic fleet membership: VFS + records",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "closed · \"missing_estimate\"",
+                  "label": "vfs-fimj · x",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "review · \"missing_estimate\"",
+                  "label": "vfs-fleet-durability-replica-acl-20261208 · P0 fleet durability + ACL/atomic-save receipt",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "open · \"missing_estimate\"",
+                  "label": "vfs-fleet-residency-dedupe-epic · Fleet storage residency, deduplication and safe…",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "open · \"unresolved_prerequisite\"",
+                  "label": "vfs-jupyter-handoff-projection-20261208 · Audit Studio Jupyter/Soil VFS handoff projection",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "open · \"missing_estimate\"",
+                  "label": "vfs-kubo-ipfs-provider-20261208 · Kubo/IPFS VFS provider and pinning",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "open · \"unresolved_prerequisite\"",
+                  "label": "vfs-macos-backend-parity-20261208 · macOS macFUSE and FUSE-T backend parity",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "open · \"unresolved_prerequisite\"",
+                  "label": "vfs-native-quic-overlay-20261208 · Native VFS QUIC overlay acceptance",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "open · \"unresolved_prerequisite\"",
+                  "label": "vfs-neo-native-20261208 · Neo-first native VFS qualification",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "review · \"missing_estimate\"",
+                  "label": "vfs-portable-musl-20261208 · Portable musl VFS CLI + worktree replication re…",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "open · \"missing_estimate\"",
+                  "label": "vfs-provider-architecture-note-20261208 · Canonical provider architecture sequence note",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "closed · \"missing_estimate\"",
+                  "label": "vfs-rdi3 · --help",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "open · \"missing_estimate\"",
+                  "label": "vfs-s3-r2-hydrator-20261208 · S3-compatible VFS provider and hydrator",
+                  "state": "neutral"
+                }
+              ],
+              "schema_version": 2,
+              "title": "VFS project · canonical Marbles live snapshot · unscheduled"
+            }
+          },
+          "inputs": [],
+          "presentation": "standard"
+        },
+        {
+          "id": "redux-dag",
+          "title": "VFS project · canonical Marbles live snapshot",
+          "content": {
+            "kind": "widget",
+            "spec": {
+              "data": {
+                "detail": "13 nodes · 18 prerequisite edges · parent membership separate · no critical path",
+                "provenance": "live",
+                "source": "fpl/avery/marbles",
+                "state": "partial"
+              },
+              "edges": [
+                {
+                  "activity": 0,
+                  "from": "vfs-fleet-durability-replica-acl-20261208",
+                  "heat": 0.5,
+                  "to": "vfs-elastic-membership-20261208"
+                },
+                {
+                  "activity": 0,
+                  "from": "vfs-fleet-durability-replica-acl-20261208",
+                  "heat": 0.5,
+                  "to": "vfs-jupyter-handoff-projection-20261208"
+                },
+                {
+                  "activity": 0,
+                  "from": "vfs-fleet-durability-replica-acl-20261208",
+                  "heat": 0.5,
+                  "to": "vfs-kubo-ipfs-provider-20261208"
+                },
+                {
+                  "activity": 0,
+                  "from": "vfs-fleet-durability-replica-acl-20261208",
+                  "heat": 0.5,
+                  "to": "vfs-macos-backend-parity-20261208"
+                },
+                {
+                  "activity": 0,
+                  "from": "vfs-fleet-durability-replica-acl-20261208",
+                  "heat": 0.5,
+                  "to": "vfs-native-quic-overlay-20261208"
+                },
+                {
+                  "activity": 0,
+                  "from": "vfs-fleet-durability-replica-acl-20261208",
+                  "heat": 0.5,
+                  "to": "vfs-neo-native-20261208"
+                },
+                {
+                  "activity": 0,
+                  "from": "vfs-fleet-durability-replica-acl-20261208",
+                  "heat": 0.5,
+                  "to": "vfs-provider-architecture-note-20261208"
+                },
+                {
+                  "activity": 0,
+                  "from": "vfs-fleet-durability-replica-acl-20261208",
+                  "heat": 0.5,
+                  "to": "vfs-s3-r2-hydrator-20261208"
+                },
+                {
+                  "activity": 0,
+                  "from": "vfs-kubo-ipfs-provider-20261208",
+                  "heat": 0.5,
+                  "to": "vfs-provider-architecture-note-20261208"
+                },
+                {
+                  "activity": 0,
+                  "from": "vfs-macos-backend-parity-20261208",
+                  "heat": 0.5,
+                  "to": "vfs-elastic-membership-20261208"
+                },
+                {
+                  "activity": 0,
+                  "from": "vfs-macos-backend-parity-20261208",
+                  "heat": 0.5,
+                  "to": "vfs-jupyter-handoff-projection-20261208"
+                },
+                {
+                  "activity": 0,
+                  "from": "vfs-native-quic-overlay-20261208",
+                  "heat": 0.5,
+                  "to": "vfs-neo-native-20261208"
+                },
+                {
+                  "activity": 0,
+                  "from": "vfs-native-quic-overlay-20261208",
+                  "heat": 0.5,
+                  "to": "vfs-provider-architecture-note-20261208"
+                },
+                {
+                  "activity": 0,
+                  "from": "vfs-native-quic-overlay-20261208",
+                  "heat": 0.5,
+                  "to": "vfs-s3-r2-hydrator-20261208"
+                },
+                {
+                  "activity": 0,
+                  "from": "vfs-neo-native-20261208",
+                  "heat": 0.5,
+                  "to": "vfs-elastic-membership-20261208"
+                },
+                {
+                  "activity": 0,
+                  "from": "vfs-neo-native-20261208",
+                  "heat": 0.5,
+                  "to": "vfs-jupyter-handoff-projection-20261208"
+                },
+                {
+                  "activity": 0,
+                  "from": "vfs-s3-r2-hydrator-20261208",
+                  "heat": 0.5,
+                  "to": "vfs-kubo-ipfs-provider-20261208"
+                },
+                {
+                  "activity": 0,
+                  "from": "vfs-s3-r2-hydrator-20261208",
+                  "heat": 0.5,
+                  "to": "vfs-provider-architecture-note-20261208"
+                }
+              ],
+              "id": "redux-dag-live-vfs",
+              "kind": "dag_graph",
+              "nodes": [
+                {
+                  "detail": "open · \"unresolved_prerequisite\" · planned=?..? · actual=?..?",
+                  "group": null,
+                  "heat": 0.2,
+                  "id": "vfs-elastic-membership-20261208",
+                  "label": "Bounded elastic fleet membership: VFS + records",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "closed · \"missing_estimate\" · planned=?..? · actual=?..?",
+                  "group": null,
+                  "heat": 0.2,
+                  "id": "vfs-fimj",
+                  "label": "x",
+                  "state": "good"
+                },
+                {
+                  "detail": "review · \"missing_estimate\" · planned=?..? · actual=?..?",
+                  "group": null,
+                  "heat": 0.2,
+                  "id": "vfs-fleet-durability-replica-acl-20261208",
+                  "label": "P0 fleet durability + ACL/atomic-save receipt",
+                  "state": "warning"
+                },
+                {
+                  "detail": "open · \"missing_estimate\" · planned=?..? · actual=?..?",
+                  "group": null,
+                  "heat": 0.2,
+                  "id": "vfs-fleet-residency-dedupe-epic",
+                  "label": "Fleet storage residency, deduplication and safe…",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "open · \"unresolved_prerequisite\" · planned=?..? · actual=?..?",
+                  "group": null,
+                  "heat": 0.2,
+                  "id": "vfs-jupyter-handoff-projection-20261208",
+                  "label": "Audit Studio Jupyter/Soil VFS handoff projection",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "open · \"missing_estimate\" · planned=?..? · actual=?..?",
+                  "group": null,
+                  "heat": 0.2,
+                  "id": "vfs-kubo-ipfs-provider-20261208",
+                  "label": "Kubo/IPFS VFS provider and pinning",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "open · \"unresolved_prerequisite\" · planned=?..? · actual=?..?",
+                  "group": null,
+                  "heat": 0.2,
+                  "id": "vfs-macos-backend-parity-20261208",
+                  "label": "macOS macFUSE and FUSE-T backend parity",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "open · \"unresolved_prerequisite\" · planned=?..? · actual=?..?",
+                  "group": null,
+                  "heat": 0.2,
+                  "id": "vfs-native-quic-overlay-20261208",
+                  "label": "Native VFS QUIC overlay acceptance",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "open · \"unresolved_prerequisite\" · planned=?..? · actual=?..?",
+                  "group": null,
+                  "heat": 0.2,
+                  "id": "vfs-neo-native-20261208",
+                  "label": "Neo-first native VFS qualification",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "review · \"missing_estimate\" · planned=?..? · actual=?..?",
+                  "group": null,
+                  "heat": 0.2,
+                  "id": "vfs-portable-musl-20261208",
+                  "label": "Portable musl VFS CLI + worktree replication re…",
+                  "state": "warning"
+                },
+                {
+                  "detail": "open · \"missing_estimate\" · planned=?..? · actual=?..?",
+                  "group": null,
+                  "heat": 0.2,
+                  "id": "vfs-provider-architecture-note-20261208",
+                  "label": "Canonical provider architecture sequence note",
+                  "state": "neutral"
+                },
+                {
+                  "detail": "closed · \"missing_estimate\" · planned=?..? · actual=?..?",
+                  "group": null,
+                  "heat": 0.2,
+                  "id": "vfs-rdi3",
+                  "label": "--help",
+                  "state": "good"
+                },
+                {
+                  "detail": "open · \"missing_estimate\" · planned=?..? · actual=?..?",
+                  "group": null,
+                  "heat": 0.2,
+                  "id": "vfs-s3-r2-hydrator-20261208",
+                  "label": "S3-compatible VFS provider and hydrator",
+                  "state": "neutral"
+                }
+              ],
+              "schema_version": 2,
+              "title": "VFS project · canonical Marbles live snapshot"
+            }
+          },
+          "inputs": [],
+          "presentation": "standard"
+        }
+      ],
+      "layout": {
+        "kind": "canvas",
+        "placements": [
+          {
+            "surface_id": "redux-unscheduled",
+            "bounds": {
+              "x": 0.02,
+              "y": 0.03,
+              "width": 0.96,
+              "height": 0.46
+            },
+            "layer": 0
+          },
+          {
+            "surface_id": "redux-dag",
+            "bounds": {
+              "x": 0.02,
+              "y": 0.51,
+              "width": 0.96,
+              "height": 0.46
+            },
+            "layer": 1
+          }
+        ]
+      },
+      "pages": [],
+      "active_page": 0,
+      "bindings": [],
+      "focused_surface_id": "redux-unscheduled"
+    }
+  },
+  "active_project_id": "redux-fixture",
+  "recent_project_ids": [],
+  "output_assignments": {},
+  "display_policy": {
+    "target": {
+      "kind": "all"
+    },
+    "overlays": {
+      "presence_rail": "leftmost",
+      "presence_preview": "leftmost",
+      "presence_orb": "hidden",
+      "system_hud": "hidden",
+      "fpl_mark": "leftmost",
+      "shortcut_help": "rightmost"
+    }
+  }
+}

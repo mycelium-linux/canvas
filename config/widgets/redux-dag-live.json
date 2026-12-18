@@ -1,0 +1,228 @@
+{
+  "data": {
+    "detail": "13 nodes · 18 prerequisite edges · parent membership separate · no critical path",
+    "provenance": "live",
+    "source": "fpl/avery/marbles",
+    "state": "partial"
+  },
+  "edges": [
+    {
+      "activity": 0,
+      "from": "vfs-fleet-durability-replica-acl-20261208",
+      "heat": 0.5,
+      "to": "vfs-elastic-membership-20261208"
+    },
+    {
+      "activity": 0,
+      "from": "vfs-fleet-durability-replica-acl-20261208",
+      "heat": 0.5,
+      "to": "vfs-jupyter-handoff-projection-20261208"
+    },
+    {
+      "activity": 0,
+      "from": "vfs-fleet-durability-replica-acl-20261208",
+      "heat": 0.5,
+      "to": "vfs-kubo-ipfs-provider-20261208"
+    },
+    {
+      "activity": 0,
+      "from": "vfs-fleet-durability-replica-acl-20261208",
+      "heat": 0.5,
+      "to": "vfs-macos-backend-parity-20261208"
+    },
+    {
+      "activity": 0,
+      "from": "vfs-fleet-durability-replica-acl-20261208",
+      "heat": 0.5,
+      "to": "vfs-native-quic-overlay-20261208"
+    },
+    {
+      "activity": 0,
+      "from": "vfs-fleet-durability-replica-acl-20261208",
+      "heat": 0.5,
+      "to": "vfs-neo-native-20261208"
+    },
+    {
+      "activity": 0,
+      "from": "vfs-fleet-durability-replica-acl-20261208",
+      "heat": 0.5,
+      "to": "vfs-provider-architecture-note-20261208"
+    },
+    {
+      "activity": 0,
+      "from": "vfs-fleet-durability-replica-acl-20261208",
+      "heat": 0.5,
+      "to": "vfs-s3-r2-hydrator-20261208"
+    },
+    {
+      "activity": 0,
+      "from": "vfs-kubo-ipfs-provider-20261208",
+      "heat": 0.5,
+      "to": "vfs-provider-architecture-note-20261208"
+    },
+    {
+      "activity": 0,
+      "from": "vfs-macos-backend-parity-20261208",
+      "heat": 0.5,
+      "to": "vfs-elastic-membership-20261208"
+    },
+    {
+      "activity": 0,
+      "from": "vfs-macos-backend-parity-20261208",
+      "heat": 0.5,
+      "to": "vfs-jupyter-handoff-projection-20261208"
+    },
+    {
+      "activity": 0,
+      "from": "vfs-native-quic-overlay-20261208",
+      "heat": 0.5,
+      "to": "vfs-neo-native-20261208"
+    },
+    {
+      "activity": 0,
+      "from": "vfs-native-quic-overlay-20261208",
+      "heat": 0.5,
+      "to": "vfs-provider-architecture-note-20261208"
+    },
+    {
+      "activity": 0,
+      "from": "vfs-native-quic-overlay-20261208",
+      "heat": 0.5,
+      "to": "vfs-s3-r2-hydrator-20261208"
+    },
+    {
+      "activity": 0,
+      "from": "vfs-neo-native-20261208",
+      "heat": 0.5,
+      "to": "vfs-elastic-membership-20261208"
+    },
+    {
+      "activity": 0,
+      "from": "vfs-neo-native-20261208",
+      "heat": 0.5,
+      "to": "vfs-jupyter-handoff-projection-20261208"
+    },
+    {
+      "activity": 0,
+      "from": "vfs-s3-r2-hydrator-20261208",
+      "heat": 0.5,
+      "to": "vfs-kubo-ipfs-provider-20261208"
+    },
+    {
+      "activity": 0,
+      "from": "vfs-s3-r2-hydrator-20261208",
+      "heat": 0.5,
+      "to": "vfs-provider-architecture-note-20261208"
+    }
+  ],
+  "id": "redux-dag-live-vfs",
+  "kind": "dag_graph",
+  "nodes": [
+    {
+      "detail": "open · \"unresolved_prerequisite\" · planned=?..? · actual=?..?",
+      "group": null,
+      "heat": 0.2,
+      "id": "vfs-elastic-membership-20261208",
+      "label": "Bounded elastic fleet membership: VFS + records",
+      "state": "neutral"
+    },
+    {
+      "detail": "closed · \"missing_estimate\" · planned=?..? · actual=?..?",
+      "group": null,
+      "heat": 0.2,
+      "id": "vfs-fimj",
+      "label": "x",
+      "state": "good"
+    },
+    {
+      "detail": "review · \"missing_estimate\" · planned=?..? · actual=?..?",
+      "group": null,
+      "heat": 0.2,
+      "id": "vfs-fleet-durability-replica-acl-20261208",
+      "label": "P0 fleet durability + ACL/atomic-save receipt",
+      "state": "warning"
+    },
+    {
+      "detail": "open · \"missing_estimate\" · planned=?..? · actual=?..?",
+      "group": null,
+      "heat": 0.2,
+      "id": "vfs-fleet-residency-dedupe-epic",
+      "label": "Fleet storage residency, deduplication and safe…",
+      "state": "neutral"
+    },
+    {
+      "detail": "open · \"unresolved_prerequisite\" · planned=?..? · actual=?..?",
+      "group": null,
+      "heat": 0.2,
+      "id": "vfs-jupyter-handoff-projection-20261208",
+      "label": "Audit Studio Jupyter/Soil VFS handoff projection",
+      "state": "neutral"
+    },
+    {
+      "detail": "open · \"missing_estimate\" · planned=?..? · actual=?..?",
+      "group": null,
+      "heat": 0.2,
+      "id": "vfs-kubo-ipfs-provider-20261208",
+      "label": "Kubo/IPFS VFS provider and pinning",
+      "state": "neutral"
+    },
+    {
+      "detail": "open · \"unresolved_prerequisite\" · planned=?..? · actual=?..?",
+      "group": null,
+      "heat": 0.2,
+      "id": "vfs-macos-backend-parity-20261208",
+      "label": "macOS macFUSE and FUSE-T backend parity",
+      "state": "neutral"
+    },
+    {
+      "detail": "open · \"unresolved_prerequisite\" · planned=?..? · actual=?..?",
+      "group": null,
+      "heat": 0.2,
+      "id": "vfs-native-quic-overlay-20261208",
+      "label": "Native VFS QUIC overlay acceptance",
+      "state": "neutral"
+    },
+    {
+      "detail": "open · \"unresolved_prerequisite\" · planned=?..? · actual=?..?",
+      "group": null,
+      "heat": 0.2,
+      "id": "vfs-neo-native-20261208",
+      "label": "Neo-first native VFS qualification",
+      "state": "neutral"
+    },
+    {
+      "detail": "review · \"missing_estimate\" · planned=?..? · actual=?..?",
+      "group": null,
+      "heat": 0.2,
+      "id": "vfs-portable-musl-20261208",
+      "label": "Portable musl VFS CLI + worktree replication re…",
+      "state": "warning"
+    },
+    {
+      "detail": "open · \"missing_estimate\" · planned=?..? · actual=?..?",
+      "group": null,
+      "heat": 0.2,
+      "id": "vfs-provider-architecture-note-20261208",
+      "label": "Canonical provider architecture sequence note",
+      "state": "neutral"
+    },
+    {
+      "detail": "closed · \"missing_estimate\" · planned=?..? · actual=?..?",
+      "group": null,
+      "heat": 0.2,
+      "id": "vfs-rdi3",
+      "label": "--help",
+      "state": "good"
+    },
+    {
+      "detail": "open · \"missing_estimate\" · planned=?..? · actual=?..?",
+      "group": null,
+      "heat": 0.2,
+      "id": "vfs-s3-r2-hydrator-20261208",
+      "label": "S3-compatible VFS provider and hydrator",
+      "state": "neutral"
+    }
+  ],
+  "schema_version": 2,
+  "title": "VFS project · canonical Marbles live snapshot"
+}

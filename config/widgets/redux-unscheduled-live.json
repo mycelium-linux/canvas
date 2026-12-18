@@ -1,0 +1,79 @@
+{
+  "data": {
+    "detail": "13 unscheduled records; showing first 13",
+    "provenance": "live",
+    "source": "fpl/avery/marbles",
+    "state": "partial"
+  },
+  "id": "redux-gantt-live-vfs-unscheduled",
+  "kind": "status_list",
+  "nodes": [
+    {
+      "detail": "open · \"unresolved_prerequisite\"",
+      "label": "vfs-elastic-membership-20261208 · Bounded elastic fleet membership: VFS + records",
+      "state": "neutral"
+    },
+    {
+      "detail": "closed · \"missing_estimate\"",
+      "label": "vfs-fimj · x",
+      "state": "neutral"
+    },
+    {
+      "detail": "review · \"missing_estimate\"",
+      "label": "vfs-fleet-durability-replica-acl-20261208 · P0 fleet durability + ACL/atomic-save receipt",
+      "state": "neutral"
+    },
+    {
+      "detail": "open · \"missing_estimate\"",
+      "label": "vfs-fleet-residency-dedupe-epic · Fleet storage residency, deduplication and safe…",
+      "state": "neutral"
+    },
+    {
+      "detail": "open · \"unresolved_prerequisite\"",
+      "label": "vfs-jupyter-handoff-projection-20261208 · Audit Studio Jupyter/Soil VFS handoff projection",
+      "state": "neutral"
+    },
+    {
+      "detail": "open · \"missing_estimate\"",
+      "label": "vfs-kubo-ipfs-provider-20261208 · Kubo/IPFS VFS provider and pinning",
+      "state": "neutral"
+    },
+    {
+      "detail": "open · \"unresolved_prerequisite\"",
+      "label": "vfs-macos-backend-parity-20261208 · macOS macFUSE and FUSE-T backend parity",
+      "state": "neutral"
+    },
+    {
+      "detail": "open · \"unresolved_prerequisite\"",
+      "label": "vfs-native-quic-overlay-20261208 · Native VFS QUIC overlay acceptance",
+      "state": "neutral"
+    },
+    {
+      "detail": "open · \"unresolved_prerequisite\"",
+      "label": "vfs-neo-native-20261208 · Neo-first native VFS qualification",
+      "state": "neutral"
+    },
+    {
+      "detail": "review · \"missing_estimate\"",
+      "label": "vfs-portable-musl-20261208 · Portable musl VFS CLI + worktree replication re…",
+      "state": "neutral"
+    },
+    {
+      "detail": "open · \"missing_estimate\"",
+      "label": "vfs-provider-architecture-note-20261208 · Canonical provider architecture sequence note",
+      "state": "neutral"
+    },
+    {
+      "detail": "closed · \"missing_estimate\"",
+      "label": "vfs-rdi3 · --help",
+      "state": "neutral"
+    },
+    {
+      "detail": "open · \"missing_estimate\"",
+      "label": "vfs-s3-r2-hydrator-20261208 · S3-compatible VFS provider and hydrator",
+      "state": "neutral"
+    }
+  ],
+  "schema_version": 2,
+  "title": "VFS project · canonical Marbles live snapshot · unscheduled"
+}
