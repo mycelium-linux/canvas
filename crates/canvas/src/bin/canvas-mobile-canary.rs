@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -27,6 +27,12 @@ const VIEW_FILES: &[(&str, &str)] = &[
     ("desktop", "desktop.json"),
     ("project", "project.json"),
     ("resource", "resource.json"),
+];
+const DEFAULT_RENDER_SPORE: &str = "hysteresis-render";
+const SOIL_RENDER_SOURCES: &[&str] = &[
+    "core/prelude.soil",
+    "core/ui.soil",
+    "std/bindings/wasi-cli.soil",
 ];
 
 #[derive(Debug, Clone, Deserialize)]
@@ -87,12 +93,64 @@ struct CacheEntry {
     fetched_at_ms: u64,
 }
 
+#[derive(Debug, Clone)]
+struct RenderConfig {
+    /// Loam executable resolved from CLI/env/PATH; never a hardcoded worktree path.
+    loam: PathBuf,
+    /// Optional explicit Loam package root; None uses Loam's configured roots.
+    loam_root: Option<PathBuf>,
+    /// Installed compiled Soil Wasm render spore/command run by Loam.
+    render_spore: String,
+    /// Self-hosted Soil compiler Wasm artifact expected for offline compilation.
+    /// It is diagnostic only: the render path never shells out to a compiler.
+    compiler_wasm: PathBuf,
+}
+
+impl RenderConfig {
+    fn from_env() -> Self {
+        let loam = std::env::var_os("HYSTERESIS_LOAM")
+            .or_else(|| std::env::var_os("LOAM"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("loam"));
+        let loam_root = std::env::var_os("HYSTERESIS_LOAM_ROOT").map(PathBuf::from);
+        let render_spore = std::env::var("HYSTERESIS_RENDER_SPORE")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_RENDER_SPORE.to_string());
+        Self {
+            loam,
+            loam_root,
+            render_spore,
+            compiler_wasm: default_compiler_wasm(),
+        }
+    }
+}
+
+fn default_compiler_wasm() -> PathBuf {
+    if let Some(path) = std::env::var_os("SOIL_COMPILER_WASM") {
+        return PathBuf::from(path);
+    }
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+        })
+        .unwrap_or_else(|| PathBuf::from(".local/share"));
+    let bin = data.join("soil/current/bin");
+    for name in ["soil-compiler.wasm", "soil-compiler-v0.0.1.wasm"] {
+        let candidate = bin.join(name);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    bin.join("soil-compiler-v0.0.1.wasm")
+}
+
 struct State {
     config: Config,
     views: PathBuf,
     soil_root: PathBuf,
-    soil_lang: PathBuf,
-    template: PathBuf,
+    render: RenderConfig,
     bundle_cmd: Option<PathBuf>,
     cache: Mutex<HashMap<String, CacheEntry>>,
     cache_path: PathBuf,
@@ -112,13 +170,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut config_path = home.join(".config/canvas-hysteresis/canary.json");
     let mut views = home.join(".config/dock/canvas/views/hysteresis");
     let mut soil_root = std::env::var_os("SOIL_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/home/ajmwagar/work/jupyter-soil-501257e2"));
-    let mut soil_lang = std::env::var_os("SOIL_LANG")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from("/home/ajmwagar/src/fungOS/soil/target/release/soil-lang")
-        });
+        .or_else(|| std::env::var_os("HYSTERESIS_SOIL_ROOT"))
+        .map(PathBuf::from);
+    let mut render = RenderConfig::from_env();
     let mut allow_test_session = false;
     let mut bundle_cmd: Option<PathBuf> = std::env::var_os("HYSTERESIS_BUNDLE_CMD").map(PathBuf::from);
 
@@ -140,11 +194,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--soil-root" => {
                 index += 1;
-                soil_root = PathBuf::from(args.get(index).ok_or("--soil-root requires a path")?);
+                soil_root = Some(PathBuf::from(
+                    args.get(index).ok_or("--soil-root requires a path")?,
+                ));
             }
-            "--soil-lang" => {
+            "--render-spore" => {
                 index += 1;
-                soil_lang = PathBuf::from(args.get(index).ok_or("--soil-lang requires a path")?);
+                render.render_spore = args
+                    .get(index)
+                    .ok_or("--render-spore requires a command name")?
+                    .clone();
+            }
+            "--loam" => {
+                index += 1;
+                render.loam = PathBuf::from(args.get(index).ok_or("--loam requires a path")?);
+            }
+            "--loam-root" => {
+                index += 1;
+                render.loam_root = Some(PathBuf::from(
+                    args.get(index).ok_or("--loam-root requires a path")?,
+                ));
+            }
+            "--compiler-wasm" => {
+                index += 1;
+                render.compiler_wasm = PathBuf::from(
+                    args.get(index).ok_or("--compiler-wasm requires a path")?,
+                );
             }
             "--bundle-cmd" => {
                 index += 1;
@@ -167,9 +242,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("canary config has no scope ACLs".into());
     }
 
-    let template =
-        std::env::temp_dir().join(format!("canvas-hysteresis-mu-{}.soil", std::process::id()));
-    fs::write(&template, MU_TEMPLATE)?;
+    let soil_root = soil_root.ok_or(
+        "--soil-root, SOIL_ROOT, or HYSTERESIS_SOIL_ROOT is required; hardcoded worktree paths are not used",
+    )?;
 
     let cache_path = home.join(".cache/canvas-hysteresis/mobile-cache.json");
     if let Some(parent) = cache_path.parent() {
@@ -193,8 +268,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         config,
         views,
         soil_root,
-        soil_lang,
-        template,
+        render,
         bundle_cmd,
         cache: Mutex::new(initial_cache),
         cache_path,
@@ -867,52 +941,99 @@ fn collect_claim_strings(value: &Value, out: &mut Vec<String>) {
     }
 }
 
+fn soil_source_from(soil_root: &Path) -> Result<String, String> {
+    let mut source = String::new();
+    for relative in SOIL_RENDER_SOURCES {
+        let path = soil_root.join(relative);
+        let content = fs::read_to_string(&path)
+            .map_err(|error| format!("Soil input missing: {} ({error})", path.display()))?;
+        source.push_str(&content);
+        if !source.ends_with('\n') {
+            source.push('\n');
+        }
+    }
+    let hysteresis = soil_root.join("lib/hysteresis.soil");
+    if hysteresis.is_file() {
+        let content = fs::read_to_string(&hysteresis)
+            .map_err(|error| format!("Soil input unreadable: {} ({error})", hysteresis.display()))?;
+        source.push_str(&content);
+        if !source.ends_with('\n') {
+            source.push('\n');
+        }
+    }
+    source.push_str(MU_TEMPLATE);
+    Ok(source)
+}
+
+fn render_via_loam(
+    config: &RenderConfig,
+    source: &str,
+    scope: &str,
+    page: &str,
+    payload: &str,
+) -> Result<String, String> {
+    let mut command = Command::new(&config.loam);
+    command.arg("run");
+    if let Some(root) = &config.loam_root {
+        command.arg("--root").arg(root);
+    }
+    command
+        .arg(&config.render_spore)
+        .arg(scope)
+        .arg(page)
+        .arg(payload)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().map_err(|error| {
+        format!(
+            "loam_not_found: cannot start Loam `{}`: {error}",
+            config.loam.display()
+        )
+    })?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(source.as_bytes())
+            .map_err(|error| format!("render_spore_failed: write Soil source to Loam: {error}"))?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("render_spore_failed: wait for Loam: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let root = config
+            .loam_root
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "default Loam roots".to_string());
+        if stderr.contains("unknown command") {
+            return Err(format!(
+                "render_spore_unavailable: Loam render spore `{}` is not installed (loam={}, root={}); install the precompiled Soil Wasm render spore with `loam install`; self-hosted compiler Wasm artifact {} at {}; no native soil-lang compiler is invoked at render time: {stderr}",
+                config.render_spore,
+                config.loam.display(),
+                root,
+                if config.compiler_wasm.is_file() { "present" } else { "absent" },
+                config.compiler_wasm.display(),
+            ));
+        }
+        return Err(format!(
+            "render_spore_failed: Loam render spore `{}` exited with {}: {stderr}",
+            config.render_spore, output.status
+        ));
+    }
+    String::from_utf8(output.stdout)
+        .map_err(|error| format!("render_spore_failed: Soil output is not UTF-8: {error}"))
+}
+
 fn render_soil(
     state: &State,
     scope: &str,
     page: &str,
     bundle: &BTreeMap<String, Value>,
 ) -> Result<String, String> {
-    if !state.soil_lang.is_file() {
-        return Err(format!(
-            "soil-lang not found at {}",
-            state.soil_lang.display()
-        ));
-    }
-    let prelude = state.soil_root.join("core/prelude.soil");
-    let ui = state.soil_root.join("core/ui.soil");
-    let cli = state.soil_root.join("std/bindings/wasi-cli.soil");
-    let hysteresis = state.soil_root.join("lib/hysteresis.soil");
-    for path in [&prelude, &ui, &cli, &state.template] {
-        if !path.is_file() {
-            return Err(format!("Soil input missing: {}", path.display()));
-        }
-    }
+    let source = soil_source_from(&state.soil_root)?;
     let payload = json!({"views": bundle}).to_string();
-    let mut command = Command::new(&state.soil_lang);
-    command
-        .arg("--prelude")
-        .arg(&prelude)
-        .arg(&ui)
-        .arg(&cli);
-    if hysteresis.is_file() {
-        command.arg(&hysteresis);
-    }
-    let output = command
-        .arg(&state.template)
-        .arg("--")
-        .arg(scope)
-        .arg(page)
-        .arg(payload)
-        .output()
-        .map_err(|error| format!("cannot run soil-lang: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "soil-lang failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    String::from_utf8(output.stdout).map_err(|error| format!("soil output is not UTF-8: {error}"))
+    render_via_loam(&state.render, &source, scope, page, &payload)
 }
 
 fn get_session(state: &State, sid: &str) -> Option<Session> {
@@ -1103,4 +1224,100 @@ fn respond(
     stream.write_all(body)?;
     stream.flush()?;
     Ok(())
+}
+
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn fake_loam(dir: &Path, body: &str) -> PathBuf {
+        let path = dir.join("loam");
+        let temp = dir.join("loam.tmp");
+        fs::write(&temp, format!("#!/bin/sh\n{body}\n")).unwrap();
+        let mut permissions = fs::metadata(&temp).unwrap().permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&temp, permissions).unwrap();
+        fs::rename(&temp, &path).unwrap();
+        path
+    }
+
+    fn config(loam: PathBuf, root: Option<PathBuf>) -> RenderConfig {
+        RenderConfig {
+            loam,
+            loam_root: root,
+            render_spore: "hysteresis-render".into(),
+            compiler_wasm: PathBuf::from("/nonexistent/soil/current/bin/soil-compiler-v0.0.1.wasm"),
+        }
+    }
+
+    #[test]
+    fn renders_through_loam_with_source_on_stdin_and_argv() {
+        let dir = tempfile::tempdir().unwrap();
+        let loam = fake_loam(
+            dir.path(),
+            r#"input=$(cat)
+printf 'args:%s|%s|%s|%s|%s|%s|%s\nstdin:%s' "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$input""#,
+        );
+        let cfg = config(loam, Some(PathBuf::from("/tmp/loam-root")));
+        let html = render_via_loam(&cfg, "soil-source", "project", "overview", "{\"views\":{}}")
+            .unwrap();
+        assert!(html.contains(
+            "args:run|--root|/tmp/loam-root|hysteresis-render|project|overview|{\"views\":{}}"
+        ));
+        assert!(html.contains("stdin:soil-source"));
+    }
+
+    #[test]
+    fn missing_loam_is_typed() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(dir.path().join("missing-loam"), None);
+        let error = render_via_loam(&cfg, "source", "desktop", "overview", "{}").unwrap_err();
+        assert!(error.starts_with("loam_not_found:"), "{error}");
+    }
+
+    #[test]
+    fn missing_render_spore_is_typed_and_points_at_compiler_wasm_artifact() {
+        let dir = tempfile::tempdir().unwrap();
+        let loam = fake_loam(dir.path(), "echo 'loam: unknown command' >&2; exit 1");
+        let cfg = config(loam, Some(dir.path().join("root")));
+        let error = render_via_loam(&cfg, "source", "desktop", "overview", "{}").unwrap_err();
+        assert!(error.starts_with("render_spore_unavailable:"), "{error}");
+        assert!(error.contains("hysteresis-render"), "{error}");
+        assert!(error.contains("compiler Wasm artifact absent"), "{error}");
+        assert!(error.contains("soil-compiler-v0.0.1.wasm"), "{error}");
+        assert!(!error.contains("target/release"), "{error}");
+    }
+
+    #[test]
+    fn failed_render_spore_is_typed() {
+        let dir = tempfile::tempdir().unwrap();
+        let loam = fake_loam(dir.path(), "echo 'boom' >&2; exit 7");
+        let cfg = config(loam, None);
+        let error = render_via_loam(&cfg, "source", "desktop", "overview", "{}").unwrap_err();
+        assert!(error.starts_with("render_spore_failed:"), "{error}");
+        assert!(error.contains("boom"), "{error}");
+    }
+
+    #[test]
+    fn assembles_soil_inputs_without_compiler_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        for (relative, content) in [
+            ("core/prelude.soil", "(prelude)"),
+            ("core/ui.soil", "(ui)"),
+            ("std/bindings/wasi-cli.soil", "(cli)"),
+            ("lib/hysteresis.soil", "(hysteresis)"),
+        ] {
+            let path = dir.path().join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, content).unwrap();
+        }
+        let source = soil_source_from(dir.path()).unwrap();
+        assert!(source.contains("(prelude)"));
+        assert!(source.contains("(ui)"));
+        assert!(source.contains("(cli)"));
+        assert!(source.contains("(hysteresis)"));
+        assert!(source.contains("defun mu/view"));
+    }
 }

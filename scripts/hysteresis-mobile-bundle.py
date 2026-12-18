@@ -11,22 +11,55 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
+
+
+def soil_root_path():
+    soil_root = os.environ.get("SOIL_ROOT") or os.environ.get("HYSTERESIS_SOIL_ROOT")
+    return Path(soil_root) if soil_root else None
+
 
 def kernel_path() -> Path:
     explicit = os.environ.get("HYSTERESIS_KERNEL_PATH")
     if explicit:
         return Path(explicit)
-    soil_root = os.environ.get("SOIL_ROOT") or os.environ.get("HYSTERESIS_SOIL_ROOT")
+    soil_root = soil_root_path()
     if soil_root:
-        candidate = Path(soil_root) / "integrations" / "jupyter"
+        candidate = soil_root / "integrations" / "jupyter"
         if (candidate / "hysteresis_kernel.py").is_file():
             return candidate
-    return Path("/home/ajmwagar/work/journals-first-cut-1211/integrations/jupyter")
+    raise SystemExit(
+        "hysteresis-mobile-bundle: set HYSTERESIS_KERNEL_PATH or SOIL_ROOT "
+        "(no hardcoded worktree kernel path is used)"
+    )
+
+
+def export_soil_paths() -> None:
+    """Derive kernel inputs from SOIL_ROOT/PATH instead of stale worktrees."""
+    root = soil_root_path()
+    if root:
+        for env_name, relative in (
+            ("HYSTERESIS_SOIL_PRELUDE", "core/prelude.soil"),
+            ("HYSTERESIS_SOIL_RECORDS_BINDING", "std/bindings/soil-records.soil"),
+        ):
+            candidate = root / relative
+            if not os.environ.get(env_name) and candidate.is_file():
+                os.environ[env_name] = str(candidate)
+    if not os.environ.get("HYSTERESIS_SOIL_REPL"):
+        explicit = os.environ.get("SOIL_REPL")
+        found = explicit or shutil.which("soil-repl")
+        if not found:
+            raise SystemExit(
+                "hysteresis-mobile-bundle: set HYSTERESIS_SOIL_REPL or SOIL_REPL "
+                "to a records-capable Soil REPL (no hardcoded worktree path is used)"
+            )
+        os.environ["HYSTERESIS_SOIL_REPL"] = found
 
 
 KERNEL_PATH = kernel_path()
+export_soil_paths()
 sys.path.insert(0, str(KERNEL_PATH))
 import hysteresis_kernel as h  # noqa: E402
 

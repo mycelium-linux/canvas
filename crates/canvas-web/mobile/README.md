@@ -9,7 +9,9 @@ The mobile view is rendered by Soil Mu/UI, not a separate JavaScript dashboard.
 - `canvas-mobile-canary` is the Rust host. It owns only auth, ACL, argv and
   HTTP. It performs the FPL SSO authorization-code + PKCE flow, validates the
   principal through `https://sso.fpl.dev/userinfo`, enforces the configured
-  scope ACL server-side, then invokes `soil-lang` with the authorized view JSON.
+  scope ACL server-side, then asks Loam to run the installed compiled Soil Wasm
+  render spore with the authorized view JSON. No native compiler is invoked at
+  render time.
 - No scripts are served. The page has `script-src 'none'` and works in WebKit.
 
 ## Run
@@ -24,13 +26,24 @@ target/debug/canvas-mobile-canary \
   --config ~/.config/canvas-hysteresis/canary.json \
   --views ~/.config/dock/canvas/views/hysteresis \
   --soil-root /path/to/soil \
-  --soil-lang /path/to/soil/target/release/soil-lang \
+  --render-spore hysteresis-render \
+  --loam-root ~/.local/share/fungos/commands \
   --bundle-cmd /path/to/canvas/scripts/hysteresis-mobile-bundle.py
 ```
 
+`--render-spore` (or `HYSTERESIS_RENDER_SPORE`) names the compiled Soil Wasm
+command installed for Loam; `--loam`, `--loam-root`, and `--compiler-wasm` are
+resolved from CLI/env/PATH with no hardcoded worktree paths. If the Loam spool or
+Loam itself is missing, the host returns a typed `render_spore_unavailable` or
+`loam_not_found` error. The self-hosted Soil compiler Wasm artifact is expected
+at `SOIL_COMPILER_WASM` or `$XDG_DATA_HOME/soil/current/bin/soil-compiler.wasm`
+for offline spore compilation and is never executed at render time.
+
 The optional `--bundle-cmd` adapter supplies live `desktop` and `project` views
 from the proven Hysteresis projection. Without it the host retains the original
-static view-file behavior. The adapter is read-only and is not a server.
+static view-file behavior. The adapter is read-only and is not a server. Set
+`HYSTERESIS_KERNEL_PATH` or `SOIL_ROOT`; no hardcoded worktree kernel path is
+used.
 
 The server refuses non-loopback binds. Ingress belongs to Frontdoor/Palisade.
 
