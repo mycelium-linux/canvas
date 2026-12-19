@@ -27,15 +27,16 @@ def widget_title(spec, wid):
 
 
 def make_doc(gallery, layout_name=None):
-    layout_name = layout_name or gallery.get("default_layout", "grid-2x2")
     definitions = gallery.get("layouts", {})
-    if layout_name not in definitions:
-        raise SystemExit(f"unknown shared layout {layout_name!r}; define it in mu-gallery.json layouts")
-    slots = [tuple(slot) for slot in definitions[layout_name]["slots"]]
+    default_layout = layout_name or gallery.get("default_layout", "binary-hero")
     pages = []
     for page in gallery["pages"]:
+        page_layout = layout_name or page.get("layout") or default_layout
+        if page_layout not in definitions:
+            raise SystemExit(f"unknown shared layout {page_layout!r}; define it in mu-gallery.json layouts")
+        slots = [tuple(slot) for slot in definitions[page_layout]["slots"]]
         if len(page["widgets"]) > len(slots):
-            raise SystemExit(f"layout {layout_name} has {len(slots)} slots, page {page['id']} needs {len(page['widgets'])}")
+            raise SystemExit(f"layout {page_layout} has {len(slots)} slots, page {page['id']} needs {len(page['widgets'])}")
         pages.append({
             "id": page["id"],
             "name": page["title"],
@@ -52,13 +53,13 @@ def make_doc(gallery, layout_name=None):
         "widgets": ["fleet-status"],
         "tiles": [
             {"kind": "native_clock", "surface_id": "preserved-clock",
-             "bounds": (0.025, 0.065, 0.235, 0.29)},
+             "bounds": (0.015, 0.075, 0.235, 0.28)},
             {"kind": "native_text", "surface_id": "preserved-notes",
-             "bounds": (0.025, 0.40, 0.235, 0.52)},
+             "bounds": (0.015, 0.37, 0.235, 0.61)},
             {"kind": "mu_widget", "widget_id": "fleet-status",
-             "bounds": (0.275, 0.065, 0.265, 0.855)},
+             "bounds": (0.265, 0.075, 0.275, 0.91)},
             {"kind": "native_pdf", "surface_id": "preserved-pdf",
-             "bounds": (0.555, 0.065, 0.42, 0.855)},
+             "bounds": (0.555, 0.075, 0.43, 0.91)},
         ],
     })
     pages.append({
@@ -67,13 +68,13 @@ def make_doc(gallery, layout_name=None):
         "widgets": ["fleet-status"],
         "tiles": [
             {"kind": "native_boids", "surface_id": "native-boids",
-             "bounds": (0.03, 0.09, 0.29, 0.82)},
+             "bounds": (0.015, 0.075, 0.305, 0.91)},
             {"kind": "native_aquarium", "surface_id": "native-aquarium",
-             "bounds": (0.35, 0.09, 0.29, 0.82)},
+             "bounds": (0.335, 0.075, 0.305, 0.91)},
             {"kind": "native_conways", "surface_id": "native-conways",
-             "bounds": (0.67, 0.065, 0.30, 0.39)},
+             "bounds": (0.655, 0.075, 0.33, 0.47)},
             {"kind": "mu_widget", "widget_id": "fleet-status",
-             "bounds": (0.67, 0.48, 0.30, 0.44)},
+             "bounds": (0.655, 0.565, 0.33, 0.42)},
         ],
     })
     surfaces = []
@@ -128,7 +129,7 @@ def make_doc(gallery, layout_name=None):
                     "title": "Preserved workspace reader",
                     "content": {"kind": "widget", "spec": {
                         "schema_version": 2, "id": "preserved-notes", "kind": "text",
-                        "text": "One workspace, multiple screens. This text reader is retained from the preserved workspace-canvas-sync and now shares the compositor with isolated Mu widget tiles.\n\nThe analog clock renders locally on each display. Workspace definitions sync explicitly; live inputs and media remain separate. Each import checks the destination revision, preserves unrelated workspaces, and verifies the retained scene.\n\nPreserved workspaces remain selectable in the menu; this page adds no duplicate project identity.",
+                        "text": "# Preserved workspace reader\n\nOne workspace, multiple screens. This reader shares the compositor with isolated Mu widget tiles.\n\n```rust\nlet identity = \"mycelium\";\nlet pages = 9;\n```\n\n- **Clock**: renders locally on each display.\n- **Imports**: check revision and preserve unrelated workspaces.\n- **Workspaces**: remain selectable; no duplicate project identity.\n\nUse `monospace` inline code too.",
                         "chrome": "auto",
                         "data": {"state": "ready", "provenance": "snapshot",
                                  "source": "preserved workspace workspace-canvas-sync/sync-notes",

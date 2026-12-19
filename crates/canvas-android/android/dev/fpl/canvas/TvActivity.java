@@ -348,6 +348,21 @@ public final class TvActivity extends Activity {
     private final java.util.HashMap<String, RichCardView> richCards = new java.util.HashMap<>();
     private MuSurfaceHost muHost;
     private final ArrayList<MuWidgetHost> muWidgetHosts = new ArrayList<>();
+    private BriefingPlayer briefingPlayer;
+    private boolean briefingReceiverRegistered;
+    private final android.content.BroadcastReceiver briefingReceiver = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(android.content.Context context, Intent intent) {
+            if (intent == null || !"dev.fpl.canvas.BRIEFING".equals(intent.getAction()) || briefingPlayer == null) return;
+            String command = intent.getStringExtra("command");
+            if (command == null || command.isEmpty()) command = "play";
+            android.util.Log.i("CanvasBriefing", "broadcast command=" + command);
+            if ("play".equals(command)) briefingPlayer.play(intent.getStringExtra("manifest"));
+            else if ("pause".equals(command)) briefingPlayer.pause();
+            else if ("resume".equals(command)) briefingPlayer.resume();
+            else if ("cancel".equals(command) || "stop".equals(command)) briefingPlayer.cancel();
+            else android.util.Log.w("CanvasBriefing", "unknown briefing command=" + command);
+        }
+    };
     private TextView legacyBadge;
     private final ThreadPoolExecutor pdfJobs = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS,
         new ArrayBlockingQueue<Runnable>(8));
@@ -953,6 +968,11 @@ public final class TvActivity extends Activity {
     }
 
     @Override public void onDestroy() {
+        if (briefingReceiverRegistered) {
+            try { unregisterReceiver(briefingReceiver); } catch (Exception ignored) {}
+            briefingReceiverRegistered = false;
+        }
+        if (briefingPlayer != null) briefingPlayer.cancel();
         clearPanelCache();
         disposeExtraStreams();
         if(cachedLibraryScreen!=null)cachedLibraryScreen.dispose();
@@ -1031,6 +1051,11 @@ public final class TvActivity extends Activity {
         frame.addView(channelButton, channelChrome);
         channelButton.setVisibility(View.GONE);
         setContentView(frame);
+        briefingPlayer = new BriefingPlayer(this, frame);
+        if (!briefingReceiverRegistered) {
+            registerReceiver(briefingReceiver, new android.content.IntentFilter("dev.fpl.canvas.BRIEFING"));
+            briefingReceiverRegistered = true;
+        }
         libraryEndpoint = getIntent().getStringExtra("library_endpoint");
         if(libraryEndpoint != null) getPreferences(0).edit().putString("library_endpoint",libraryEndpoint).apply();
         else libraryEndpoint = getPreferences(0).getString("library_endpoint", "");
@@ -1266,6 +1291,32 @@ public final class TvActivity extends Activity {
         } catch (Exception error) {
             showStatus("Audio control failed: " + error.getMessage());
         }
+    }
+
+    int briefingCurrentPage() {
+        if (renderedPage >= 0) return renderedPage;
+        return currentPageIndex;
+    }
+    boolean briefingPauseRotation() {
+        boolean was = pageRotation.paused();
+        pageRotation.setPaused(true, android.os.SystemClock.uptimeMillis(), rotationInterval);
+        return was;
+    }
+    void briefingSelectPage(int index) {
+        String error = nativeSelectPage(index);
+        if (error != null && !error.isEmpty()) android.util.Log.w("CanvasBriefing", "select page=" + index + " error=" + error);
+        lastProjection = "";
+        refreshWorkspace();
+    }
+    void briefingRestorePage(int page, boolean wasPaused) {
+        if (page >= 0) {
+            String error = nativeSelectPage(page);
+            if (error != null && !error.isEmpty()) android.util.Log.w("CanvasBriefing", "restore page=" + page + " error=" + error);
+            lastProjection = "";
+            refreshWorkspace();
+        }
+        pageRotation.setPaused(wasPaused, android.os.SystemClock.uptimeMillis(), rotationInterval);
+        lastProjection = "";
     }
 
     // Rust's shared Canvas layout solver owns geometry. Android only applies
@@ -2045,18 +2096,26 @@ public final class TvActivity extends Activity {
         View focused=selector.getFocusedChild();
         String focusedTag=focused != null && focused.getTag()!=null ? focused.getTag().toString() : "";
         selector.removeAllViews();
-        TextView identity=new TextView(this); identity.setText("fungOS");
-        identity.setTextSize(ShellChrome.textSize()); identity.setTextColor(Color.parseColor(palette.getString("success")));
-        identity.setIncludeFontPadding(false);
+        String desktopLabel=menu.optString("desktop_label", "Studio Desktop");
+        TextView identity=new TextView(this); identity.setText(desktopLabel.toUpperCase(java.util.Locale.US));
+        identity.setTextSize(Math.max(10, ShellChrome.textSize()-1)); identity.setTextColor(Color.parseColor(palette.getString("text_muted")));
+        identity.setIncludeFontPadding(false); identity.setLetterSpacing(0.08f);
         identity.setGravity(Gravity.CENTER_VERTICAL); identity.setPadding(0,0,dp(ShellChrome.barPadding()),0);
+        identity.setContentDescription("Desktop " + desktopLabel);
         selector.addView(identity,new LinearLayout.LayoutParams(-2,barHeight()));
+        TextView projectTag=new TextView(this); projectTag.setText("PROJECT");
+        projectTag.setTextSize(Math.max(10, ShellChrome.textSize()-1)); projectTag.setTextColor(Color.parseColor(palette.getString("text_muted")));
+        projectTag.setIncludeFontPadding(false); projectTag.setLetterSpacing(0.08f);
+        projectTag.setGravity(Gravity.CENTER_VERTICAL); projectTag.setPadding(dp(ShellChrome.barPadding()),0,dp(4),0);
+        selector.addView(projectTag,new LinearLayout.LayoutParams(-2,barHeight()));
         String selectedName=selected;
         JSONArray catalogProjects=catalog.getJSONArray("projects");
         for(int i=0;i<catalogProjects.length();i++) if(catalogProjects.getJSONObject(i).getString("id").equals(selected)) selectedName=catalogProjects.getJSONObject(i).getString("name");
+        final String projectDisplay=selectedName.isEmpty() ? selectedName : Character.toUpperCase(selectedName.charAt(0))+selectedName.substring(1);
         Button workspace=new Button(this); workspace.setTag("workspace-menu");
-        workspace.setSingleLine(true);workspace.setEllipsize(android.text.TextUtils.TruncateAt.END);workspace.setMaxWidth(dp(210));
-        workspace.setText(selectedName + (menuExpanded ? " ▴" : " ▾")); workspace.setTextSize(ShellChrome.textSize());
-        ShellChrome.control(workspace,palette,true,true); workspace.setContentDescription((menuExpanded ? "Close" : "Open") + " workspaces. Current workspace " + selectedName);
+        workspace.setSingleLine(true);workspace.setEllipsize(android.text.TextUtils.TruncateAt.END);workspace.setMaxWidth(dp(230));
+        workspace.setText(projectDisplay + (menuExpanded ? " ▴" : " ▾")); workspace.setTextSize(ShellChrome.textSize());
+        ShellChrome.control(workspace,palette,true,true); workspace.setContentDescription((menuExpanded ? "Close" : "Open") + " projects. Current project " + projectDisplay);
         workspace.setOnClickListener(v -> {menuExpanded=!menuExpanded;
             try {
                 renderWorkspaceMenu(projection);
@@ -2070,15 +2129,14 @@ public final class TvActivity extends Activity {
         selector.addView(workspace,new LinearLayout.LayoutParams(-2,dp(ShellChrome.controlHeight())));
         if("workspace-menu".equals(focusedTag) || (!menuExpanded && !focusedTag.isEmpty())) workspace.requestFocus();
         if(!menuExpanded) {
-            TextView hint=new TextView(this);hint.setText("↓ Browse");hint.setIncludeFontPadding(false);hint.setTextSize(ShellChrome.textSize());hint.setTextColor(Color.parseColor(palette.getString("text_muted")));hint.setGravity(Gravity.CENTER_VERTICAL);hint.setPadding(dp(10),0,0,0);
-            selector.addView(hint,new LinearLayout.LayoutParams(-2,barHeight()));
             String pageName=projection.getJSONObject("document").optInt("active_page",0)==0 ? "Overview" : "";
             JSONArray pageChoices=projection.getJSONObject("document").optJSONArray("pages");
             int selectedPage=projection.getJSONObject("document").optInt("active_page",0);
             if(pageChoices!=null && selectedPage>0 && selectedPage<=pageChoices.length()) pageName=pageChoices.getJSONObject(selectedPage-1).getString("name");
             if(pageChoices!=null && pageChoices.length()>0) {
-                String indicator = " · " + (selectedPage + 1) + " / " + (pageChoices.length() + 1) + (pageRotation.paused() ? " · Paused" : "");
-                TextView page=new TextView(this);page.setText(pageName + indicator);page.setTextSize(ShellChrome.textSize());page.setGravity(Gravity.CENTER_VERTICAL);page.setTextColor(Color.parseColor(palette.getString("text_muted")));page.setPadding(dp(ShellChrome.barPadding()),0,0,0);
+                String indicator = "  " + pageName + "  ·  " + (selectedPage + 1) + " / " + (pageChoices.length() + 1) + (pageRotation.paused() ? "  ·  Paused" : "");
+                TextView page=new TextView(this);page.setText(indicator);page.setTextSize(ShellChrome.textSize());page.setGravity(Gravity.CENTER_VERTICAL);page.setTextColor(Color.parseColor(palette.getString("text_muted")));page.setPadding(dp(8),0,0,0);
+                page.setSingleLine(true);page.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 selector.addView(page,new LinearLayout.LayoutParams(-2,barHeight()));
             }
             View flexible=new View(this);selector.addView(flexible,new LinearLayout.LayoutParams(0,barHeight(),1));

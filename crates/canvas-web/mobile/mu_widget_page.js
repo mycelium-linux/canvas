@@ -43,6 +43,90 @@
     }
     return '';
   }
+
+  // Safe, dependency-free markdown for rich cards and reader text.
+  function mdInline(raw) {
+    var text = esc(raw);
+    var slots = [];
+    text = text.replace(/`([^`]+)`/g, function (_, code) {
+      slots.push('<code>' + code + '</code>');
+      return '\u0000' + (slots.length - 1) + '\u0000';
+    });
+    text = text.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (_, label, url) {
+      return '<span class="md-link" title="' + url + '">' + label + '</span>';
+    });
+    text = text.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/__([^_]+)__/g, '<strong>$1</strong>')
+      .replace(/(^|[\s(])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+      .replace(/(^|[\s(])_([^_\n]+)_/g, '$1<em>$2</em>');
+    return text.replace(/\u0000(\d+)\u0000/g, function (_, idx) { return slots[Number(idx)] || ''; });
+  }
+  function normalizeText(value) {
+    return String(value == null ? '' : value).trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+  function mdToHtml(markdown, title) {
+    var source = String(markdown == null ? '' : markdown).replace(/\r\n?/g, '\n');
+    var lines = source.split('\n');
+    var out = [], para = [], list = null, code = null, codeLang = '';
+    var titleKey = normalizeText(title);
+    var seenTitle = false;
+    function flushPara() {
+      if (!para.length) return;
+      out.push('<p>' + para.map(mdInline).join('<br>') + '</p>');
+      para = [];
+    }
+    function flushList() {
+      if (!list) return;
+      out.push('<' + list.tag + '>' + list.items.map(function (i) { return '<li>' + mdInline(i) + '</li>'; }).join('') + '</' + list.tag + '>');
+      list = null;
+    }
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      var fence = line.match(/^\s*```\s*([\w+-]*)\s*$/);
+      if (fence) {
+        if (code === null) {
+          flushPara(); flushList();
+          code = []; codeLang = fence[1] || '';
+        } else {
+          out.push('<pre class="code-block"' + (codeLang ? ' data-lang="' + esc(codeLang) + '"' : '') + '><code>' + esc(code.join('\n')) + '</code></pre>');
+          code = null; codeLang = '';
+        }
+        continue;
+      }
+      if (code !== null) { code.push(line); continue; }
+      if (!line.trim()) { flushPara(); flushList(); continue; }
+      var heading = line.match(/^\s*(#{1,6})\s+(.*)$/);
+      if (heading) {
+        flushPara(); flushList();
+        var level = heading[1].length, text = heading[2].trim();
+        if (!seenTitle && level === 1 && normalizeText(text) === titleKey) { seenTitle = true; continue; }
+        out.push('<div class="md-h md-h' + level + '">' + mdInline(text) + '</div>');
+        continue;
+      }
+      if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { flushPara(); flushList(); out.push('<hr>'); continue; }
+      var bullet = line.match(/^\s*[-*+]\s+(.*)$/);
+      var ordered = line.match(/^\s*\d+[.)]\s+(.*)$/);
+      if (bullet || ordered) {
+        flushPara();
+        var tag = bullet ? 'ul' : 'ol';
+        if (!list || list.tag !== tag) { flushList(); list = { tag: tag, items: [] }; }
+        list.items.push((bullet || ordered)[1].trim());
+        continue;
+      }
+      var quote = line.match(/^\s*>\s?(.*)$/);
+      if (quote) {
+        flushPara(); flushList();
+        out.push('<blockquote>' + mdInline(quote[1]) + '</blockquote>');
+        continue;
+      }
+      flushList();
+      para.push(line.trim());
+    }
+    if (code !== null) out.push('<pre class="code-block"><code>' + esc(code.join('\n')) + '</code></pre>');
+    flushPara(); flushList();
+    return out.join('');
+  }
+
   function plotSvg(kind, spec) {
     var series = Array.isArray(spec.series) ? spec.series : [];
     var points = [];
@@ -77,7 +161,7 @@
           + '<span class="bar-value">' + esc(value) + '</span></div>';
       }).join('') + '</div>';
     }
-    var W = 800, H = 300, pad = 28;
+    var W = 800, H = 300, pad = 24;
     function sx(x) { return pad + (x - minX) / (maxX - minX) * (W - pad * 2); }
     function sy(y) { return H - pad - (y - minY) / (maxY - minY) * (H - pad * 2); }
     var grid = '';
@@ -120,13 +204,27 @@
       + '<span>' + esc(lastLabel) + '</span></div>'
       + '</div></div>';
   }
-  function statusList(nodes) {
+  function dedupeDetail(label, detail) {
+    var l = String(label || '').trim(), d = String(detail || '').trim();
+    if (!l || !d) return d;
+    var lk = normalizeText(l);
+    if (normalizeText(d) === lk) return '';
+    if (normalizeText(d).indexOf(lk + ' ') === 0) {
+      var stripped = d.replace(new RegExp('^' + l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*[·:—–-]?\\s*', 'i'), '');
+      if (normalizeText(stripped) !== lk) return stripped;
+    }
+    return d;
+  }
+  function statusList(nodes, title) {
     if (!Array.isArray(nodes) || !nodes.length) return '<div class="empty">no nodes</div>';
     var dense = nodes.length > 4 ? ' dense' : '';
     return nodes.map(function (n) {
+      var label = String(n.label || '');
+      if (title && normalizeText(label) === normalizeText(title)) label = 'Status';
+      var detail = dedupeDetail(n.label, n.detail);
       return '<div class="node' + dense + '"><span class="dot ' + stateClass(n.state) + '"></span>'
-        + '<span class="node-label">' + esc(n.label || '') + '</span>'
-        + '<span class="node-detail">' + esc(n.detail || '') + '</span></div>';
+        + '<span class="node-label">' + esc(label) + '</span>'
+        + '<span class="node-detail">' + esc(detail) + '</span></div>';
     }).join('');
   }
   function rankedBars(bars, unit) {
@@ -150,7 +248,7 @@
       var value = Number(m.value) || 0;
       var pct = Math.max(0, Math.min(100, value / max * 100));
       return '<div class="kpi"><div class="kpi-label">' + esc(m.label || '') + '</div>'
-        + '<div class="kpi-value">' + esc(m.value) + '<span style="font-size:13px">' + esc(spec.unit || '') + '</span></div>'
+        + '<div class="kpi-value">' + esc(m.value) + '<span style="font-size:12px;margin-left:3px">' + esc(spec.unit || '') + '</span></div>'
         + '<div class="kpi-track"><div class="kpi-fill ' + stateClass(m.state) + '" style="width:' + pct.toFixed(1) + '%"></div></div></div>';
     }).join('') + '</div>';
   }
@@ -193,7 +291,7 @@
   function mapSvg(spec) {
     var nodes = Array.isArray(spec.nodes) ? spec.nodes : [];
     if (!nodes.length) return '<div class="empty">no map nodes</div>';
-    var W = 800, H = 420, pad = 60;
+    var W = 800, H = 420, pad = 54;
     var pos = {};
     nodes.forEach(function (n, i) {
       var angle = (i / nodes.length) * Math.PI * 2 - Math.PI / 2;
@@ -210,7 +308,7 @@
     var dots = nodes.map(function (n) {
       var p = pos[n.id];
       return '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="14" fill="' + colorState(n.state) + '" opacity="0.85"/>'
-        + '<text x="' + p.x.toFixed(1) + '" y="' + (p.y + 30).toFixed(1) + '" text-anchor="middle" fill="#dce6ee" font-size="13">' + esc(n.label || n.id) + '</text>';
+        + '<text x="' + p.x.toFixed(1) + '" y="' + (p.y + 31).toFixed(1) + '" text-anchor="middle" fill="#dce6ee" font-size="13">' + esc(n.label || n.id) + '</text>';
     }).join('');
     return '<div class="map-wrap"><svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet">' + lines + dots + '</svg></div>';
   }
@@ -249,8 +347,9 @@
     var spec = widget.spec || {};
     var schema = String(spec.schema || '');
     var kind = String(spec.kind || '');
+    var title = String(spec.title || spec.name || widget.id || '');
     if (schema === 'soil.mu.plot.v1') return plotSvg(kind, spec);
-    if (schema === 'soil.mu.status_list.v1' || kind === 'status_list') return statusList(spec.nodes);
+    if (schema === 'soil.mu.status_list.v1' || kind === 'status_list') return statusList(spec.nodes, title);
     if (kind === 'time_series') return plotSvg(spec.kind === 'bars' ? 'bars' : 'line', spec);
     if (kind === 'ranked_bar') return rankedBars(spec.bars, spec.unit);
     if (kind === 'metric_board') return metricBoard(spec);
@@ -261,7 +360,7 @@
     if (kind === 'gauge') {
       var pct = Math.max(0, Math.min(100, Number(spec.value) || 0));
       return '<div class="stat-label">' + esc(spec.label || 'gauge') + '</div><div class="stat-big">' + esc(spec.value) + '%</div>'
-        + '<div class="kpi-track" style="height:14px"><div class="kpi-fill" style="width:' + pct + '%"></div></div>';
+        + '<div class="kpi-track" style="height:12px"><div class="kpi-fill" style="width:' + pct + '%"></div></div>';
     }
     if (kind === 'span_timeline') return spanTimeline(spec);
     if (kind === 'state_timeline') return stateTimeline(spec);
@@ -278,36 +377,56 @@
       }).join('');
     }
     if (kind === 'rich_card' || typeof spec.body === 'string') {
-      if (String(spec.format || '') === 'diff') {
-        return String(spec.body || '').split('\n').map(function (line) {
+      var fmt = String(spec.format || 'markdown');
+      if (fmt === 'diff') {
+        return '<div class="card-body">' + String(spec.body || '').split('\n').map(function (line) {
           var cls = line.charAt(0) === '+' ? ' diff-add' : (line.charAt(0) === '-' ? ' diff-del' : '');
           return '<span class="diff-line' + cls + '">' + esc(line) + '</span>';
-        }).join('');
+        }).join('') + '</div>';
       }
-      return '<div class="card-body">' + esc(spec.body || '') + '</div>';
+      if (fmt === 'code') return '<div class="card-body"><pre class="code-block"><code>' + esc(spec.body || '') + '</code></pre></div>';
+      return '<div class="card-body">' + mdToHtml(spec.body || '', title) + '</div>';
     }
-    if (kind === 'clock') {
-      return '<div class="clock-big" id="clock-big">--:--:--</div>';
-    }
-    if (kind === 'text') return '<div class="card-body">' + esc(spec.text || '') + '</div>';
+    if (kind === 'clock') return '<div class="clock-big" id="clock-big">--:--:--</div>';
+    if (kind === 'text') return '<div class="card-body">' + mdToHtml(spec.text || '', title) + '</div>';
     if (kind === 'signal_view') {
       var panel = (spec.frame && spec.frame.panel) || {};
       var items = Array.isArray(panel.items) ? panel.items : [];
-      if (items.length) return statusList(items.map(function (i) { return { label: i.label || i.title || i.id, detail: i.detail || '', state: i.state }; }));
-      return '<div class="card-body">' + esc(panel.headline || panel.body || spec.title || 'signal view') + '</div>';
+      if (items.length) return statusList(items.map(function (i) { return { label: i.label || i.title || i.id, detail: i.detail || '', state: i.state }; }), title);
+      return '<div class="card-body">' + mdToHtml(panel.headline || panel.body || spec.title || 'signal view', title) + '</div>';
     }
     return '<div class="empty">Unavailable</div>';
+  }
+
+  function applySizeClasses(tile) {
+    if (!tile) return;
+    var w = window.innerWidth || tile.clientWidth || 0;
+    var h = window.innerHeight || tile.clientHeight || 0;
+    var cls = [];
+    if (w > h * 1.7) cls.push('tile-wide');
+    if (h < 240) cls.push('tile-short');
+    if (w >= 700 || h >= 500) cls.push('tile-large');
+    if (w >= 900 && h >= 480) cls.push('tile-hero');
+    if (w < 520 || h < 300) cls.push('tile-small');
+    if (state.focused) cls.push('focused');
+    tile.className = cls.join(' ');
   }
 
   function render() {
     var env = state.envelope, widget = state.widget;
     var title = document.getElementById('title'), body = document.getElementById('body');
     var tile = document.getElementById('tile');
-    if (tile) tile.className = state.focused ? 'focused' : '';
+    if (!tile) return;
+    applySizeClasses(tile);
     if (!env || !widget) return;
     var spec = widget.spec || {};
-    title.textContent = spec.title || spec.name || widget.id;
-    body.innerHTML = renderBody(widget);
+    var resolvedTitle = spec.title || spec.name || widget.id;
+    title.textContent = resolvedTitle;
+    try {
+      body.innerHTML = renderBody(widget);
+    } catch (error) {
+      body.innerHTML = '<div class="empty error-surface">Tile render failed: ' + esc(error && error.message ? error.message : String(error)) + '</div>';
+    }
     if (spec.kind === 'clock') {
       var updateClock = function () {
         var el = document.getElementById('clock-big');
@@ -358,6 +477,7 @@
       widget: state.widget ? state.widget.id : null,
       page: state.envelope ? state.envelope.page_id : null };
   };
+  window.addEventListener('resize', function () { applySizeClasses(document.getElementById('tile')); });
   if (Array.isArray(window.__canvasMuQueue)) {
     var queued = window.__canvasMuQueue;
     window.__canvasMuQueue = [];

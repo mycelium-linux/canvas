@@ -45,6 +45,10 @@ final class OverlayTls {
     private OverlayTls() {}
 
     static String fetch(String url, File files) throws Exception {
+        return new String(fetchBytes(url, files), StandardCharsets.UTF_8);
+    }
+
+    static byte[] fetchBytes(String url, File files) throws Exception {
         URI uri = new URI(url);
         if (!"https".equalsIgnoreCase(uri.getScheme())) {
             throw new IllegalArgumentException("overlay fetch requires https");
@@ -63,8 +67,8 @@ final class OverlayTls {
         Exception last = null;
         for (InetAddress address : addresses) {
             try {
-                String body = get(address, port, host, path, files);
-                Log.i(TAG, "GET " + url + " via " + address.getHostAddress() + " bytes=" + body.length());
+                byte[] body = get(address, port, host, path, files);
+                Log.i(TAG, "GET " + url + " via " + address.getHostAddress() + " bytes=" + body.length);
                 return body;
             } catch (Exception error) {
                 last = error;
@@ -227,7 +231,7 @@ final class OverlayTls {
         return context;
     }
 
-    private static String get(InetAddress address, int port, String host, String path, File files) throws Exception {
+    private static byte[] get(InetAddress address, int port, String host, String path, File files) throws Exception {
         SSLContext context = sslContext(files, host);
         SSLSocket socket = (SSLSocket) context.getSocketFactory().createSocket();
         try {
@@ -268,7 +272,7 @@ final class OverlayTls {
             boolean chunked = head.toLowerCase(Locale.ROOT).contains("transfer-encoding: chunked");
             byte[] bodyBytes = Arrays.copyOfRange(data, split + 4, data.length);
             if (chunked) bodyBytes = decodeChunked(bodyBytes);
-            return new String(bodyBytes, StandardCharsets.UTF_8);
+            return bodyBytes;
         } finally {
             try { socket.close(); } catch (Exception ignored) {}
         }
