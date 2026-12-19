@@ -1,0 +1,164 @@
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; FireTV Canvas Spore selector — Soil/Mu presentation shell.
+; Snapshot data is canonical Mycelium registry + arcade.myc library projection.
+(defun tv/key-name (value) (string-replace (str value) ":" ""))
+(defun tv/get (object name)
+  (if (nil? object)
+      nil
+      (if (= (tv/key-name (first (first object))) (tv/key-name name))
+          (nth 1 (first object))
+          (tv/get (rest object) name))))
+(defun tv/or (value fallback) (if (nil? value) fallback value))
+(defun tv/str (value) (if (nil? value) "" (str value)))
+(defun tv/attr (key value) (attr key (tv/str value)))
+(defun tv/count (value) (if (nil? value) 0 (length value)))
+
+(defun tv/spore-card (spore)
+  (let ((id (tv/str (tv/get spore :id)))
+        (name (tv/str (tv/get spore :name)))
+        (summary (tv/str (tv/get spore :summary)))
+        (workspace (tv/str (tv/get spore :workspace)))
+        (aurl (tv/str (tv/get spore :artwork)))
+        (installed (tv/get spore :installed))
+        (authorized (tv/get spore :authorized)))
+    (el "button" (list (attr :type "button")
+                       (attr :class "spore-card")
+                       (attr :id (str "tv-spore-" id))
+                       (attr :data-spore-id id)
+                       (attr :data-spore-workspace workspace)
+                       (attr :data-spore-authorized (if authorized "true" "false"))
+                       (attr :data-spore-installed (if installed "true" "false"))
+                       (attr :tabindex "0")
+                       (attr :aria-label (str name " · " (if authorized "authorized" "unavailable"))))
+      (list
+        (el "img" (list (attr :src aurl) (attr :alt (str name " artwork"))) nil)
+        (el "span" (list (attr :class "spore-name")) (list (txt name)))
+        (el "span" (list (attr :class "spore-meta")) (list (txt (str (if installed "installed" "not installed") " · " (if authorized "authorized" "unauthorized")))))
+        (el "span" (list (attr :class "spore-summary")) (list (txt summary)))))))
+
+(defun tv/game-card (title)
+  (let ((id (tv/str (tv/get title :id)))
+        (name (tv/str (tv/get title :title)))
+        (provider (tv/str (tv/get title :provider)))
+        (art (tv/str (tv/get title :artwork)))
+        (installed (tv/get title :installed))
+        (ready (tv/get title :ready))
+        (owned (tv/get title :owned))
+        (status (tv/str (tv/get title :card_status))))
+    (el "button" (list (attr :type "button")
+                       (attr :class "game-card")
+                       (attr :id (str "tv-game-" id))
+                       (attr :data-game-id id)
+                       (attr :data-game-title (str name " " (tv/str (tv/get title :aliases))))
+                       (attr :data-game-installed (if installed "true" "false"))
+                       (attr :data-game-ready (if ready "true" "false"))
+                       (attr :data-game-owned (if owned "true" "false"))
+                       (attr :data-game-provider provider)
+                       (attr :tabindex "0")
+                       (attr :aria-label (str name " — " status " — " provider)))
+      (list
+        (el "img" (list (attr :src art) (attr :alt (str name " artwork"))) nil)
+        (el "span" (list (attr :class "game-name")) (list (txt name)))
+        (el "span" (list (attr :class "game-meta")) (list (txt (str status " · " provider))))))))
+
+(defun tv/filter-button (filter)
+  (let ((key (tv/str (tv/get filter :key))) (label (tv/str (tv/get filter :label))) (count (tv/str (tv/or (tv/get filter :count) 0))))
+    (el "button" (list (attr :type "button") (attr :class "tv-filter") (attr :data-filter key) (attr :aria-pressed (if (= key "all") "true" "false")))
+      (list (txt (str label " " count))))))
+(defun div-placeholder () nil)
+
+(defun tv/topbar ()
+  (el "header" (list (attr :class "tv-top"))
+    (list
+      (el "span" (list (attr :class "tv-brand")) (list (txt "Canvas · Spores")))
+      (el "button" (list (attr :type "button") (attr :class "tv-back") (attr :id "tv-back")) (list (txt "← Back to Canvas"))))))
+
+(defun tv/head (source)
+  (el "section" (list (attr :class "tv-head"))
+    (list
+      (el "div" nil
+        (list
+          (el "h1" nil (list (txt "Games & Spores")))
+          (el "div" (list (attr :class "tv-source"))
+            (list (txt (str "Canonical registry · " source " · Arcade first · no duplicate session authority")))))))))
+
+(defun tv/session-panel (session)
+  (el "section" (list (attr :class "tv-session") (attr :id "tv-session"))
+    (list
+      (el "strong" nil (list (txt "Arcade session")))
+      (el "span" (list (attr :id "tv-session-state"))
+        (list (txt (if (nil? session)
+                      "no active session"
+                      (str (tv/str (tv/get session :title)) " · " (tv/str (tv/get session :status)) " · "
+                           (if (tv/get session :game_ready) "GAME READY" "NOT READY"))))))
+      (el "button" (list (attr :type "button") (attr :class "tv-action") (attr :id "tv-play"))
+        (list (txt "Play")))
+      (el "button" (list (attr :type "button") (attr :class "tv-action") (attr :id "tv-reconnect"))
+        (list (txt "Reconnect")))
+      (el "button" (list (attr :type "button") (attr :class "tv-action") (attr :id "tv-quit"))
+        (list (txt "Quit & clean up"))))))
+
+(defun tv/toolbar (filters)
+  (el "div" (list (attr :class "tv-toolbar"))
+    (list
+      (el "input" (list (attr :type "search") (attr :id "tv-search") (attr :class "tv-search")
+                        (attr :placeholder "Search titles and aliases")
+                        (attr :aria-label "Search titles and aliases")) nil)
+      (el "div" (list (attr :class "tv-filters"))
+        (map 'tv/filter-button filters)))))
+
+(defun tv/main ()
+  (let ((args (cli-args)))
+    (let ((data (json-decode (string-join args ""))))
+      (let ((spores (tv/or (tv/get data :spores) (list)))
+            (titles (tv/or (tv/get data :titles) (list)))
+            (filters (tv/or (tv/get data :filters) (list)))
+            (session (tv/get data :session))
+            (source (tv/str (tv/get data :source))))
+        (println
+          (render-page "Canvas Spores · FireTV"
+            (str (ui/base-css) "
+:root{color-scheme:dark;--bg:#07090c;--panel:#11161c;--line:#27333f;--text:#f4f0e7;--muted:#98a4ae;--accent:#e7b45c;--good:#7bdbb6;--focus:#ffd27a;}
+*{box-sizing:border-box}html,body{margin:0;background:#07090c;color:var(--text);font:16px/1.4 ui-sans-serif,system-ui,sans-serif}
+body{padding:28px clamp(28px,3.2vw,64px) 48px;min-height:100vh;background:radial-gradient(1000px 500px at 8% -10%,#1a2521 0,transparent 60%),#07090c}
+.tv-top{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:18px}
+.tv-brand{font-weight:850;letter-spacing:.12em;text-transform:uppercase;font-size:15px}
+.tv-back,.tv-action,.tv-filter{border:1px solid var(--line);background:#0d1319;color:var(--text);border-radius:999px;padding:10px 16px;font-weight:700;font-size:13px;cursor:pointer;min-height:44px}
+.tv-back:focus,.spore-card:focus,.spore-card:focus-visible,.game-card:focus,.game-card:focus-visible,.tv-filter:focus,.tv-filter:focus-visible,.tv-action:focus,.tv-action:focus-visible,.tv-search:focus,.tv-search:focus-visible{outline:4px solid var(--focus);outline-offset:3px}
+.tv-head{display:flex;align-items:end;justify-content:space-between;gap:20px;flex-wrap:wrap;margin-bottom:12px}
+.tv-head h1{margin:0;font-size:clamp(28px,3vw,42px);letter-spacing:-.05em}
+.tv-source{color:var(--muted);font-size:12px;max-width:760px}
+.tv-spores{display:flex;gap:12px;overflow-x:auto;padding:4px 0 12px;scrollbar-width:thin}
+.spore-card{flex:0 0 172px;display:flex;flex-direction:column;text-align:left;gap:5px;border:1px solid var(--line);border-radius:16px;background:#10161c;color:var(--text);padding:8px;cursor:pointer}
+.spore-card[data-active='true']{border-color:var(--accent);background:#1b1710}
+.spore-card img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;background:#080b0e}
+.spore-name{font-weight:800;font-size:14px}.spore-meta{color:var(--accent);font-size:10px;text-transform:uppercase;letter-spacing:.06em}.spore-summary{color:var(--muted);font-size:10px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tv-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:8px 0 14px}
+.tv-search{flex:1 1 280px;max-width:520px;min-height:46px;border:1px solid var(--line);border-radius:12px;background:#0b1016;color:var(--text);padding:10px 14px;font-size:16px}
+.tv-filters{display:flex;gap:8px;flex-wrap:wrap}.tv-filter{padding:9px 13px}.tv-filter[aria-pressed='true']{background:var(--text);color:#071014;border-color:transparent}
+.tv-session{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid var(--line);border-radius:14px;background:#10161c;padding:12px 16px;margin:0 0 14px}
+.tv-session strong{font-size:14px}.tv-session span{color:var(--muted);font-size:13px}
+.tv-game-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:16px}
+.game-card{display:flex;flex-direction:column;text-align:left;gap:6px;border:1px solid var(--line);border-radius:14px;background:#0d1218;color:var(--text);padding:0 0 10px;overflow:hidden;cursor:pointer}
+.game-card[hidden]{display:none}
+.game-card img{width:100%;aspect-ratio:2/3;object-fit:cover;background:#080b0e}
+.game-name{font-size:14px;font-weight:750;padding:0 10px;line-height:1.2}.game-meta{font-size:10px;color:var(--muted);padding:0 10px;text-transform:uppercase;letter-spacing:.05em}
+.tv-empty{padding:36px;border:1px dashed var(--line);border-radius:16px;color:var(--muted);text-align:center}
+.tv-status{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);padding:10px 18px;border-radius:999px;background:#17212a;border:1px solid var(--line);font-size:13px;display:none;max-width:80vw}
+")
+            (el "div" (list (attr :class "tv-page"))
+              (list
+                (tv/topbar)
+                (tv/head source)
+                (el "div" (list (attr :class "tv-spores") (attr :id "tv-spores"))
+                  (map 'tv/spore-card spores))
+                (tv/session-panel session)
+                (tv/toolbar filters)
+                (el "section" (list (attr :class "tv-game-grid") (attr :id "tv-game-grid"))
+                  (map 'tv/game-card titles))
+                (el "div" (list (attr :class "tv-empty") (attr :id "tv-empty") (attr :hidden "hidden"))
+                  (list (txt "No titles match the current filter or search.")))
+                (el "div" (list (attr :class "tv-status") (attr :id "tv-status") (attr :role "status")) nil)
+                (el "script" (list (attr :src "/tv-spores.js") (attr :defer #t)) nil)))))))))
+
+(defun main () (tv/main))

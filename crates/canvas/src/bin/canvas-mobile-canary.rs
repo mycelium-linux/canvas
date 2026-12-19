@@ -24,6 +24,8 @@ const MU_TEMPLATE: &str = include_str!("../../../canvas-web/mobile/mu_mobile.soi
 const LIVE_JS: &str = include_str!("../../../canvas-web/mobile/live.js");
 const MU_SURFACE_HTML: &str = include_str!("../../../canvas-web/mobile/mu_surface_page.html");
 const MU_SURFACE_JS: &str = include_str!("../../../canvas-web/mobile/mu_surface_page.js");
+const TV_SPORES_TEMPLATE: &str = include_str!("../../../canvas-web/mobile/tv_spores.soil");
+const TV_SPORES_JS: &str = include_str!("../../../canvas-web/mobile/tv_spores.js");
 const VIEW_FILES: &[(&str, &str)] = &[
     ("mission_control", "mission-control.json"),
     ("desktop", "desktop.json"),
@@ -95,6 +97,8 @@ struct State {
     soil_root: PathBuf,
     soil_lang: PathBuf,
     template: PathBuf,
+    tv_spores_template: PathBuf,
+    tv_spores_snapshot: Option<PathBuf>,
     bundle_cmd: Option<PathBuf>,
     cache: Mutex<HashMap<String, CacheEntry>>,
     cache_path: PathBuf,
@@ -122,7 +126,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             PathBuf::from("/home/ajmwagar/src/fungOS/soil/target/release/soil-lang")
         });
     let mut allow_test_session = false;
-    let mut bundle_cmd: Option<PathBuf> = std::env::var_os("HYSTERESIS_BUNDLE_CMD").map(PathBuf::from);
+    let mut tv_spores_snapshot: Option<PathBuf> = None;
+    let mut bundle_cmd: Option<PathBuf> =
+        std::env::var_os("HYSTERESIS_BUNDLE_CMD").map(PathBuf::from);
 
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let mut index = 0;
@@ -150,9 +156,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--bundle-cmd" => {
                 index += 1;
-                bundle_cmd = Some(PathBuf::from(args.get(index).ok_or("--bundle-cmd requires a path")?));
+                bundle_cmd = Some(PathBuf::from(
+                    args.get(index).ok_or("--bundle-cmd requires a path")?,
+                ));
             }
             "--allow-test-session" => allow_test_session = true,
+            "--tv-spores-snapshot" => {
+                index += 1;
+                tv_spores_snapshot = Some(PathBuf::from(
+                    args.get(index)
+                        .ok_or("--tv-spores-snapshot requires a path")?,
+                ));
+            }
             other => return Err(format!("unknown argument {other}").into()),
         }
         index += 1;
@@ -172,6 +187,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let template =
         std::env::temp_dir().join(format!("canvas-hysteresis-mu-{}.soil", std::process::id()));
     fs::write(&template, MU_TEMPLATE)?;
+    let tv_spores_template =
+        std::env::temp_dir().join(format!("canvas-tv-spores-{}.soil", std::process::id()));
+    fs::write(&tv_spores_template, TV_SPORES_TEMPLATE)?;
 
     let cache_path = home.join(".cache/canvas-hysteresis/mobile-cache.json");
     if let Some(parent) = cache_path.parent() {
@@ -197,6 +215,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         soil_root,
         soil_lang,
         template,
+        tv_spores_template,
+        tv_spores_snapshot,
         bundle_cmd,
         cache: Mutex::new(initial_cache),
         cache_path,
@@ -268,13 +288,48 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
 
     match path.as_str() {
         "/mu-surface" => respond_html(&mut stream, 200, MU_SURFACE_HTML.to_string()),
-        "/mu-surface.js" => respond(&mut stream, 200, "application/javascript; charset=utf-8", MU_SURFACE_JS.as_bytes(), &[]),
+        "/mu-surface.js" => respond(
+            &mut stream,
+            200,
+            "application/javascript; charset=utf-8",
+            MU_SURFACE_JS.as_bytes(),
+            &[],
+        ),
+        "/tv-spores" => match render_tv_spores(&state) {
+            Ok(html) => respond_html(&mut stream, 200, html),
+            Err(error) => respond_html(
+                &mut stream,
+                503,
+                error_page("Spore selector unavailable", &error),
+            ),
+        },
+        "/tv-spores.js" => respond(
+            &mut stream,
+            200,
+            "application/javascript; charset=utf-8",
+            TV_SPORES_JS.as_bytes(),
+            &[],
+        ),
+        "/tv-spores/registry" => match read_tv_spores_snapshot(&state) {
+            Ok(snapshot) => respond_json(
+                &mut stream,
+                200,
+                &serde_json::json!({"schema":"canvas.tv_spores.registry.v1","spores":snapshot.get("spores").cloned().unwrap_or(serde_json::json!([])),"source":snapshot.get("source").cloned().unwrap_or(serde_json::json!(""))}),
+            ),
+            Err(error) => respond_json(&mut stream, 503, &serde_json::json!({"error":error})),
+        },
         "/favicon.ico" => respond(&mut stream, 204, "image/x-icon", b"", &[]),
         "/health" => {
             let body = json!({"ok": true, "auth": "FPL SSO", "issuer": state.config.issuer});
             respond_json(&mut stream, 200, &body)
         }
-        "/mobile-live.js" => respond(&mut stream, 200, "application/javascript; charset=utf-8", LIVE_JS.as_bytes(), &[]),
+        "/mobile-live.js" => respond(
+            &mut stream,
+            200,
+            "application/javascript; charset=utf-8",
+            LIVE_JS.as_bytes(),
+            &[],
+        ),
         "/auth/login" => {
             let scope = query
                 .get("scope")
@@ -648,12 +703,17 @@ fn cache_key(session: &Session, scope: &str, project: Option<&str>) -> String {
 
 fn cache_lock(state: &State, key: &str) -> Arc<Mutex<()>> {
     let mut locks = state.refresh_locks.lock().unwrap();
-    locks.entry(key.to_string()).or_insert_with(|| Arc::new(Mutex::new(()))).clone()
+    locks
+        .entry(key.to_string())
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
 }
 
 fn cached_value(state: &State, key: &str) -> Option<(Value, u64)> {
     let cache = state.cache.lock().unwrap();
-    cache.get(key).map(|entry| (entry.value.clone(), entry.fetched_at_ms))
+    cache
+        .get(key)
+        .map(|entry| (entry.value.clone(), entry.fetched_at_ms))
 }
 
 fn persist_cache(state: &State) {
@@ -661,7 +721,10 @@ fn persist_cache(state: &State) {
     if let Ok(text) = serde_json::to_string(&*cache) {
         let temporary = state.cache_path.with_extension("tmp");
         if fs::write(&temporary, text).is_ok() {
-            let _ = fs::set_permissions(&temporary, std::os::unix::fs::PermissionsExt::from_mode(0o600));
+            let _ = fs::set_permissions(
+                &temporary,
+                std::os::unix::fs::PermissionsExt::from_mode(0o600),
+            );
             let _ = fs::rename(&temporary, &state.cache_path);
         }
     }
@@ -672,7 +735,10 @@ fn persist_sessions(state: &State) {
     if let Ok(text) = serde_json::to_string(&*sessions) {
         let temporary = state.sessions_path.with_extension("tmp");
         if fs::write(&temporary, text).is_ok() {
-            let _ = fs::set_permissions(&temporary, std::os::unix::fs::PermissionsExt::from_mode(0o600));
+            let _ = fs::set_permissions(
+                &temporary,
+                std::os::unix::fs::PermissionsExt::from_mode(0o600),
+            );
             let _ = fs::rename(&temporary, &state.sessions_path);
         }
     }
@@ -682,27 +748,43 @@ fn store_cache(state: &State, key: &str, value: Value, fetched_at_ms: u64) {
     {
         let mut cache = state.cache.lock().unwrap();
         if cache.len() >= CACHE_MAX_ENTRIES && !cache.contains_key(key) {
-            if let Some(oldest) = cache.iter().min_by_key(|(_, entry)| entry.fetched_at_ms).map(|(key, _)| key.clone()) {
+            if let Some(oldest) = cache
+                .iter()
+                .min_by_key(|(_, entry)| entry.fetched_at_ms)
+                .map(|(key, _)| key.clone())
+            {
                 cache.remove(&oldest);
             }
         }
-        cache.insert(key.to_string(), CacheEntry { value, fetched_at_ms });
+        cache.insert(
+            key.to_string(),
+            CacheEntry {
+                value,
+                fetched_at_ms,
+            },
+        );
     }
     persist_cache(state);
 }
 
 fn with_cache_meta(mut value: Value, state: &str, fetched_at_ms: u64, age_ms: u64) -> Value {
     if let Some(object) = value.as_object_mut() {
-        object.insert("cache".into(), json!({
-            "state": state,
-            "fetched_at_ms": fetched_at_ms,
-            "age_ms": age_ms,
-        }));
-        object.insert("refresh_label".into(), json!(if state == "stale" {
-            "stale · refreshing"
-        } else {
-            "live · 15s refresh"
-        }));
+        object.insert(
+            "cache".into(),
+            json!({
+                "state": state,
+                "fetched_at_ms": fetched_at_ms,
+                "age_ms": age_ms,
+            }),
+        );
+        object.insert(
+            "refresh_label".into(),
+            json!(if state == "stale" {
+                "stale · refreshing"
+            } else {
+                "live · 15s refresh"
+            }),
+        );
     }
     value
 }
@@ -730,11 +812,21 @@ fn maybe_prewarm_project(state: &Arc<State>, session: &Session, scope: &str) {
     let mut inflight = state.inflight.lock().unwrap();
     if inflight.insert(project_key.clone()) {
         drop(inflight);
-        spawn_refresh(state.clone(), project_key, "project".to_string(), Some("verk-social-1".to_string()));
+        spawn_refresh(
+            state.clone(),
+            project_key,
+            "project".to_string(),
+            Some("verk-social-1".to_string()),
+        );
     }
 }
 
-fn dynamic_view(state: &Arc<State>, session: &Session, scope: &str, project: Option<&str>) -> Result<Value, String> {
+fn dynamic_view(
+    state: &Arc<State>,
+    session: &Session,
+    scope: &str,
+    project: Option<&str>,
+) -> Result<Value, String> {
     let key = cache_key(session, scope, project);
     let now = now_secs() * 1000;
     if let Some((value, fetched_at)) = cached_value(state, &key) {
@@ -746,7 +838,12 @@ fn dynamic_view(state: &Arc<State>, session: &Session, scope: &str, project: Opt
         let mut inflight = state.inflight.lock().unwrap();
         if inflight.insert(key.clone()) {
             drop(inflight);
-            spawn_refresh(state.clone(), key, scope.to_string(), project.map(ToOwned::to_owned));
+            spawn_refresh(
+                state.clone(),
+                key,
+                scope.to_string(),
+                project.map(ToOwned::to_owned),
+            );
         }
         return Ok(with_cache_meta(value, "stale", fetched_at, age));
     }
@@ -755,7 +852,16 @@ fn dynamic_view(state: &Arc<State>, session: &Session, scope: &str, project: Opt
     let _guard = lock.lock().unwrap();
     if let Some((value, fetched_at)) = cached_value(state, &key) {
         let age = now.saturating_sub(fetched_at);
-        return Ok(with_cache_meta(value, if age <= CACHE_FRESH_MS { "fresh" } else { "stale" }, fetched_at, age));
+        return Ok(with_cache_meta(
+            value,
+            if age <= CACHE_FRESH_MS {
+                "fresh"
+            } else {
+                "stale"
+            },
+            fetched_at,
+            age,
+        ));
     }
     let value = run_bundle(state, scope, project)?;
     let fetched_at = now_secs() * 1000;
@@ -871,6 +977,56 @@ fn collect_claim_strings(value: &Value, out: &mut Vec<String>) {
     }
 }
 
+fn read_tv_spores_snapshot(state: &State) -> Result<Value, String> {
+    let path = state
+        .tv_spores_snapshot
+        .as_ref()
+        .ok_or("TV Spore selector has no canonical snapshot configured")?;
+    let bytes = fs::read(path).map_err(|error| format!("read TV Spore snapshot: {error}"))?;
+    let snapshot: Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("parse TV Spore snapshot: {error}"))?;
+    if snapshot.get("schema").and_then(Value::as_str) != Some("canvas.tv_spores.snapshot.v1") {
+        return Err("Unsupported TV Spore snapshot schema".into());
+    }
+    Ok(snapshot)
+}
+
+fn render_tv_spores(state: &State) -> Result<String, String> {
+    if !state.soil_lang.is_file() {
+        return Err(format!(
+            "soil-lang not found at {}",
+            state.soil_lang.display()
+        ));
+    }
+    let prelude = state.soil_root.join("core/prelude.soil");
+    let ui = state.soil_root.join("core/ui.soil");
+    let cli = state.soil_root.join("std/bindings/wasi-cli.soil");
+    for path in [&prelude, &ui, &cli, &state.tv_spores_template] {
+        if !path.is_file() {
+            return Err(format!("Soil input missing: {}", path.display()));
+        }
+    }
+    let snapshot = read_tv_spores_snapshot(state)?;
+    let payload = serde_json::to_string(&snapshot).map_err(|error| error.to_string())?;
+    let output = Command::new(&state.soil_lang)
+        .arg("--prelude")
+        .arg(&prelude)
+        .arg(&ui)
+        .arg(&cli)
+        .arg(&state.tv_spores_template)
+        .arg("--")
+        .arg(&payload)
+        .output()
+        .map_err(|error| format!("cannot run soil-lang: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "soil-lang failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    String::from_utf8(output.stdout).map_err(|error| format!("soil output is not UTF-8: {error}"))
+}
+
 fn render_soil(
     state: &State,
     scope: &str,
@@ -894,11 +1050,7 @@ fn render_soil(
     }
     let payload = json!({"views": bundle}).to_string();
     let mut command = Command::new(&state.soil_lang);
-    command
-        .arg("--prelude")
-        .arg(&prelude)
-        .arg(&ui)
-        .arg(&cli);
+    command.arg("--prelude").arg(&prelude).arg(&ui).arg(&cli);
     if hysteresis.is_file() {
         command.arg(&hysteresis);
     }

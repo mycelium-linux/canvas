@@ -195,6 +195,13 @@ final class MuSurfaceHost extends FrameLayout {
         }
     }
 
+    void applyTvReceipt(JSONObject receipt) {
+        if (disposed || receipt == null) return;
+        final String expression = "(function(){try{var r=JSON.parse(" + JSONObject.quote(receipt.toString())
+            + ");if(typeof window.__canvasTvReceipt==='function')window.__canvasTvReceipt(r);}catch(e){}})()";
+        web.evaluateJavascript(expression, null);
+    }
+
     void update(JSONObject projection) {
         if (disposed) return;
         JSONObject mu = projection == null ? null : projection.optJSONObject("mu_surface");

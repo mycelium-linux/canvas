@@ -1,0 +1,228 @@
+{
+  "schema": "canvas.firetv.spores.headless-proof.v1",
+  "date": "2026-12-19T03:15:13.322Z",
+  "viewport": {
+    "width": 1920,
+    "height": 1080
+  },
+  "passed": true,
+  "checks": {
+    "title": true,
+    "four_spores_arcade_first": true,
+    "eight_game_cards_rendered": true,
+    "initial_focus_visible": true,
+    "dpad_moves_focus_visible": true,
+    "dpad_enter_play_handoff": true,
+    "search_title": true,
+    "search_alias": true,
+    "filters_installed_ready_owned": true,
+    "reconnect_explicit": true,
+    "quit_explicit": true,
+    "spore_open_back": true,
+    "unauthorized_spore_no_intent": true,
+    "no_console_errors": true
+  },
+  "initial": {
+    "title": "Canvas Spores · FireTV",
+    "cards": 8,
+    "spores": [
+      "dev.fungos.arcade.library",
+      "dev.fungos.mycelium",
+      "dev.fungos.spore-browser",
+      "dev.fungos.hysteresis"
+    ],
+    "activeSpore": "dev.fungos.arcade.library",
+    "focused": "freedoom",
+    "outline": "solid 4px",
+    "bodyText": "CANVAS · SPORES\n← Back to Canvas\nGames & Spores\nCanonical registry · canonical Mycelium registry + arcade.myc library fixture · Arcade first · no duplicate session authority\nArcade\nINSTALLED · AUTHORIZED\nGames, artwork library and managed Arcade sessions\nMycelium\nINSTALLED · AUTHORIZED\nCanonical project overview and resources\nSpore Browser\nINSTALLED · AUTHORIZED\nInstalled Spore packages and declared surfaces\nHysteresis\nINSTALLED · UNAUTHORIZED\nReference project not authorized for this TV princip"
+  },
+  "afterRight": {
+    "focused": "space-game",
+    "outline": "solid 4px"
+  },
+  "afterPlay": {
+    "status": "Moonlight handoff · com.limelight · launched",
+    "session": "Space Game · ready · GAME READY"
+  },
+  "search": {
+    "visible": [
+      "house-party"
+    ],
+    "installed": {
+      "visible": [
+        "freedoom",
+        "space-game",
+        "2048",
+        "house-party",
+        "steam-281990",
+        "steam-233150",
+        "steam-107410",
+        "steam-233800"
+      ],
+      "empty": false
+    },
+    "ready": {
+      "visible": [
+        "freedoom",
+        "space-game",
+        "2048",
+        "house-party"
+      ],
+      "empty": false
+    },
+    "owned": {
+      "visible": [],
+      "empty": true
+    }
+  },
+  "alias": {
+    "visible": [
+      "house-party"
+    ]
+  },
+  "reconnect": {
+    "status": "Moonlight handoff · com.limelight · launched",
+    "state": "Space Game · ready · GAME READY"
+  },
+  "quit": {
+    "status": "Session quit · verified cleanup",
+    "state": "Space Game · stopped · NOT READY"
+  },
+  "openSpore": {
+    "status": "Opened spore · Mycelium"
+  },
+  "unauthorized": {
+    "status": "Spore is not authorized on this Canvas host"
+  },
+  "back": {
+    "status": "Returned to Canvas · spores"
+  },
+  "errors": [],
+  "log": {
+    "api": [
+      {
+        "endpoint": "play",
+        "title_id": "space-game"
+      },
+      {
+        "endpoint": "play",
+        "title_id": "space-game"
+      },
+      {
+        "endpoint": "quit",
+        "session_id": "arc-2d25c3531c0e7aa26885ab42"
+      },
+      {
+        "endpoint": "spore.open",
+        "spore_id": "dev.fungos.mycelium",
+        "workspace": "mycelium"
+      },
+      {
+        "endpoint": "back",
+        "workspace": "spores"
+      }
+    ],
+    "intents": [
+      {
+        "schema": "canvas.mu_surface.intent@1",
+        "contract_version": 1,
+        "project_id": "canvas-tv-spores",
+        "page_id": "spores",
+        "page_key": "fpl/canvas/tv/spores",
+        "action": "action",
+        "target": "arcade.play",
+        "params": {
+          "title_id": "space-game"
+        },
+        "request_id": "tv-1797650111100-72ae29094b84a"
+      },
+      {
+        "schema": "canvas.mu_surface.intent@1",
+        "contract_version": 1,
+        "project_id": "canvas-tv-spores",
+        "page_id": "spores",
+        "page_key": "fpl/canvas/tv/spores",
+        "action": "action",
+        "target": "arcade.reconnect",
+        "params": {
+          "title_id": "space-game"
+        },
+        "request_id": "tv-1797650112604-e539040ac26e7"
+      },
+      {
+        "schema": "canvas.mu_surface.intent@1",
+        "contract_version": 1,
+        "project_id": "canvas-tv-spores",
+        "page_id": "spores",
+        "page_key": "fpl/canvas/tv/spores",
+        "action": "action",
+        "target": "arcade.quit",
+        "params": {
+          "session_id": "arc-2d25c3531c0e7aa26885ab42",
+          "title_id": "space-game"
+        },
+        "request_id": "tv-1797650112728-f827a5a42a91"
+      },
+      {
+        "schema": "canvas.mu_surface.intent@1",
+        "contract_version": 1,
+        "project_id": "canvas-tv-spores",
+        "page_id": "spores",
+        "page_key": "fpl/canvas/tv/spores",
+        "action": "action",
+        "target": "spore.open",
+        "params": {
+          "spore_id": "dev.fungos.mycelium",
+          "workspace": "mycelium"
+        },
+        "request_id": "tv-1797650112894-fdcdeb053090b"
+      },
+      {
+        "schema": "canvas.mu_surface.intent@1",
+        "contract_version": 1,
+        "project_id": "canvas-tv-spores",
+        "page_id": "spores",
+        "page_key": "fpl/canvas/tv/spores",
+        "action": "action",
+        "target": "back",
+        "params": {},
+        "request_id": "tv-1797650113218-1bd3cbf1086e18"
+      }
+    ],
+    "handoffs": [
+      {
+        "package": "com.limelight",
+        "activity": "com.limelight.PcView",
+        "state": "launched",
+        "title_id": "space-game",
+        "mode": "arcade.play"
+      },
+      {
+        "package": "com.limelight",
+        "activity": "com.limelight.PcView",
+        "state": "launched",
+        "title_id": "space-game",
+        "mode": "arcade.reconnect"
+      }
+    ],
+    "switches": []
+  },
+  "screenshots": [
+    {
+      "file": "tv-spores-desktop-1920.png",
+      "sha256": "3f499f08402a2abece3b165a8f2989675d049c4050d133581977b985c29526d6"
+    },
+    {
+      "file": "tv-spores-ready-handoff-1920.png",
+      "sha256": "470056700c279bf440f0f86b5f0d33096c22ec2b1144b3c86e316935381d21ac"
+    },
+    {
+      "file": "tv-spores-ready-filter-1920.png",
+      "sha256": "fc3392b35a7949b701e11af18375c97b5f76229586a77a6490247a2857221fb3"
+    },
+    {
+      "file": "tv-spores-empty-filter-1920.png",
+      "sha256": "fd5637d2f529e6d3a04b38f22515c221e12031569e6a2e18f0a1e90ddb9db41c"
+    }
+  ]
+}

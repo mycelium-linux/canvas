@@ -1,0 +1,9 @@
+Installed physical FireTV APK (read-only adb, no install/update/no input):
+package: dev.fpl.canvas.tv
+versionName: 0.1.90-compositor
+versionCode: 91
+minSdk/targetSdk: 24/28
+base.apk SHA-256: pull checksum computed below
+MuSurfaceHost present in classes.dex (remote Mu document/program WebView host, parseDpad Arrow keys, CanvasMuBridge.postIntent)
+MuSurfaceHost callback currently calls nativeMuSurfaceIntent and only logs/showReceipt; no spore.open / Arcade session API / Moonlight action dispatcher
+assets/canvas-menu.json has no Spores entry; workspaces imported separately in app data

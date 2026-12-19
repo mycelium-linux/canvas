@@ -114,6 +114,7 @@ public final class TvActivity extends Activity {
     private final java.util.Map<String, View> panelCache = new java.util.HashMap<>();
     private String renderedWorkspace = "";
     private int renderedPage = -1;
+    private String previousWorkspaceBeforeSpores = "home";
     private void clearPanelCache() {
         for (View panel : panelCache.values()) {
             panel.animate().cancel();
@@ -1758,6 +1759,84 @@ public final class TvActivity extends Activity {
             return true;
         });
     }
+    private JSONObject handleTvSporeIntent(String raw) throws Exception {
+        JSONObject intent = new JSONObject(raw);
+        JSONObject receipt = new JSONObject();
+        if (!"canvas.mu_surface.intent@1".equals(intent.optString("schema"))
+            || intent.optInt("contract_version", 0) != 1
+            || !"canvas-tv-spores".equals(intent.optString("project_id"))
+            || !"spores".equals(intent.optString("page_id"))
+            || !"fpl/canvas/tv/spores".equals(intent.optString("page_key"))
+            || !"action".equals(intent.optString("action"))) {
+            receipt.put("accepted", false); receipt.put("error", "invalid selector intent identity"); return receipt;
+        }
+        String target = intent.optString("target", "");
+        JSONObject params = intent.optJSONObject("params") == null ? new JSONObject() : intent.optJSONObject("params");
+        if (!java.util.Arrays.asList("back","spore.open","arcade.play","arcade.reconnect","arcade.quit").contains(target)) {
+            receipt.put("accepted", false); receipt.put("error", "action is not allowed by TV selector ACL"); return receipt;
+        }
+        if (params.length() > 4) { receipt.put("accepted", false); receipt.put("error", "too many params"); return receipt; }
+        receipt.put("accepted", true); receipt.put("action", "action"); receipt.put("target", target);
+        if ("back".equals(target)) {
+            String back = previousWorkspaceBeforeSpores == null || previousWorkspaceBeforeSpores.isEmpty() ? "home" : previousWorkspaceBeforeSpores;
+            String error = nativeSelectWorkspace(back);
+            if (error != null && !error.isEmpty()) throw new IllegalStateException(error);
+            lastProjection = ""; refreshWorkspace();
+            receipt.put("message", "Returned to Canvas · " + back);
+            return receipt;
+        }
+        if ("spore.open".equals(target)) {
+            String sporeId = params.optString("spore_id", "");
+            if (sporeId.isEmpty() || sporeId.length() > 128) throw new IllegalArgumentException("missing spore id");
+            JSONObject registry = new JSONObject(OverlayTls.fetch("https://hysteresis.myc/tv-spores/registry", getFilesDir()));
+            JSONArray spores = registry.optJSONArray("spores");
+            JSONObject chosen = null;
+            if (spores != null) for (int i = 0; i < spores.length(); i++) {
+                JSONObject item = spores.getJSONObject(i);
+                if (sporeId.equals(item.optString("id"))) { chosen = item; break; }
+            }
+            if (chosen == null) throw new IllegalArgumentException("spore is not in the canonical registry");
+            if (!chosen.optBoolean("authorized", false) || !chosen.optBoolean("installed", false)) throw new IllegalArgumentException("spore is not installed/authorized");
+            String workspace = chosen.optString("workspace", "");
+            if (workspace.isEmpty() || workspace.length() > 128) throw new IllegalArgumentException("spore has no Canvas workspace");
+            if (!"spores".equals(currentWorkspaceId)) previousWorkspaceBeforeSpores = currentWorkspaceId;
+            String error = nativeSelectWorkspace(workspace);
+            if (error != null && !error.isEmpty()) throw new IllegalStateException(error);
+            lastProjection = ""; refreshWorkspace();
+            receipt.put("message", "Opened spore · " + chosen.optString("name", sporeId));
+            return receipt;
+        }
+        if ("arcade.play".equals(target) || "arcade.reconnect".equals(target)) {
+            String titleId = params.optString("title_id", "");
+            if (titleId.isEmpty() || titleId.length() > 128) throw new IllegalArgumentException("missing title_id");
+            JSONObject body = new JSONObject(); body.put("title_id", titleId);
+            JSONObject reply = new JSONObject(OverlayTls.postJson("https://arcade.myc/api/arcade/session/play", body.toString(), getFilesDir()));
+            if (!reply.optBoolean("ok", false)) throw new IllegalStateException(reply.optString("action", "Arcade Play rejected"));
+            JSONObject session = reply.optJSONObject("session");
+            receipt.put("session", session == null ? JSONObject.NULL : session);
+            String pkg = "com.limelight", activity = "com.limelight.PcView";
+            Intent handoff = new Intent().setComponent(new android.content.ComponentName(pkg, activity));
+            if (handoff.resolveActivity(getPackageManager()) == null) handoff = getPackageManager().getLaunchIntentForPackage(pkg);
+            if (handoff == null) throw new IllegalStateException("Moonlight client is not installed");
+            handoff.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(handoff);
+            JSONObject h = new JSONObject(); h.put("package", pkg); h.put("state", "launched"); h.put("title_id", titleId);
+            receipt.put("handoff", h);
+            return receipt;
+        }
+        if ("arcade.quit".equals(target)) {
+            String sid = params.optString("session_id", "");
+            if (sid.isEmpty() || sid.length() > 128) throw new IllegalArgumentException("missing session_id");
+            JSONObject body = new JSONObject(); body.put("session_id", sid);
+            JSONObject reply = new JSONObject(OverlayTls.postJson("https://arcade.myc/api/arcade/session/quit", body.toString(), getFilesDir()));
+            JSONObject session = reply.optJSONObject("session");
+            receipt.put("session", session == null ? JSONObject.NULL : session);
+            receipt.put("message", reply.optBoolean("ok", false) ? "Session quit · verified cleanup" : "Quit pending cleanup");
+            return receipt;
+        }
+        receipt.put("accepted", false); receipt.put("error", "unsupported action");
+        return receipt;
+    }
     private JSONObject arcadeAssetJson(String name, int max) throws Exception {
         try (java.io.InputStream input = getAssets().open(name)) {
             java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
@@ -1816,6 +1895,10 @@ public final class TvActivity extends Activity {
                 try { renderWorkspaceMenu(projection); }
                 catch(Exception error) { showStatus("Menu failed: "+error.getMessage()); }
             } else {
+                if (!project.equals(currentWorkspaceId)) {
+                    if ("spores".equals(project)) previousWorkspaceBeforeSpores = currentWorkspaceId.isEmpty() ? "home" : currentWorkspaceId;
+                    else if (!"spores".equals(currentWorkspaceId)) previousWorkspaceBeforeSpores = currentWorkspaceId;
+                }
                 String error=nativeSelectWorkspace(project);
                 if(error == null || !error.isEmpty()) showStatus("Switch failed: "+error);
                 else { lastProjection=""; refreshWorkspace(); }
@@ -2091,8 +2174,16 @@ public final class TvActivity extends Activity {
                     final JSONObject muContent = content;
                     muHost = new MuSurfaceHost(this, muContent, palette, intentRaw -> {
                         try {
-                            JSONObject result = new JSONObject(nativeMuSurfaceIntent(intentRaw));
-                            if (muHost != null) muHost.showReceipt(result);
+                            JSONObject result;
+                            if ("spores".equals(currentWorkspaceId) || "canvas-tv-spores".equals(new JSONObject(intentRaw).optString("project_id", ""))) {
+                                result = handleTvSporeIntent(intentRaw);
+                            } else {
+                                result = new JSONObject(nativeMuSurfaceIntent(intentRaw));
+                            }
+                            if (muHost != null) {
+                                muHost.showReceipt(result);
+                                muHost.applyTvReceipt(result);
+                            }
                             android.util.Log.i("CanvasMu", "intent " + result.toString());
                         } catch (Exception error) {
                             android.util.Log.e("CanvasMu", "intent failed", error);
@@ -2100,7 +2191,7 @@ public final class TvActivity extends Activity {
                                 JSONObject failure = new JSONObject();
                                 failure.put("accepted", false);
                                 failure.put("error", String.valueOf(error.getMessage()));
-                                if (muHost != null) muHost.showReceipt(failure);
+                                if (muHost != null) { muHost.showReceipt(failure); muHost.applyTvReceipt(failure); }
                             } catch (Exception ignored) {}
                         }
                     });

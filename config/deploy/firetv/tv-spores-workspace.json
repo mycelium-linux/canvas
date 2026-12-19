@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "request_id": "tv-spores-install",
+  "expected_revision": 1,
+  "command": {
+    "command": "install",
+    "selected": "spores",
+    "catalog": {
+      "schema_version": 1,
+      "projects": [
+        {
+          "id": "spores",
+          "name": "Spores",
+          "theme": {
+            "source": "coherence",
+            "mode": "dark",
+            "accent": "info"
+          },
+          "resources": []
+        }
+      ]
+    },
+    "documents": [
+      {
+        "schema_version": 1,
+        "id": "tv-spores",
+        "project_id": "spores",
+        "revision": 1,
+        "theme": {
+          "source": "project"
+        },
+        "chrome": {
+          "title": "focused",
+          "canvas_padding": 18,
+          "surface_gap": 0
+        },
+        "surfaces": [
+          {
+            "id": "tv-spores-selector",
+            "title": "Spores & Games",
+            "content": {
+              "kind": "mu_surface",
+              "origin": "https://hysteresis.myc/tv-spores",
+              "project_id": "canvas-tv-spores",
+              "page_id": "spores",
+              "page_key": "fpl/canvas/tv/spores"
+            }
+          }
+        ],
+        "layout": {
+          "kind": "surface",
+          "surface_id": "tv-spores-selector"
+        }
+      }
+    ]
+  }
+}

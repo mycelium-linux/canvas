@@ -44,7 +44,15 @@ final class OverlayTls {
 
     private OverlayTls() {}
 
+    static String postJson(String url, String body, File files) throws Exception {
+        return exchange("POST", url, body, files);
+    }
+
     static String fetch(String url, File files) throws Exception {
+        return exchange("GET", url, null, files);
+    }
+
+    private static String exchange(String method, String url, String body, File files) throws Exception {
         URI uri = new URI(url);
         if (!"https".equalsIgnoreCase(uri.getScheme())) {
             throw new IllegalArgumentException("overlay fetch requires https");
@@ -63,9 +71,9 @@ final class OverlayTls {
         Exception last = null;
         for (InetAddress address : addresses) {
             try {
-                String body = get(address, port, host, path, files);
-                Log.i(TAG, "GET " + url + " via " + address.getHostAddress() + " bytes=" + body.length());
-                return body;
+                String response = request(address, port, host, path, files, method, body);
+                Log.i(TAG, method + " " + url + " via " + address.getHostAddress() + " bytes=" + response.length());
+                return response;
             } catch (Exception error) {
                 last = error;
             }
@@ -224,7 +232,7 @@ final class OverlayTls {
         return context;
     }
 
-    private static String get(InetAddress address, int port, String host, String path, File files) throws Exception {
+    private static String request(InetAddress address, int port, String host, String path, File files, String method, String body) throws Exception {
         SSLContext context = sslContext(files, host);
         SSLSocket socket = (SSLSocket) context.getSocketFactory().createSocket();
         try {
@@ -234,14 +242,18 @@ final class OverlayTls {
             socket.setSSLParameters(params);
             socket.setSoTimeout(8000);
             socket.startHandshake();
-            String request = "GET " + path + " HTTP/1.1\r\n"
+            byte[] bodyBytes = body == null ? new byte[0] : body.getBytes(StandardCharsets.UTF_8);
+            String request = method + " " + path + " HTTP/1.1\r\n"
                 + "Host: " + host + "\r\n"
                 + "User-Agent: CanvasMu/1\r\n"
                 + "Accept: text/html,application/javascript,text/plain,application/json\r\n"
                 + "Accept-Encoding: identity\r\n"
+                + (body == null ? "" : "Content-Type: application/json\r\nContent-Length: " + bodyBytes.length + "\r\n")
                 + "Connection: close\r\n\r\n";
-            socket.getOutputStream().write(request.getBytes("US-ASCII"));
-            socket.getOutputStream().flush();
+            java.io.OutputStream out = socket.getOutputStream();
+            out.write(request.getBytes("US-ASCII"));
+            if (body != null) out.write(bodyBytes);
+            out.flush();
             ByteArrayOutputStream raw = new ByteArrayOutputStream();
             byte[] buffer = new byte[4096];
             int count;
@@ -263,9 +275,9 @@ final class OverlayTls {
             int code = statusParts.length > 1 ? Integer.parseInt(statusParts[1]) : 0;
             if (code != 200) throw new IllegalStateException("HTTP " + code + " from " + host + path);
             boolean chunked = head.toLowerCase(Locale.ROOT).contains("transfer-encoding: chunked");
-            byte[] bodyBytes = Arrays.copyOfRange(data, split + 4, data.length);
-            if (chunked) bodyBytes = decodeChunked(bodyBytes);
-            return new String(bodyBytes, StandardCharsets.UTF_8);
+            byte[] responseBytes = Arrays.copyOfRange(data, split + 4, data.length);
+            if (chunked) responseBytes = decodeChunked(responseBytes);
+            return new String(responseBytes, StandardCharsets.UTF_8);
         } finally {
             try { socket.close(); } catch (Exception ignored) {}
         }

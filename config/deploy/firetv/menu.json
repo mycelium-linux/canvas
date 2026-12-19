@@ -14,6 +14,10 @@
   ],
   "items": [
     {
+      "label": "Spores",
+      "project_id": "spores"
+    },
+    {
       "label": "Home",
       "project_id": "resume"
     },
