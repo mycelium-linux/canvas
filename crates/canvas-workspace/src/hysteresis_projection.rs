@@ -1153,8 +1153,8 @@ mod tests {
         .unwrap();
         assert_eq!(document.id, "mycelium");
         assert_eq!(document.project_id, "mycelium");
-        assert_eq!(document.pages.len(), 5);
-        assert_eq!(document.surfaces.len(), 23);
+        assert_eq!(document.pages.len(), 6);
+        assert_eq!(document.surfaces.len(), 27);
         let mut kinds = BTreeSet::new();
         for surface in &document.surfaces {
             let SurfaceContent::Widget { spec } = &surface.content else {
@@ -1166,6 +1166,10 @@ mod tests {
                 WidgetKind::RichCard { .. } => "rich_card",
                 WidgetKind::TimeSeries { .. } => "time_series",
                 WidgetKind::RankedBar { .. } => "ranked_bar",
+                WidgetKind::MetricBoard { .. } => "metric_board",
+                WidgetKind::SpanTimeline { .. } => "span_timeline",
+                WidgetKind::StateTimeline { .. } => "state_timeline",
+                WidgetKind::NetworkTopology { .. } => "network_topology",
                 _ => "other",
             });
         }
@@ -1175,6 +1179,10 @@ mod tests {
             "rich_card",
             "time_series",
             "ranked_bar",
+            "metric_board",
+            "span_timeline",
+            "state_timeline",
+            "network_topology",
         ] {
             assert!(kinds.contains(expected), "missing {expected}: {kinds:?}");
         }

@@ -143,10 +143,11 @@ pub struct Endpoint {
             std::time::Instant,
         ),
     >,
-    mu_surface_state: Option<crate::mu_surface::MuSurfaceState>,
-    mu_surface_last: Option<crate::mu_surface::MuSurfaceEnvelope>,
-    mu_surface_allowed: std::collections::BTreeSet<String>,
-    mu_surface_intent: Option<serde_json::Value>,
+    mu_surface_states: std::collections::BTreeMap<(String, String), crate::mu_surface::MuSurfaceState>,
+    mu_surface_last: std::collections::BTreeMap<(String, String), crate::mu_surface::MuSurfaceEnvelope>,
+    mu_surface_allowed: std::collections::BTreeMap<(String, String), std::collections::BTreeSet<String>>,
+    mu_surface_intent: std::collections::BTreeMap<(String, String), serde_json::Value>,
+    mu_surface_last_key: Option<(String, String)>,
 }
 
 impl Endpoint {
@@ -159,10 +160,11 @@ impl Endpoint {
             session: None,
             sessions: SessionRegistry::default(),
             frames: Default::default(),
-            mu_surface_state: None,
-            mu_surface_last: None,
+            mu_surface_states: Default::default(),
+            mu_surface_last: Default::default(),
             mu_surface_allowed: Default::default(),
-            mu_surface_intent: None,
+            mu_surface_intent: Default::default(),
+            mu_surface_last_key: None,
         }
     }
 
@@ -182,17 +184,33 @@ impl Endpoint {
         snapshot["header"] = self
             .surface_snapshot(HEADER_SURFACE_ID)
             .unwrap_or(serde_json::Value::Null);
-        snapshot["mu_surface"] = match (&self.mu_surface_last, &self.mu_surface_state) {
-            (Some(envelope), Some(state)) => serde_json::json!({
+        let page_surface = |key: &(String, String)| -> Option<serde_json::Value> {
+            let envelope = self.mu_surface_last.get(key)?;
+            let state = self.mu_surface_states.get(key)?;
+            Some(serde_json::json!({
+                "project_id": key.0,
+                "page_id": key.1,
+                "page_key": envelope.page_key,
                 "envelope": envelope,
                 "snapshot": state.snapshot_envelope(),
                 "revision": state.revision(),
                 "freshness": state.freshness(),
-                "allowed_actions": self.mu_surface_allowed,
-                "intent": self.mu_surface_intent,
-            }),
-            _ => serde_json::Value::Null,
+                "allowed_actions": self.mu_surface_allowed.get(key),
+                "intent": self.mu_surface_intent.get(key),
+            }))
         };
+        snapshot["mu_surface"] = self
+            .mu_surface_last_key
+            .as_ref()
+            .and_then(page_surface)
+            .unwrap_or(serde_json::Value::Null);
+        let mut pages = serde_json::Map::new();
+        for key in self.mu_surface_states.keys() {
+            if let Some(value) = page_surface(key) {
+                pages.insert(key.1.clone(), value);
+            }
+        }
+        snapshot["mu_surface_pages"] = serde_json::Value::Object(pages);
         if let Some(surfaces) = snapshot["document"]["surfaces"].as_array_mut() {
             for surface in surfaces {
                 if surface["content"]["spec"]["kind"] != "status_list" {
@@ -223,8 +241,12 @@ impl Endpoint {
     pub fn mu_surface_intent(&mut self, raw: &str) -> Result<serde_json::Value, String> {
         let intent: crate::mu_surface::MuSurfaceIntent =
             serde_json::from_str(raw).map_err(|error| format!("Invalid Mu intent JSON: {error}"))?;
-        let receipt = match self.mu_surface_state.as_ref() {
-            Some(state) => match state.authorize_intent(&intent, &self.mu_surface_allowed) {
+        let key = (intent.project_id.clone(), intent.page_id.clone());
+        let receipt = match (
+            self.mu_surface_states.get(&key),
+            self.mu_surface_allowed.get(&key),
+        ) {
+            (Some(state), Some(allowed)) => match state.authorize_intent(&intent, allowed) {
                 Ok(()) => serde_json::json!({
                     "accepted": true,
                     "action": intent.action,
@@ -240,15 +262,15 @@ impl Endpoint {
                     "request_id": intent.request_id,
                 }),
             },
-            None => serde_json::json!({
+            _ => serde_json::json!({
                 "accepted": false,
-                "error": "No Mu surface revision published",
+                "error": "No Mu surface revision published for this page",
                 "action": intent.action,
                 "target": intent.target,
                 "request_id": intent.request_id,
             }),
         };
-        self.mu_surface_intent = Some(receipt.clone());
+        self.mu_surface_intent.insert(key, receipt.clone());
         Ok(receipt)
     }
 
@@ -538,7 +560,8 @@ impl Endpoint {
                 if allowed_actions.len() > 64 {
                     return Err("Mu surface ACL has too many actions".into());
                 }
-                if let Some(state) = self.mu_surface_state.as_mut() {
+                let key = (envelope.project_id.clone(), envelope.page_id.clone());
+                if let Some(state) = self.mu_surface_states.get_mut(&key) {
                     let _outcome = state.apply(envelope.clone())?;
                 } else {
                     if envelope.delivery != crate::mu_surface::MuDelivery::Snapshot {
@@ -550,11 +573,13 @@ impl Endpoint {
                         &envelope.page_key,
                     )?;
                     let _outcome = state.apply(envelope.clone())?;
-                    self.mu_surface_state = Some(state);
+                    self.mu_surface_states.insert(key.clone(), state);
                 }
-                self.mu_surface_last = Some(envelope);
-                self.mu_surface_allowed = allowed_actions.into_iter().collect();
-                self.mu_surface_intent = None;
+                self.mu_surface_last.insert(key.clone(), envelope);
+                self.mu_surface_allowed
+                    .insert(key.clone(), allowed_actions.into_iter().collect());
+                self.mu_surface_intent.remove(&key);
+                self.mu_surface_last_key = Some(key);
                 return Ok(serde_json::json!({"accepted": true}));
             }
             Command::SessionLaunch { request } => {

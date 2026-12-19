@@ -124,6 +124,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let text_mode = !raw.trim_start().starts_with('{');
+    if text_mode {
+        let first = raw.split_whitespace().next().unwrap_or_default();
+        if matches!(first, "page" | "tile" | "background") {
+            return compositor_command(&serial, raw.trim());
+        }
+    }
     let mut request: Request = if text_mode {
         let all_words: Vec<&str> = raw.split_whitespace().collect();
         let (words, activate) = if all_words.last() == Some(&"--no-activate") {
@@ -207,7 +213,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 _ => return Err(
-                    "Use inspect, doc, workspace list/read/switch/install, hysteresis PATH [--no-activate], mu-surface push PATH, session list/launch/attach/detach, or presentation JSON"
+                    "Use inspect, doc, page next|prev|N, tile hide ID / tile place ID X Y W H, background SHADER SPEED, workspace list/read/switch/install, hysteresis PATH [--no-activate], mu-surface push PATH, session list/launch/attach/detach, or presentation JSON"
                         .into(),
                 ),
             };
@@ -245,11 +251,202 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?;
         request.expected_revision = observed["revision"].as_u64();
     }
-    let receipt = exchange(port, &token, &request)?;
+    let mut receipt = exchange(port, &token, &request)?;
+    if receipt["ok"] != true
+        && text_mode
+        && receipt["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("Stale or missing endpoint revision"))
+        && matches!(
+            request.command,
+            PresentationCommand::Install { .. }
+                | PresentationCommand::WorkspaceImport { .. }
+                | PresentationCommand::WorkspaceSwitch { .. }
+                | PresentationCommand::MuSurfacePublish { .. }
+                | PresentationCommand::SessionLaunch { .. }
+                | PresentationCommand::SessionAttach { .. }
+                | PresentationCommand::SessionDetach { .. }
+        )
+    {
+        let observed = exchange(
+            port,
+            &token,
+            &Request {
+                schema_version: 1,
+                request_id: "tvctl-observe-retry".into(),
+                expected_revision: None,
+                command: PresentationCommand::Inspect,
+            },
+        )?;
+        request.expected_revision = observed["revision"].as_u64();
+        receipt = exchange(port, &token, &request)?;
+    }
     println!("{}", serde_json::to_string(&receipt)?);
     drop(guard);
     if receipt["ok"] != true {
         return Err("TV rejected presentation request".into());
+    }
+    Ok(())
+}
+
+fn compositor_command(
+    serial: &str,
+    line: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use canvas_workspace::endpoint::{Command as PresentationCommand, Request};
+    use canvas_workspace::{Background, Layout, PatchOperation, Placement, WorkspaceDocument, WorkspacePatch};
+    let (port, token, guard) = connect(serial)?;
+    let observed = exchange(
+        port,
+        &token,
+        &Request {
+            schema_version: 1,
+            request_id: "tvctl-inspect".into(),
+            expected_revision: None,
+            command: PresentationCommand::Inspect,
+        },
+    )?;
+    if observed["ok"] != true {
+        return Err(format!("TV inspect failed: {}", observed["error"]).into());
+    }
+    let expected_revision = observed["revision"].as_u64().ok_or("Missing target revision")?;
+    let document: WorkspaceDocument =
+        serde_json::from_value(observed["data"]["document"].clone())?;
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let request = match words.as_slice() {
+        ["page", target] => {
+            let count = document.page_count();
+            let index = if *target == "next" {
+                (document.active_page_index() + 1) % count
+            } else if *target == "prev" {
+                (document.active_page_index() + count - 1) % count
+            } else {
+                target.parse::<usize>().map_err(|_| "page expects next, prev, or an index")?
+            };
+            if index >= count {
+                return Err(format!("page {index} is out of range (0..{})", count - 1).into());
+            }
+            Request {
+                schema_version: 1,
+                request_id: "tvctl-page".into(),
+                expected_revision: Some(expected_revision),
+                command: PresentationCommand::WorkspacePage { index },
+            }
+        }
+        ["tile", "hide", surface_id] => {
+            let page = document.active_page_index();
+            let Layout::Canvas { mut placements } = document.active_layout().clone() else {
+                return Err("tile hide requires a Canvas layout on the active page".into());
+            };
+            let before = placements.len();
+            placements.retain(|placement| placement.surface_id != *surface_id);
+            if placements.len() == before {
+                return Err(format!("tile {surface_id} is not placed on active page {page}").into());
+            }
+            let patch = WorkspacePatch {
+                schema_version: 1,
+                workspace_id: document.id.clone(),
+                base_revision: document.revision,
+                revision: document.revision.checked_add(1).ok_or("document revision overflow")?,
+                operations: vec![PatchOperation::SetPageLayout {
+                    page,
+                    layout: Layout::Canvas { placements },
+                }],
+            };
+            Request {
+                schema_version: 1,
+                request_id: "tvctl-tile-hide".into(),
+                expected_revision: Some(expected_revision),
+                command: PresentationCommand::ApplyPatch { patch },
+            }
+        }
+        ["tile", "place", surface_id, x, y, w, h] => {
+            if !document.surfaces.iter().any(|surface| surface.id == *surface_id) {
+                return Err(format!("tile {surface_id} is not a surface in this workspace").into());
+            }
+            let rect = |value: &str, name: &str| -> Result<f32, Box<dyn std::error::Error>> {
+                let parsed: f32 = value.parse().map_err(|_| format!("invalid {name}"))?;
+                if !parsed.is_finite() {
+                    return Err(format!("invalid {name}").into());
+                }
+                Ok(parsed)
+            };
+            let bounds = canvas_core::workspace_layout::NormalizedRect {
+                x: rect(x, "x")?,
+                y: rect(y, "y")?,
+                width: rect(w, "width")?,
+                height: rect(h, "height")?,
+            };
+            let page = document.active_page_index();
+            let mut layout = document.active_layout().clone();
+            if !matches!(layout, Layout::Canvas { .. }) {
+                layout = Layout::Canvas { placements: Vec::new() };
+            }
+            let Layout::Canvas { mut placements } = layout else { unreachable!() };
+            if let Some(existing) = placements
+                .iter_mut()
+                .find(|placement| placement.surface_id == *surface_id)
+            {
+                existing.bounds = bounds;
+            } else {
+                placements.push(Placement {
+                    surface_id: (*surface_id).into(),
+                    bounds,
+                    layer: 0,
+                });
+            }
+            let patch = WorkspacePatch {
+                schema_version: 1,
+                workspace_id: document.id.clone(),
+                base_revision: document.revision,
+                revision: document.revision.checked_add(1).ok_or("document revision overflow")?,
+                operations: vec![PatchOperation::SetPageLayout {
+                    page,
+                    layout: Layout::Canvas { placements },
+                }],
+            };
+            Request {
+                schema_version: 1,
+                request_id: "tvctl-tile-place".into(),
+                expected_revision: Some(expected_revision),
+                command: PresentationCommand::ApplyPatch { patch },
+            }
+        }
+        ["background", shader, speed] => {
+            let shader_id: canvas_workspace::BackgroundShader =
+                serde_json::from_value(serde_json::Value::String((*shader).into()))?;
+            let speed: f32 = speed.parse().map_err(|_| "invalid background speed")?;
+            if !speed.is_finite() || !(0.0..=4.0).contains(&speed) {
+                return Err("background speed must be 0..=4".into());
+            }
+            let patch = WorkspacePatch {
+                schema_version: 1,
+                workspace_id: document.id.clone(),
+                base_revision: document.revision,
+                revision: document.revision.checked_add(1).ok_or("document revision overflow")?,
+                operations: vec![PatchOperation::SetBackground {
+                    background: Background::Shader { shader_id, speed },
+                }],
+            };
+            Request {
+                schema_version: 1,
+                request_id: "tvctl-background".into(),
+                expected_revision: Some(expected_revision),
+                command: PresentationCommand::ApplyPatch { patch },
+            }
+        }
+        _ => {
+            return Err(
+                "usage: page next|prev|INDEX | tile hide SURFACE | tile place SURFACE X Y W H | background SHADER SPEED"
+                    .into(),
+            )
+        }
+    };
+    let receipt = exchange(port, &token, &request)?;
+    println!("{}", serde_json::to_string(&receipt)?);
+    drop(guard);
+    if receipt["ok"] != true {
+        return Err("TV rejected compositor command".into());
     }
     Ok(())
 }

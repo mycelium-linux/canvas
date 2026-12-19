@@ -114,6 +114,10 @@ public final class TvActivity extends Activity {
     private final java.util.Map<String, View> panelCache = new java.util.HashMap<>();
     private String renderedWorkspace = "";
     private int renderedPage = -1;
+    private void disposeMuWidgets() {
+        for (MuWidgetHost host : muWidgetHosts) host.dispose();
+        muWidgetHosts.clear();
+    }
     private void clearPanelCache() {
         for (View panel : panelCache.values()) {
             panel.animate().cancel();
@@ -205,6 +209,7 @@ public final class TvActivity extends Activity {
     private final java.util.HashMap<String, StatusListView> statusLists = new java.util.HashMap<>();
     private final java.util.HashMap<String, RichCardView> richCards = new java.util.HashMap<>();
     private MuSurfaceHost muHost;
+    private final ArrayList<MuWidgetHost> muWidgetHosts = new ArrayList<>();
     private TextView legacyBadge;
     private final ThreadPoolExecutor pdfJobs = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS,
         new ArrayBlockingQueue<Runnable>(8));
@@ -806,6 +811,7 @@ public final class TvActivity extends Activity {
         if(cachedLibraryScreen!=null)cachedLibraryScreen.dispose();
         if (background != null) background.dispose();
         if (muHost != null) { muHost.dispose(); muHost = null; }
+        disposeMuWidgets();
         for (View widget : widgets) if (widget instanceof PdfSurface) ((PdfSurface)widget).dispose();
         pdfJobs.shutdownNow();
         super.onDestroy();
@@ -1577,7 +1583,8 @@ public final class TvActivity extends Activity {
         JSONObject copy = new JSONObject(projection.toString()); copy.remove("revision");
         copy.remove("header");
         copy.remove("observer"); // Ephemeral state must never reconstruct videos/PDFs.
-        copy.remove("mu_surface"); // Typed data-in revisions update the live Mu page in place.
+        copy.remove("mu_surface"); // Typed data-in revisions update live Mu tiles in place.
+        copy.remove("mu_surface_pages");
         JSONObject document = copy.getJSONObject("document"); document.remove("revision");
         JSONArray surfaces = document.getJSONArray("surfaces");
         for (int i = 0; i < surfaces.length(); i++) stripStatusValues(surfaces.getJSONObject(i));
@@ -1592,6 +1599,7 @@ public final class TvActivity extends Activity {
         for (View widget : widgets) if(widget instanceof ConwaysView) ((ConwaysView)widget).setActive(true);
         background.setActive(true);
         if (muHost != null) muHost.resume();
+        for (MuWidgetHost host : muWidgetHosts) host.resume();
         lastProjection = "";
         lastStructure = "";
         if (workspaceMode) currentUrl = "";
@@ -1608,6 +1616,7 @@ public final class TvActivity extends Activity {
         refreshAudioControl(); // Revoke pending work before releasing the player.
         background.setActive(false);
         if (muHost != null) muHost.pause();
+        for (MuWidgetHost host : muWidgetHosts) host.pause();
         updates.removeCallbacks(refresh);
         preparedPlayer = null; audioAvailability=DecoderAudio.UNKNOWN;
         ShellChrome.audioState(muteButton,surfaceTitle,nativeIsMuted(),audioAvailability);
@@ -1662,6 +1671,10 @@ public final class TvActivity extends Activity {
             if (video.isPlaying()) video.pause(); else video.start();
             return true;
         }
+        View focusedWidget = getCurrentFocus();
+        for (MuWidgetHost host : muWidgetHosts) {
+            if (host.owns(focusedWidget) && host.dispatchKey(key, event)) return true;
+        }
         if (muHost != null && muHost.dispatchKey(key, event)) return true;
         return super.onKeyDown(key, event);
     }
@@ -1703,6 +1716,9 @@ public final class TvActivity extends Activity {
 
     private void focusWorkspaceContent() {
         closeWorkspaceMenu();
+        for (MuWidgetHost host : muWidgetHosts) {
+            if (host.getVisibility() == View.VISIBLE && host.requestFocus()) return;
+        }
         if (muHost != null && muHost.requestFocus()) return;
         for(View widget:widgets) {
             if(widget.getVisibility()!=View.VISIBLE) continue;
@@ -2012,7 +2028,8 @@ public final class TvActivity extends Activity {
                     if (card != null) card.update(surface.getJSONObject("content").getJSONObject("spec"), palette);
                 }
                 if (muHost != null) muHost.update(projection);
-                legacyBadge.setVisibility(muHost == null && projectionUsesLegacyNativeWidget(projection) ? View.VISIBLE : View.GONE);
+                for (MuWidgetHost host : muWidgetHosts) host.update(projection);
+                legacyBadge.setVisibility(muHost == null && muWidgetHosts.isEmpty() && projectionUsesLegacyNativeWidget(projection) ? View.VISIBLE : View.GONE);
                 if (legacyBadge.getVisibility() == View.VISIBLE) legacyBadge.setText("Legacy native fallback · not Mu");
                 lastProjection = raw;
                 return;
@@ -2042,6 +2059,7 @@ public final class TvActivity extends Activity {
             int page = projection.getJSONObject("document").optInt("active_page", 0);
             boolean crossfade = retainPanels && currentWorkspaceId.equals(renderedWorkspace) && page != renderedPage;
             if (muHost != null) { muHost.dispose(); muHost = null; }
+            disposeMuWidgets();
             java.util.Set<View> previousPanels = new java.util.HashSet<>(widgets);
             java.util.Set<String> desiredPanels = new java.util.HashSet<>();
             if (retainPanels) for (int i = 0; i < tiles.length(); i++) desiredPanels.add(panelKey(tiles.getJSONObject(i), palette));
@@ -2055,6 +2073,7 @@ public final class TvActivity extends Activity {
                 }
                 if (widget instanceof PdfSurface) ((PdfSurface)widget).dispose();
                 if (widget instanceof MuSurfaceHost) ((MuSurfaceHost)widget).dispose();
+                if (widget instanceof MuWidgetHost) ((MuWidgetHost)widget).dispose();
                 frame.removeView(widget);
             }
             widgets.clear();
@@ -2087,7 +2106,30 @@ public final class TvActivity extends Activity {
                     continue;
                 }
                 int beforeWidgets = widgets.size();
-                if (content.getString("kind").equals("mu_surface")) {
+                if (content.getString("kind").equals("mu_surface")
+                    && !content.optString("widget_id", "").isEmpty()) {
+                    final JSONObject muContent = content;
+                    final MuWidgetHost[] holder = new MuWidgetHost[1];
+                    holder[0] = new MuWidgetHost(this, muContent, palette, intentRaw -> {
+                        try {
+                            JSONObject result = new JSONObject(nativeMuSurfaceIntent(intentRaw));
+                            if (holder[0] != null) holder[0].showReceipt(result);
+                            android.util.Log.i("CanvasMuWidget", "intent " + result.toString());
+                        } catch (Exception error) {
+                            android.util.Log.e("CanvasMuWidget", "intent failed", error);
+                            try {
+                                JSONObject failure = new JSONObject();
+                                failure.put("accepted", false);
+                                failure.put("error", String.valueOf(error.getMessage()));
+                                if (holder[0] != null) holder[0].showReceipt(failure);
+                            } catch (Exception ignored) {}
+                        }
+                    });
+                    holder[0].update(projection);
+                    frame.addView(holder[0], geometry);
+                    widgets.add(holder[0]);
+                    muWidgetHosts.add(holder[0]);
+                } else if (content.getString("kind").equals("mu_surface")) {
                     final JSONObject muContent = content;
                     muHost = new MuSurfaceHost(this, muContent, palette, intentRaw -> {
                         try {
@@ -2178,6 +2220,17 @@ public final class TvActivity extends Activity {
                     && content.getJSONObject("spec").optString("mode", "digital").equals("analog")) {
                     AnalogClockView clock = new AnalogClockView(palette);
                     frame.addView(clock, geometry); widgets.add(clock);
+                } else if (content.getString("kind").equals("widget")
+                    && content.getJSONObject("spec").getString("kind").equals("text")) {
+                    TextView reader = new TextView(this);
+                    JSONObject spec = content.getJSONObject("spec");
+                    reader.setText(spec.optString("text", surface.getString("title")));
+                    reader.setTextSize(17);
+                    reader.setTextColor(Color.parseColor(palette.getString("text")));
+                    reader.setBackgroundColor(Color.parseColor(palette.getString("surface")));
+                    reader.setGravity(Gravity.TOP | Gravity.LEFT);
+                    reader.setPadding(20, 20, 20, 20);
+                    frame.addView(reader, geometry); widgets.add(reader);
                 } else {
                     TextView widget;
                     String kind = content.getString("kind");
@@ -2212,7 +2265,7 @@ public final class TvActivity extends Activity {
             }
             renderedWorkspace = currentWorkspaceId;
             renderedPage = page;
-            legacyBadge.setVisibility(muHost == null && projectionUsesLegacyNativeWidget(projection) ? View.VISIBLE : View.GONE);
+            legacyBadge.setVisibility(muHost == null && muWidgetHosts.isEmpty() && projectionUsesLegacyNativeWidget(projection) ? View.VISIBLE : View.GONE);
             if (legacyBadge.getVisibility() == View.VISIBLE) legacyBadge.setText("Legacy native fallback · not Mu");
             for (String id : new java.util.ArrayList<>(extraStreams.keySet())) if (!visibleExtraStreams.contains(id)) {
                 StreamTileView extra = extraStreams.remove(id); extra.dispose(); frame.removeView(extra);

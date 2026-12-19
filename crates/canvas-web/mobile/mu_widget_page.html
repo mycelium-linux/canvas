@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Canvas Mu widget tile</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent; color: #eef2f5; overflow: hidden; }
+  body { font: 17px/1.32 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+  #tile { height: 100%; width: 100%; display: flex; flex-direction: column; padding: 12px 15px 10px;
+    background: rgba(8, 13, 19, 0.66); border: 2px solid rgba(92, 225, 194, 0.42); border-radius: 14px; overflow: hidden; }
+  #tile.focused { border-color: #5ce1c2; box-shadow: 0 0 0 2px rgba(92,225,194,.22) inset; }
+  .tile-head { flex: 0 0 auto; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  .tile-title { font-size: 20px; font-weight: 700; color: #f4f7fa; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tile-meta { flex: 0 0 auto; font-size: 13px; color: #9fb0bf; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tile-kind { flex: 0 0 auto; font-size: 12px; color: #8aa0b2; margin: 3px 0 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tile-body { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+  .tile-body svg { width: 100%; height: 100%; min-height: 80px; display: block; }
+  .tile-foot { flex: 0 0 auto; font-size: 11px; color: #7f93a5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 4px; }
+  .node { display: grid; grid-template-columns: 8px minmax(0, 0.9fr) minmax(0, 1.35fr); gap: 8px; align-items: baseline; padding: 4px 0; border-bottom: 1px solid rgba(34,48,60,.8); }
+  .node:last-child { border-bottom: 0; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #71808f; margin-top: 5px; }
+  .dot.good { background: #4be3b8; }
+  .dot.warning { background: #ffd166; }
+  .dot.critical { background: #ff7c7c; }
+  .node-label { font-weight: 600; font-size: 14px; color: #e8eef4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .node-detail { color: #aab9c7; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bars { display: flex; flex-direction: column; gap: 5px; }
+  .bar-row { display: grid; grid-template-columns: minmax(64px, 0.8fr) minmax(0, 2fr) 62px; gap: 8px; align-items: center; font-size: 14px; }
+  .bar-label { color: #dce6ee; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar-track { display: block; height: 13px; background: #1a232c; border-radius: 4px; overflow: hidden; }
+  .bar-fill { display: block; height: 100%; background: #2f6fed; border-radius: 4px; }
+  .bar-value { text-align: right; color: #9fb0bf; font-variant-numeric: tabular-nums; }
+  .card-body { white-space: pre-wrap; color: #c5d2dd; font-size: 14px; line-height: 1.35; overflow: hidden; }
+  .diff-line { display: block; font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+  .diff-add { color: #7af0cf; background: rgba(20,80,60,.25); }
+  .diff-del { color: #ff9e9e; background: rgba(90,25,25,.25); }
+  .event { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 8px; padding: 3px 0; border-bottom: 1px solid rgba(34,48,60,.8); font-size: 13px; }
+  .event-time { color: #7f93a5; font-variant-numeric: tabular-nums; }
+  .kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; height: 100%; }
+  .kpi { background: rgba(18,24,32,.78); border: 1px solid rgba(42,58,70,.9); border-radius: 9px; padding: 8px 10px; overflow: hidden; }
+  .kpi-label { font-size: 12px; color: #9fb0bf; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kpi-value { font-size: 26px; font-weight: 700; color: #f4f7fa; font-variant-numeric: tabular-nums; }
+  .kpi-track { height: 7px; background: #1a232c; border-radius: 4px; overflow: hidden; margin-top: 5px; }
+  .kpi-fill { height: 100%; background: #5ce1c2; }
+  .kpi-fill.warning { background: #ffd166; }
+  .kpi-fill.critical { background: #ff7c7c; }
+  .timeline { display: flex; flex-direction: column; gap: 6px; }
+  .span-row { display: grid; grid-template-columns: 118px minmax(0, 1fr); gap: 8px; align-items: center; font-size: 13px; }
+  .span-label { color: #dce6ee; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .span-track { position: relative; height: 16px; background: #141d25; border-radius: 4px; overflow: hidden; }
+  .span-fill { position: absolute; top: 2px; height: 12px; border-radius: 3px; background: #2f6fed; }
+  .state-lane { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 8px; align-items: center; margin-bottom: 7px; }
+  .state-track { position: relative; height: 18px; background: #141d25; border-radius: 4px; overflow: hidden; }
+  .state-seg { position: absolute; top: 2px; height: 14px; border-radius: 2px; }
+  .state-good { background: #2aa885; }
+  .state-warning { background: #b8882e; }
+  .state-critical { background: #b94c4c; }
+  .state-neutral { background: #5c6c7a; }
+  .map-wrap { height: 100%; display: flex; flex-direction: column; }
+  .map-wrap svg { flex: 1 1 auto; }
+  .table-grid { display: grid; gap: 2px; font-size: 12px; }
+  .table-cell { padding: 3px 5px; background: rgba(18,24,32,.7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .table-head { color: #9fb0bf; font-weight: 600; }
+  .heat-row { display: grid; gap: 2px; margin-bottom: 2px; }
+  .heat-cell { height: 18px; border-radius: 3px; font-size: 10px; display: flex; align-items: center; justify-content: center; color: #e8eef4; overflow: hidden; }
+  .empty { color: #8aa0b2; font-size: 16px; }
+  .clock-big { font-size: 54px; font-weight: 700; font-variant-numeric: tabular-nums; color: #f4f7fa; text-align: center; margin-top: 20px; }
+  .stat-big { font-size: 52px; font-weight: 700; color: #f4f7fa; font-variant-numeric: tabular-nums; }
+  .stat-label { color: #9fb0bf; font-size: 14px; }
+</style>
+</head>
+<body>
+<div id="tile" tabindex="0">
+  <div class="tile-head"><div class="tile-title" id="title">Mu widget · waiting for revision…</div><div class="tile-meta" id="rev">rev —</div></div>
+  <div class="tile-kind" id="meta">canvas.mu_surface@1 · isolated widget tile</div>
+  <div class="tile-body" id="body"></div>
+  <div class="tile-foot" id="foot"></div>
+</div>
+<!--MU_WIDGET_PROGRAM-->
+</body>
+</html>
