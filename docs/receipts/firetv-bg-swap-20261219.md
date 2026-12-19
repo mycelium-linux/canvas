@@ -42,8 +42,8 @@ No Studio reboot. Same-key in-place install; 19 workspaces preserved.
 
 ## 4. Artifacts published to Pris VFS
 Namespace `fpl/artifacts/canvas/firetv-bg-swap-20261219/` on `pris`
-(`/home/ajmwagar/.local/share/fungos/vfs`). Full 67-file manifest at `manifest-vfs-sha.txt`
-(sha256 `ab5a76d8c11614f05202b45b7d2c37bebb4be607266fe11553c837ccb446548e`, BLAKE3 CID `blake3:dd900feabfee0911fbb8b7f6b849d9e5474edbfbd31598bb994b39ba9fa0c420`).
+(`/home/ajmwagar/.local/share/fungos/vfs`). Full 66-artifact manifest at `manifest-vfs-sha.txt`
+(sha256 `a1959ee24a0df1e05616641ae5b8f6e594d401d29908841127d81e79e9f994f0`, BLAKE3 CID `blake3:f969f1f25124b0067a54deb00cc90e9041c612f85d256221d35ce851c02906c6`).
 
 | VFS path | bytes | sha256 | BLAKE3 CID |
 | --- | ---: | --- | --- |
