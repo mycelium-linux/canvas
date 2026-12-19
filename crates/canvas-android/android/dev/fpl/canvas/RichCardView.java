@@ -13,6 +13,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** Native adapter for the shared rich_card primitive; content stays owner-authored. */
+@Deprecated
+/** LEGACY native fallback for Mu `soil.mu.rich_card.v1` / `canvas.widget.v2 rich_card`. Frozen: bugfix-only until removal gate; no new native widget types/surfaces. */
 final class RichCardView extends LinearLayout {
     private final TextView heading;
     private final TextView body;

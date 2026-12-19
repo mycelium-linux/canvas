@@ -14,6 +14,8 @@ import org.json.*;
 import java.util.concurrent.*;
 
 /** Platform paint/input adapter. Rust owns catalog admission, playback and GFX layout. */
+@Deprecated
+/** LEGACY native fallback for the retained library workspace (Mu/media gallery gap). Frozen: bugfix-only; no new native widget types/surfaces. */
 final class LibraryView extends FrameLayout {
     private static final int PAGE_SIZE=24;
     private static native String request(String origin, String action, String artist, String album, int offset);

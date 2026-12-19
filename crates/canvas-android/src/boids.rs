@@ -1,4 +1,5 @@
 //! Bounded local animation host; dynamics and line geometry belong to gfx.
+//! LEGACY native fallback (frozen, bugfix-only): FireTV legacy native boids/aquarium toy helper (Mu media gap). Frozen: bugfix-only.
 use fpl_gfx::{Primitive, Rect, Scene, ThemeRole, boids::Flock};
 
 pub const COUNT: usize = 64;

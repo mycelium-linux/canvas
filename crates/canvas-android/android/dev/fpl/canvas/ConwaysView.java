@@ -12,6 +12,8 @@ import java.io.ByteArrayInputStream;
 import org.json.JSONObject;
 
 /** Offline, pinned original Rust/WASM app. No native bridge or arbitrary URLs. */
+@Deprecated
+/** LEGACY native fallback for the conways toy kind (Mu gap; retained workspace). Frozen: bugfix-only. */
 final class ConwaysView extends FrameLayout {
     private static final String ORIGIN = "https://canvas.invalid/conways/";
     private final WebView web;

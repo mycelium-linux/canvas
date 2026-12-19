@@ -161,6 +161,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         activate,
                     }
                 }
+                ["mu-surface", "push", path] => {
+                    let input = read_bounded(path)?;
+                    let value: serde_json::Value = serde_json::from_str(&input)?;
+                    let (envelope, allowed_actions) = if let Some(envelope) = value.get("envelope") {
+                        let allowed = value
+                            .get("allowed_actions")
+                            .cloned()
+                            .unwrap_or_else(|| serde_json::json!([]));
+                        (envelope.clone(), serde_json::from_value(allowed)?)
+                    } else {
+                        (
+                            value,
+                            vec![
+                                "page.overview".to_string(),
+                                "project.open".to_string(),
+                                "widget.focus".to_string(),
+                            ],
+                        )
+                    };
+                    PresentationCommand::MuSurfacePublish {
+                        envelope: Box::new(serde_json::from_value(envelope)?),
+                        allowed_actions,
+                    }
+                }
                 ["session", "inspect"] | ["session", "list"] => {
                     PresentationCommand::SessionInspect
                 }
@@ -183,7 +207,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 _ => return Err(
-                    "Use inspect, doc, workspace list/read/switch/install, hysteresis PATH [--no-activate], session list/launch/attach/detach, or presentation JSON"
+                    "Use inspect, doc, workspace list/read/switch/install, hysteresis PATH [--no-activate], mu-surface push PATH, session list/launch/attach/detach, or presentation JSON"
                         .into(),
                 ),
             };
@@ -203,6 +227,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             PresentationCommand::Install { .. }
                 | PresentationCommand::WorkspaceImport { .. }
                 | PresentationCommand::WorkspaceSwitch { .. }
+                | PresentationCommand::MuSurfacePublish { .. }
                 | PresentationCommand::SessionLaunch { .. }
                 | PresentationCommand::SessionAttach { .. }
                 | PresentationCommand::SessionDetach { .. }

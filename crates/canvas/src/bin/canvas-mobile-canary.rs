@@ -22,6 +22,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MU_TEMPLATE: &str = include_str!("../../../canvas-web/mobile/mu_mobile.soil");
 const LIVE_JS: &str = include_str!("../../../canvas-web/mobile/live.js");
+const MU_SURFACE_HTML: &str = include_str!("../../../canvas-web/mobile/mu_surface_page.html");
+const MU_SURFACE_JS: &str = include_str!("../../../canvas-web/mobile/mu_surface_page.js");
 const VIEW_FILES: &[(&str, &str)] = &[
     ("mission_control", "mission-control.json"),
     ("desktop", "desktop.json"),
@@ -265,6 +267,8 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
     let now = now_secs();
 
     match path.as_str() {
+        "/mu-surface" => respond_html(&mut stream, 200, MU_SURFACE_HTML.to_string()),
+        "/mu-surface.js" => respond(&mut stream, 200, "application/javascript; charset=utf-8", MU_SURFACE_JS.as_bytes(), &[]),
         "/favicon.ico" => respond(&mut stream, 204, "image/x-icon", b"", &[]),
         "/health" => {
             let body = json!({"ok": true, "auth": "FPL SSO", "issuer": state.config.issuer});

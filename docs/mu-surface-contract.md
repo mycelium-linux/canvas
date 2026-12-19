@@ -1,9 +1,10 @@
 # Mu surface contract — `canvas.mu_surface@1`
 
-Status: **host-side contract implemented and tested; Wry/WebView host integration
-and live FireTV transport are not yet proven.** This document records the clean
-data-in contract and the placement/transport evidence so desktop and FireTV
-hosts can share one surface definition.
+Status: **live on the physical FireTV via the labelled direct WebView fallback
+host (Wry unavailable on FireOS API 28 armv7); document/program fetched live
+from `https://hysteresis.myc/mu-surface` over the verified overlay/anycast/mTLS
+route, typed revisions pushed through the TV endpoint, and D-pad intents
+authorized by the Rust ACL. No bundled Mu assets are packaged in the APK.**
 
 ## Ownership
 
@@ -92,19 +93,28 @@ mu_surface`).
 
 ## Surface/engine status (2026-12-18)
 
-- **Wry is the primary host decision**, but is not yet wired into the FireTV APK.
-  Code evidence: `wry 0.57.3` Android sources require the Kotlin
-  `WryActivity`/`RustWebView`/`Ipc`/`RustWebViewClient`/`RustWebChromeClient`
-  glue and AndroidX (`appcompat`, `webkit`, `activity`, `lifecycle`, `core`)
-  plus `tao`/`ndk` looper/native-activity binding. The current FireTV APK is a
-  pure-Java `android.app.Activity` packaged with `javac`/`d8`/`aapt2` and has
-  no Kotlin/AndroidX runtime; the Agora build host has no `kotlinc` or AndroidX
-  jars and no cached `wry`/`tao` crates. `loam-window`'s Wry host is desktop
-  only. Therefore Wry cannot be dropped into this armv7 API28 APK without a
-  separate Kotlin/AndroidX host build; no Wry-on-FireOS run is claimed.
-- **Direct WebView fallback** is the allowed next host only after the same
-  contract is implemented in the shell; it is not yet active on TV because the
-  live overlay/DNS transport below is not available on the device.
+- **Wry is the primary host decision**, but remains unavailable in the
+  same-key FireTV APK. Code evidence: `wry 0.57.3` Android sources require the
+  Kotlin `WryActivity`/`RustWebView`/`Ipc`/`RustWebViewClient`/
+  `RustWebChromeClient` glue and AndroidX (`appcompat`, `webkit`, `activity`,
+  `lifecycle`, `core`) plus `tao`/`ndk` looper/native-activity binding. The
+  FireTV APK is a pure-Java `android.app.Activity` packaged with
+  `javac`/`d8`/`aapt2` and has no Kotlin/AndroidX runtime; the Agora build host
+  has no `kotlinc`/AndroidX jars and no cached `wry`/`tao` crates. Therefore Wry
+  cannot be dropped into this armv7 API28 APK without a separate
+  Kotlin/AndroidX host build; no Wry-on-FireOS run is claimed.
+- **Direct WebView fallback is live on the physical FireTV API 28 armv7** in
+  `MuSurfaceHost.java` + `OverlayTls.java`, explicitly labelled
+  `Mu surface · direct WebView fallback (Wry unavailable FireOS API28 armv7)`.
+  It implements the identical `canvas.mu_surface@1` bridge contract: the Java
+  host fetches the live document and program from `https://hysteresis.myc/`
+  (`/mu-surface`, `/mu-surface.js`) over the verified userspace overlay +
+  static anycast DNS + mTLS device certificate; WebView has network loads
+  blocked and no file/ambient capability; the page receives only typed
+  host-pushed revisions and emits only typed intents through
+  `CanvasMuBridge.postIntent`, which the Rust endpoint ACL validates. Snapshot
+  and delta revisions apply in place without page reload or APK reinstall, and
+  D-pad focus intents round-trip with an accepted receipt.
 - **Blitz** verdict: existing `spikes/blitz-wasm` and `spikes/blitz-html` are
   desktop/wasm probes pinned to `blitz-html = 0.3.0-beta.2`; no Android/FireTV
   build, wgpu surface or Mu-subset parity exists. Bounded successor spike filed;
@@ -114,9 +124,10 @@ mu_surface`).
 
 | Plane | Proposed responsibility | Current proof / gap |
 | --- | --- | --- |
-| FireTV Loam (device-local) | Mu/Hysteresis presentation spore (Soil), Wry/WebView surface host, D-pad/focus/kiosk lifecycle, presence/wake, local read-model/last-good cache, offline stale interaction, bounded armv7 RAM/thermal/storage budget | **Not run**: no Loam/Soil runtime or signed presentation spore installed on TV; no FireOS Wasmtime JIT/W^X vs AOT/Pulley measurement; no offline cache implementation. |
-| Nearest gateway (Studio/Agora/Pris chosen by overlay/anycast) | Records scan/aggregation, Marbles, directors/agents, heavy Mu data prep, VFS, Frontdoor/Hysteresis origin, inference; data gravity/trust stays there | **Partial/gap**: Agora currently publishes one `hysteresis.myc` service lease (`agora-one`, loopback:8898 + tailnet:8444), not a multi-replica anycast pool; Mycelium resolver is localhost-only (`service_address: null`); Frontdoor route is local; no nearest-gateway selection or placement receipt for this spore. |
-| Placement policy | Affinity (device class/display/input), CPU/RAM/GPU/thermal, latency, data gravity, capability/trust, offline behavior, migration/failover; Pulse/Loam places and moves | **Gap**: existing Loam manifest `Placement` is only `devices`/`requires`; Mycelium authority placement selectors exist but are not declared for this presentation spore; no resource-budget or migration policy proof. |
+| FireTV Loam (device-local) | Presentation/input/live-surface cache, WebView fallback host, D-pad/focus/kiosk lifecycle, presence/wake, local last-good stale labelling | **Proven presentation/input plane on TV** with the Java host + `canvas.mu_surface@1` live page + userspace overlay member. No Loam/Soil/Wasm time runtime or signed presentation spore installed on TV; no offline cache beyond in-memory last-good + stale label; no armv7 RAM/thermal budget measurement. |
+| Nearest gateway (Studio/Agora/Pris chosen by overlay/anycast) | Records scan/aggregation, Marbles, directors/agents, heavy Mu data prep, VFS, Frontdoor/Hysteresis origin, inference; data gravity/trust stays there | **Running on gateway (Agora)**: `canvas-mobile-canary` on 127.0.0.1:8898 serves the live Mu document/program; Records/Marbles/director data prep stays off-TV; TV control endpoint accepts typed publishes. Existing single `hysteresis.myc` lease via anycast DNS + overlay; no new placement scheduler. |
+| Placement policy | Affinity (device class/display/input), CPU/RAM/GPU/thermal, latency, data gravity, capability/trust, offline behavior, migration/failover; Pulse/Loam places and moves | **Design recorded; device placement evidence limited to TV presentation/input vs gateway prep.** No Loam manifest resource-budget/migration policy proof; full offline reconnect not claimed. |
 
-No placement or offline proof is claimed until those gaps are closed and a
-placement receipt exists.
+No full placement-scheduler or offline proof is claimed until those policy gaps
+are closed; the physical TV proof is the presentation/input surface plus
+gateway data/data-in boundary.

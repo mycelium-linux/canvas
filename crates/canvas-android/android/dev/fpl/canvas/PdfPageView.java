@@ -8,6 +8,8 @@ import android.view.KeyEvent;
 import android.view.View;
 
 /** One bounded cached raster; zoom/pan never allocate or decode another page. */
+@Deprecated
+/** LEGACY native fallback for asset/PDF content kind (Mu page asset viewer gap). Frozen: bugfix-only. */
 final class PdfPageView extends View {
     private final PdfViewport viewport=new PdfViewport();
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);

@@ -10,6 +10,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 
 /** Bounded asynchronous asset decoding; geometry and identity checks are Rust-owned. */
+@Deprecated
+/** LEGACY native fallback for geo-map signal_view raster (Mu gap). Frozen: bugfix-only. */
 final class MapRasterLayer {
     private static final class Image { Bitmap bitmap; float[] vertices; int rows; }
     private static final class State {

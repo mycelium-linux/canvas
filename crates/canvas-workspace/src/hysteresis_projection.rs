@@ -1,3 +1,8 @@
+//! LEGACY native-projection fallback (frozen, bugfix-only): projects the canonical
+//! `fpl.hysteresis.workspace@1` / Soil Mu bundle into the old native Canvas
+//! widget path. New presentation belongs in Mu pages or `canvas.mu_surface@1`;
+//! remove this adapter with the native widget removal gate.
+//!
 //! Project the canonical `fpl.hysteresis.workspace@1` / Soil Mu bundle into a
 //! Canvas workspace document for the existing FireTV presentation endpoint.
 //!

@@ -878,6 +878,28 @@ pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeSelectWorkspace(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeMuSurfaceIntent(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    raw: jni::objects::JString,
+) -> jni::sys::jstring {
+    let result = env
+        .get_string(&raw)
+        .map(String::from)
+        .map_err(|_| "Cannot read Mu intent".to_string())
+        .and_then(|raw| {
+            let mut endpoint = endpoint()
+                .lock()
+                .map_err(|_| "Presentation state unavailable".to_string())?;
+            endpoint.mu_surface_intent(&raw)
+        })
+        .unwrap_or_else(|error| {
+            serde_json::json!({"accepted":false,"error":error})
+        });
+    string(&mut env, result.to_string())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeProjection(
     mut env: jni::JNIEnv,
     _class: jni::objects::JClass,

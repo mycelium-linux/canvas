@@ -13,6 +13,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** Native presentation for the shared ranked_bar widget primitive (10-foot rows). */
+@Deprecated
+/** LEGACY native fallback for Mu `soil.mu.plot.v1 bars/scatter` (ranked bars). Frozen: bugfix-only until removal gate; no new native widget types/surfaces. */
 final class RankedBarView extends View {
     private final String title;
     private final JSONArray bars;

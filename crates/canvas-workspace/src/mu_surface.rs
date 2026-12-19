@@ -186,6 +186,26 @@ impl MuSurfaceState {
         self.desynced
     }
 
+    /// Full snapshot of the retained last-good state, for a freshly loaded
+    /// page or a resync after a lost delta. `None` before any revision.
+    pub fn snapshot_envelope(&self) -> Option<MuSurfaceEnvelope> {
+        let revision = self.revision?;
+        Some(MuSurfaceEnvelope {
+            schema: ENVELOPE_SCHEMA.into(),
+            contract_version: CONTRACT_VERSION,
+            delivery: MuDelivery::Snapshot,
+            base_revision: None,
+            project_id: self.project_id.clone(),
+            page_id: self.page_id.clone(),
+            page_key: self.page_key.clone(),
+            revision,
+            source: self.source.clone(),
+            freshness: self.freshness.clone(),
+            widgets: self.widgets.values().cloned().collect(),
+            removed: Vec::new(),
+        })
+    }
+
     pub fn apply(&mut self, envelope: MuSurfaceEnvelope) -> Result<ApplyOutcome, String> {
         validate_envelope(&envelope)?;
         if envelope.project_id != self.project_id
@@ -381,6 +401,12 @@ pub fn validate_widget(widget: &MuWidget) -> Result<(), String> {
         _ => return Err("Unsupported Mu widget contract".into()),
     }
     Ok(())
+}
+
+/// Actions accepted in a surface ACL must be bounded identifiers; arbitrary
+/// prose or URLs never enter the action allowlist.
+pub fn validate_allowed_action(value: &str) -> Result<(), String> {
+    bounded_token(value, "allowed action")
 }
 
 pub fn validate_intent(intent: &MuSurfaceIntent) -> Result<(), String> {

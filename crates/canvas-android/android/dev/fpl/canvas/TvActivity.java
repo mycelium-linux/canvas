@@ -73,6 +73,7 @@ public final class TvActivity extends Activity {
     private static native String nativeStartControl(String directory);
     private static native String nativeRegisterDecodeProfile(String profile);
     private static native String nativeProjection(int width, int height, int shellHeight);
+    private static native String nativeMuSurfaceIntent(String raw);
     private static native String nativeSelectWorkspace(String project);
     private static native String nativeSelectPage(int index);
     private static native String nativePdfAsset(String asset);
@@ -203,6 +204,8 @@ public final class TvActivity extends Activity {
     private final ArrayList<View> widgets = new ArrayList<>();
     private final java.util.HashMap<String, StatusListView> statusLists = new java.util.HashMap<>();
     private final java.util.HashMap<String, RichCardView> richCards = new java.util.HashMap<>();
+    private MuSurfaceHost muHost;
+    private TextView legacyBadge;
     private final ThreadPoolExecutor pdfJobs = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS,
         new ArrayBlockingQueue<Runnable>(8));
 
@@ -498,6 +501,8 @@ public final class TvActivity extends Activity {
 
     /** Paints canonical gfx primitives; no duplicate clock geometry in Java. */
     /** Local, bounded Rust flock rendered with hardware-accelerated UI strokes. */
+    @Deprecated
+    /** LEGACY native fallback for toy widget kinds boids/aquarium (non-Mu media toy). Frozen: bugfix-only. */
     private final class BoidsView extends View {
         private final String footnote;
         private final android.text.TextPaint noteInk = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -575,6 +580,8 @@ public final class TvActivity extends Activity {
         }
     }
 
+    @Deprecated
+    /** LEGACY native fallback for widget kind clock (Mu gap). Frozen: bugfix-only. */
     private final class AnalogClockView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Calendar time = Calendar.getInstance();
@@ -621,6 +628,8 @@ public final class TvActivity extends Activity {
 
 
     /** Platform raster adapter only; source identity and geometry come from Rust. */
+    @Deprecated
+    /** LEGACY native fallback for asset/PDF content kind (Mu page asset viewer gap). Frozen: bugfix-only. */
     private final class PdfSurface extends LinearLayout {
         private final PdfPageView image;
         private final FrameLayout scroll;
@@ -796,6 +805,7 @@ public final class TvActivity extends Activity {
         disposeExtraStreams();
         if(cachedLibraryScreen!=null)cachedLibraryScreen.dispose();
         if (background != null) background.dispose();
+        if (muHost != null) { muHost.dispose(); muHost = null; }
         for (View widget : widgets) if (widget instanceof PdfSurface) ((PdfSurface)widget).dispose();
         pdfJobs.shutdownNow();
         super.onDestroy();
@@ -895,6 +905,13 @@ public final class TvActivity extends Activity {
         frame.addView(observerView,observerBounds);
         controlNoticeView=new ControlNoticeView();
         frame.addView(controlNoticeView,new FrameLayout.LayoutParams(-1,-1));
+        legacyBadge=new TextView(this);
+        legacyBadge.setTextSize(11); legacyBadge.setTextColor(0xffffd28a); legacyBadge.setBackgroundColor(0xCC1a1408);
+        legacyBadge.setPadding(14,8,14,8); legacyBadge.setVisibility(View.GONE);
+        FrameLayout.LayoutParams legacyBounds=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.RIGHT);
+        legacyBounds.rightMargin=18; legacyBounds.bottomMargin=14;
+        frame.addView(legacyBadge,legacyBounds);
+        startOverlayIfConfigured();
         String controlError = nativeStartControl(getFilesDir().getAbsolutePath());
         String decodeError = nativeRegisterDecodeProfile(NativeDecode.describe());
         if (decodeError != null && !decodeError.isEmpty()) android.util.Log.w("CanvasDecode", decodeError);
@@ -1120,6 +1137,8 @@ public final class TvActivity extends Activity {
     }
 
     /** Paints bounded gfx signal records; owns no MIDI, FFT or waveform reduction. */
+    @Deprecated
+    /** LEGACY native fallback for gfx signal/map/deck views; no Mu equivalent yet (data-in/Mu gap). Frozen: bugfix-only. */
     private final class SignalView extends LinearLayout {
         private final TextView footer;
         private final String surfaceId;
@@ -1368,6 +1387,8 @@ public final class TvActivity extends Activity {
     }
 
     /** Generic themed primitive; providers and state interpretation stay in Lua. */
+    @Deprecated
+    /** LEGACY native fallback for Mu status_list/event_log/time_series specs. Frozen: bugfix-only. */
     private final class StatusListView extends LinearLayout {
         private final TextView heading, health;
         private final LinearLayout rows;
@@ -1478,6 +1499,8 @@ public final class TvActivity extends Activity {
     }
 
     /** Retained generic time-series primitive, using the shared spec and palette. */
+    @Deprecated
+    /** LEGACY native fallback for Mu soil.mu.plot.v1 line/function. Frozen: bugfix-only. */
     private final class TrendView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final JSONArray series;
@@ -1554,6 +1577,7 @@ public final class TvActivity extends Activity {
         JSONObject copy = new JSONObject(projection.toString()); copy.remove("revision");
         copy.remove("header");
         copy.remove("observer"); // Ephemeral state must never reconstruct videos/PDFs.
+        copy.remove("mu_surface"); // Typed data-in revisions update the live Mu page in place.
         JSONObject document = copy.getJSONObject("document"); document.remove("revision");
         JSONArray surfaces = document.getJSONArray("surfaces");
         for (int i = 0; i < surfaces.length(); i++) stripStatusValues(surfaces.getJSONObject(i));
@@ -1567,6 +1591,7 @@ public final class TvActivity extends Activity {
         resumed = true;
         for (View widget : widgets) if(widget instanceof ConwaysView) ((ConwaysView)widget).setActive(true);
         background.setActive(true);
+        if (muHost != null) muHost.resume();
         lastProjection = "";
         lastStructure = "";
         if (workspaceMode) currentUrl = "";
@@ -1582,6 +1607,7 @@ public final class TvActivity extends Activity {
         for (View widget : widgets) if(widget instanceof ConwaysView) ((ConwaysView)widget).setActive(false);
         refreshAudioControl(); // Revoke pending work before releasing the player.
         background.setActive(false);
+        if (muHost != null) muHost.pause();
         updates.removeCallbacks(refresh);
         preparedPlayer = null; audioAvailability=DecoderAudio.UNKNOWN;
         ShellChrome.audioState(muteButton,surfaceTitle,nativeIsMuted(),audioAvailability);
@@ -1636,6 +1662,7 @@ public final class TvActivity extends Activity {
             if (video.isPlaying()) video.pause(); else video.start();
             return true;
         }
+        if (muHost != null && muHost.dispatchKey(key, event)) return true;
         return super.onKeyDown(key, event);
     }
 
@@ -1660,8 +1687,23 @@ public final class TvActivity extends Activity {
             if("workspace-menu".equals(child.getTag())) { child.requestFocus(); return; }
         }
     }
+    private void startOverlayIfConfigured() {
+        try {
+            if (new File(getFilesDir(), "overlay.key").isFile()
+                && new File(getFilesDir(), "overlay.json").isFile()) {
+                Intent service = new Intent(this, OverlayVpnService.class);
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) startForegroundService(service);
+                else startService(service);
+                android.util.Log.i("CanvasOverlay", "TvActivity started overlay service");
+            }
+        } catch (Exception error) {
+            android.util.Log.w("CanvasOverlay", "overlay service start failed", error);
+        }
+    }
+
     private void focusWorkspaceContent() {
         closeWorkspaceMenu();
+        if (muHost != null && muHost.requestFocus()) return;
         for(View widget:widgets) {
             if(widget.getVisibility()!=View.VISIBLE) continue;
             for(View target:widget.getFocusables(View.FOCUS_FORWARD)) {
@@ -1760,7 +1802,12 @@ public final class TvActivity extends Activity {
             throw new IllegalArgumentException("Invalid menu section");
         if(children == null && project.isEmpty()) throw new IllegalArgumentException("Menu choice needs a project");
         Button button=new Button(this); String tag=children == null ? project : "section:"+section;
-        button.setTag(tag); button.setText(item.getString("label")+(children == null ? "" : section.equals(menuSection) ? " ▴" : " ▾"));
+        String menuLabel=item.getString("label");
+        if(children == null && project.equals(selected)){
+            if(documentHasMuSurface(projection)) menuLabel = menuLabel.replace(" (legacy native)","") + " · Mu";
+            else if(menuLabel.equals("Mycelium")) menuLabel = "Mycelium · legacy native";
+        }
+        button.setTag(tag); button.setText(menuLabel+(children == null ? "" : section.equals(menuSection) ? " ▴" : " ▾"));
         button.setTextSize(ShellChrome.textSize()); ShellChrome.control(button,palette,menuContains(item,selected),true);
         button.setContentDescription(children == null ? "Open "+item.getString("label") : "Browse "+item.getString("label"));
         button.setOnClickListener(v -> {
@@ -1964,6 +2011,9 @@ public final class TvActivity extends Activity {
                     RichCardView card = richCards.get(surface.getString("id"));
                     if (card != null) card.update(surface.getJSONObject("content").getJSONObject("spec"), palette);
                 }
+                if (muHost != null) muHost.update(projection);
+                legacyBadge.setVisibility(muHost == null && projectionUsesLegacyNativeWidget(projection) ? View.VISIBLE : View.GONE);
+                if (legacyBadge.getVisibility() == View.VISIBLE) legacyBadge.setText("Legacy native fallback · not Mu");
                 lastProjection = raw;
                 return;
             }
@@ -1991,6 +2041,7 @@ public final class TvActivity extends Activity {
             boolean retainPanels = interval >= 5000 && interval <= 300000;
             int page = projection.getJSONObject("document").optInt("active_page", 0);
             boolean crossfade = retainPanels && currentWorkspaceId.equals(renderedWorkspace) && page != renderedPage;
+            if (muHost != null) { muHost.dispose(); muHost = null; }
             java.util.Set<View> previousPanels = new java.util.HashSet<>(widgets);
             java.util.Set<String> desiredPanels = new java.util.HashSet<>();
             if (retainPanels) for (int i = 0; i < tiles.length(); i++) desiredPanels.add(panelKey(tiles.getJSONObject(i), palette));
@@ -2003,6 +2054,7 @@ public final class TvActivity extends Activity {
                     continue;
                 }
                 if (widget instanceof PdfSurface) ((PdfSurface)widget).dispose();
+                if (widget instanceof MuSurfaceHost) ((MuSurfaceHost)widget).dispose();
                 frame.removeView(widget);
             }
             widgets.clear();
@@ -2035,7 +2087,27 @@ public final class TvActivity extends Activity {
                     continue;
                 }
                 int beforeWidgets = widgets.size();
-                if (content.getString("kind").equals("stream") && !hasVideo && content.optJSONObject("matte") == null) {
+                if (content.getString("kind").equals("mu_surface")) {
+                    final JSONObject muContent = content;
+                    muHost = new MuSurfaceHost(this, muContent, palette, intentRaw -> {
+                        try {
+                            JSONObject result = new JSONObject(nativeMuSurfaceIntent(intentRaw));
+                            if (muHost != null) muHost.showReceipt(result);
+                            android.util.Log.i("CanvasMu", "intent " + result.toString());
+                        } catch (Exception error) {
+                            android.util.Log.e("CanvasMu", "intent failed", error);
+                            try {
+                                JSONObject failure = new JSONObject();
+                                failure.put("accepted", false);
+                                failure.put("error", String.valueOf(error.getMessage()));
+                                if (muHost != null) muHost.showReceipt(failure);
+                            } catch (Exception ignored) {}
+                        }
+                    });
+                    muHost.update(projection);
+                    frame.addView(muHost, geometry);
+                    widgets.add(muHost);
+                } else if (content.getString("kind").equals("stream") && !hasVideo && content.optJSONObject("matte") == null) {
                     String url = content.getString("url");
                     String error = nativeValidate(url);
                     if (error == null || !error.isEmpty()) throw new IllegalArgumentException("Stream rejected: " + error);
@@ -2140,6 +2212,8 @@ public final class TvActivity extends Activity {
             }
             renderedWorkspace = currentWorkspaceId;
             renderedPage = page;
+            legacyBadge.setVisibility(muHost == null && projectionUsesLegacyNativeWidget(projection) ? View.VISIBLE : View.GONE);
+            if (legacyBadge.getVisibility() == View.VISIBLE) legacyBadge.setText("Legacy native fallback · not Mu");
             for (String id : new java.util.ArrayList<>(extraStreams.keySet())) if (!visibleExtraStreams.contains(id)) {
                 StreamTileView extra = extraStreams.remove(id); extra.dispose(); frame.removeView(extra);
             }
@@ -2175,6 +2249,39 @@ public final class TvActivity extends Activity {
             lastProjection = raw;
             lastStructure = structure;
         } catch (Exception error) { showStatus("Workspace presentation failed: " + error.getMessage()); }
+    }
+
+    private boolean documentHasMuSurface(JSONObject projection) {
+        try {
+            JSONObject document = projection.optJSONObject("document");
+            JSONArray surfaces = document == null ? null : document.optJSONArray("surfaces");
+            if (surfaces == null) return false;
+            for (int i = 0; i < surfaces.length(); i++) {
+                JSONObject content = surfaces.getJSONObject(i).optJSONObject("content");
+                if (content != null && "mu_surface".equals(content.optString("kind"))) return true;
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private boolean projectionUsesLegacyNativeWidget(JSONObject projection) {
+        try {
+            JSONArray tiles = projection.optJSONArray("tiles");
+            if (tiles == null) return false;
+            for (int i = 0; i < tiles.length(); i++) {
+                JSONObject content = tiles.getJSONObject(i).getJSONObject("surface").optJSONObject("content");
+                if (content == null) continue;
+                if ("widget".equals(content.optString("kind"))) {
+                    JSONObject spec = content.optJSONObject("spec");
+                    String kind = spec == null ? "" : spec.optString("kind", "");
+                    if (kind.equals("status_list") || kind.equals("event_log") || kind.equals("time_series")
+                        || kind.equals("ranked_bar") || kind.equals("rich_card") || kind.equals("signal_view")
+                        || kind.equals("boids") || kind.equals("aquarium") || kind.equals("clock")) return true;
+                }
+                if ("conways".equals(content.optString("kind"))) return true;
+            }
+        } catch (Exception ignored) {}
+        return false;
     }
 
     private int barHeight() {

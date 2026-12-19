@@ -82,6 +82,14 @@ pub enum Command {
     ApplyPatch {
         patch: WorkspacePatch,
     },
+    /// Publish one validated `canvas.mu_surface@1` data-in revision to the
+    /// TV's Mu surface host. The host owns delivery, freshness and the ACL;
+    /// pages never fetch records or choose their own origin.
+    MuSurfacePublish {
+        envelope: Box<crate::mu_surface::MuSurfaceEnvelope>,
+        #[serde(default)]
+        allowed_actions: Vec<String>,
+    },
     /// Admit a session resource and return a controller-friendly launch plan.
     /// This does not execute ADB or start a platform decoder.
     SessionLaunch {
@@ -135,6 +143,10 @@ pub struct Endpoint {
             std::time::Instant,
         ),
     >,
+    mu_surface_state: Option<crate::mu_surface::MuSurfaceState>,
+    mu_surface_last: Option<crate::mu_surface::MuSurfaceEnvelope>,
+    mu_surface_allowed: std::collections::BTreeSet<String>,
+    mu_surface_intent: Option<serde_json::Value>,
 }
 
 impl Endpoint {
@@ -147,6 +159,10 @@ impl Endpoint {
             session: None,
             sessions: SessionRegistry::default(),
             frames: Default::default(),
+            mu_surface_state: None,
+            mu_surface_last: None,
+            mu_surface_allowed: Default::default(),
+            mu_surface_intent: None,
         }
     }
 
@@ -166,6 +182,17 @@ impl Endpoint {
         snapshot["header"] = self
             .surface_snapshot(HEADER_SURFACE_ID)
             .unwrap_or(serde_json::Value::Null);
+        snapshot["mu_surface"] = match (&self.mu_surface_last, &self.mu_surface_state) {
+            (Some(envelope), Some(state)) => serde_json::json!({
+                "envelope": envelope,
+                "snapshot": state.snapshot_envelope(),
+                "revision": state.revision(),
+                "freshness": state.freshness(),
+                "allowed_actions": self.mu_surface_allowed,
+                "intent": self.mu_surface_intent,
+            }),
+            _ => serde_json::Value::Null,
+        };
         if let Some(surfaces) = snapshot["document"]["surfaces"].as_array_mut() {
             for surface in surfaces {
                 if surface["content"]["spec"]["kind"] != "status_list" {
@@ -188,6 +215,41 @@ impl Endpoint {
         serde_json::json!({"schema_version":1,"owner":self.owner,"revision":self.revision,
             "projection":self.session.as_ref().map(Workspaces::retained_projection),
             "session_resources":self.sessions.projection(now_ms())})
+    }
+
+    /// Validate a page-originated typed intent against the published surface
+    /// state and the host ACL. Rejections are recorded for inspect but never
+    /// executed by the host.
+    pub fn mu_surface_intent(&mut self, raw: &str) -> Result<serde_json::Value, String> {
+        let intent: crate::mu_surface::MuSurfaceIntent =
+            serde_json::from_str(raw).map_err(|error| format!("Invalid Mu intent JSON: {error}"))?;
+        let receipt = match self.mu_surface_state.as_ref() {
+            Some(state) => match state.authorize_intent(&intent, &self.mu_surface_allowed) {
+                Ok(()) => serde_json::json!({
+                    "accepted": true,
+                    "action": intent.action,
+                    "target": intent.target,
+                    "request_id": intent.request_id,
+                    "revision": state.revision(),
+                }),
+                Err(error) => serde_json::json!({
+                    "accepted": false,
+                    "error": error,
+                    "action": intent.action,
+                    "target": intent.target,
+                    "request_id": intent.request_id,
+                }),
+            },
+            None => serde_json::json!({
+                "accepted": false,
+                "error": "No Mu surface revision published",
+                "action": intent.action,
+                "target": intent.target,
+                "request_id": intent.request_id,
+            }),
+        };
+        self.mu_surface_intent = Some(receipt.clone());
+        Ok(receipt)
     }
 
     pub fn observer_frame(&self) -> Option<&crate::observer::Frame> {
@@ -463,6 +525,37 @@ impl Endpoint {
                 self.frames
                     .insert(key, (frame, data, std::time::Instant::now()));
                 return Ok(serde_json::json!({"accepted":true}));
+            }
+            Command::MuSurfacePublish {
+                envelope,
+                allowed_actions,
+            } => {
+                let envelope = *envelope;
+                crate::mu_surface::validate_envelope(&envelope)?;
+                for action in &allowed_actions {
+                    crate::mu_surface::validate_allowed_action(action)?;
+                }
+                if allowed_actions.len() > 64 {
+                    return Err("Mu surface ACL has too many actions".into());
+                }
+                if let Some(state) = self.mu_surface_state.as_mut() {
+                    let _outcome = state.apply(envelope.clone())?;
+                } else {
+                    if envelope.delivery != crate::mu_surface::MuDelivery::Snapshot {
+                        return Err("Mu delta requires a resync snapshot first".into());
+                    }
+                    let mut state = crate::mu_surface::MuSurfaceState::new(
+                        &envelope.project_id,
+                        &envelope.page_id,
+                        &envelope.page_key,
+                    )?;
+                    let _outcome = state.apply(envelope.clone())?;
+                    self.mu_surface_state = Some(state);
+                }
+                self.mu_surface_last = Some(envelope);
+                self.mu_surface_allowed = allowed_actions.into_iter().collect();
+                self.mu_surface_intent = None;
+                return Ok(serde_json::json!({"accepted": true}));
             }
             Command::SessionLaunch { request } => {
                 let receipt = self
@@ -1599,4 +1692,120 @@ mod tests {
             "dev.fpl.canvas.tv"
         );
     }
+    #[test]
+    fn mu_surface_publish_snapshot_delta_and_intent_acl() {
+        use crate::mu_surface::{
+            CONTRACT_VERSION, ENVELOPE_SCHEMA, MuDelivery, MuFreshness, MuFreshnessState,
+            MuSurfaceEnvelope, MuWidget,
+        };
+        let mut endpoint = super::Endpoint::new("firetv-omni");
+        let widget = MuWidget {
+            id: "summary".into(),
+            key: "fpl/mycelium/project/overview/summary".into(),
+            contract: "soil.mu.status_list.v1".into(),
+            spec: serde_json::json!({
+                "schema": "soil.mu.status_list.v1",
+                "kind": "status_list",
+                "title": "Summary",
+                "nodes": [{"label": "Open", "state": "good", "detail": "338"}]
+            }),
+        };
+        let snapshot = MuSurfaceEnvelope {
+            schema: ENVELOPE_SCHEMA.into(),
+            contract_version: CONTRACT_VERSION,
+            delivery: MuDelivery::Snapshot,
+            base_revision: None,
+            project_id: "mycelium".into(),
+            page_id: "overview".into(),
+            page_key: "fpl/mycelium/project/overview".into(),
+            revision: 1,
+            source: "dev-origin".into(),
+            freshness: MuFreshness::live("2026-12-18T21:00:00Z"),
+            widgets: vec![widget.clone()],
+            removed: vec![],
+        };
+        endpoint
+            .execute(super::Request {
+                schema_version: 1,
+                request_id: "mu-snapshot".into(),
+                expected_revision: Some(endpoint.revision),
+                command: super::Command::MuSurfacePublish {
+                    envelope: Box::new(snapshot),
+                    allowed_actions: vec!["page.overview".into()],
+                },
+            })
+            .unwrap();
+        assert_eq!(endpoint.snapshot()["mu_surface"]["revision"], 1);
+        assert_eq!(
+            endpoint.snapshot()["mu_surface"]["snapshot"]["delivery"],
+            "snapshot"
+        );
+
+        let delta = MuSurfaceEnvelope {
+            schema: ENVELOPE_SCHEMA.into(),
+            contract_version: CONTRACT_VERSION,
+            delivery: MuDelivery::Delta,
+            base_revision: Some(1),
+            project_id: "mycelium".into(),
+            page_id: "overview".into(),
+            page_key: "fpl/mycelium/project/overview".into(),
+            revision: 2,
+            source: "dev-origin".into(),
+            freshness: MuFreshness {
+                state: MuFreshnessState::Live,
+                observed_at: Some("2026-12-18T21:00:01Z".into()),
+                read_at: Some("2026-12-18T21:00:02Z".into()),
+                stale: false,
+                reason: None,
+            },
+            widgets: vec![MuWidget {
+                id: "summary".into(),
+                key: "fpl/mycelium/project/overview/summary".into(),
+                contract: "soil.mu.status_list.v1".into(),
+                spec: serde_json::json!({
+                    "schema": "soil.mu.status_list.v1",
+                    "kind": "status_list",
+                    "title": "Summary",
+                    "nodes": [{"label": "Open", "state": "good", "detail": "339"}]
+                }),
+            }],
+            removed: vec![],
+        };
+        endpoint
+            .execute(super::Request {
+                schema_version: 1,
+                request_id: "mu-delta".into(),
+                expected_revision: Some(endpoint.revision),
+                command: super::Command::MuSurfacePublish {
+                    envelope: Box::new(delta),
+                    allowed_actions: vec!["page.overview".into()],
+                },
+            })
+            .unwrap();
+        let projection = endpoint.snapshot();
+        assert_eq!(projection["mu_surface"]["revision"], 2);
+        assert_eq!(projection["mu_surface"]["envelope"]["delivery"], "delta");
+        assert_eq!(
+            projection["mu_surface"]["snapshot"]["widgets"][0]["spec"]["nodes"][0]["detail"],
+            "339"
+        );
+
+        let allowed = endpoint
+            .mu_surface_intent(
+                r#"{"schema":"canvas.mu_surface.intent@1","contract_version":1,"project_id":"mycelium","page_id":"overview","page_key":"fpl/mycelium/project/overview","action":"action","target":"page.overview","params":{"key":"ArrowRight"},"request_id":"dpad-1"}"#,
+            )
+            .unwrap();
+        assert_eq!(allowed["accepted"], true);
+        let denied = endpoint
+            .mu_surface_intent(
+                r#"{"schema":"canvas.mu_surface.intent@1","contract_version":1,"project_id":"mycelium","page_id":"overview","page_key":"fpl/mycelium/project/overview","action":"action","target":"shell.exec","params":{},"request_id":"bad-1"}"#,
+            )
+            .unwrap();
+        assert_eq!(denied["accepted"], false);
+        assert_eq!(
+            endpoint.snapshot()["mu_surface"]["intent"]["accepted"],
+            false
+        );
+    }
+
 }

@@ -7,6 +7,8 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /** One in-flight render revision. The UI never waits for JSON or Rust geometry. */
+@Deprecated
+/** LEGACY native fallback for geo-map signal_view raster (Mu gap). Frozen: bugfix-only. */
 final class MapFramePump {
     static final class Ready {
         final JSONObject snapshot;
