@@ -1196,6 +1196,13 @@ mod tests {
                 assert!(!source.to_ascii_uppercase().contains("FIXTURE"), "{}", surface.id);
             }
         }
+        // Visible tile chrome stays clean: no stale/snapshot/revision labels.
+        for surface in &document.surfaces {
+            let lower = surface.title.to_ascii_lowercase();
+            for banned in ["stale", "snapshot", "observed", "unavailable in kiosk"] {
+                assert!(!lower.contains(banned), "tile title leaked {banned:?}: {}", surface.title);
+            }
+        }
         let fleet = document
             .surfaces
             .iter()

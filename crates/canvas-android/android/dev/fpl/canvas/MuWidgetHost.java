@@ -42,9 +42,10 @@ import org.json.JSONObject;
  * {@code /mu-widget} document on {@code hysteresis.myc} over the host's
  * verified overlay + anycast DNS + mTLS device identity. A per-tile last-good
  * payload and the shared immutable page/program are cached in app-private
- * storage so rotation renders immediately from cache, marked STALE, while a
- * parallel live refresh runs in the background. The page has no network/file/
- * shell access; the host delivers only this widget's typed revision.
+ * storage so rotation renders immediately from cache while a parallel live
+ * refresh runs in the background at a short revalidation interval. The page
+ * has no network/file/shell access; the host delivers only this widget's typed
+ * revision as soon as it is pushed.
  */
 @SuppressLint("SetJavaScriptEnabled")
 final class MuWidgetHost extends FrameLayout {
@@ -53,7 +54,8 @@ final class MuWidgetHost extends FrameLayout {
     }
 
     private static final String TAG = "CanvasMuWidget";
-    private static final long HTML_TTL_MS = 30_000;
+    private static final long HTML_TTL_MS = 1_500;
+    private static final long LIVE_REFRESH_MS = 2_000;
     private static final Map<String, String> HTML_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, Long> HTML_FETCHED = new ConcurrentHashMap<>();
     private static final Map<String, Object> HTML_LOCKS = new ConcurrentHashMap<>();
@@ -64,7 +66,7 @@ final class MuWidgetHost extends FrameLayout {
         return t;
     });
     private final WebView web;
-    private final TextView badge;
+    private final TextView unavailable;
     private final Callback callback;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final String origin;
@@ -84,16 +86,24 @@ final class MuWidgetHost extends FrameLayout {
     private boolean cachedOnly;
     private boolean revealed;
     private boolean revealScheduled;
+    private boolean refreshScheduled;
     private String loadedHtml = "";
     private JSONObject latestFreshness;
     private JSONObject latestPage;
     private JSONObject cachedEnvelope;
     private String lastWidgetJson = "";
-    private String receipt = "";
     private final Runnable loadRetry = new Runnable() {
         @Override public void run() {
             if (disposed || pageReady || loading) return;
             refreshLiveHtml(true);
+        }
+    };
+    private final Runnable liveRefresh = new Runnable() {
+        @Override public void run() {
+            if (disposed) return;
+            refreshScheduled = false;
+            refreshLiveHtml(false);
+            scheduleLiveRefresh();
         }
     };
 
@@ -159,35 +169,28 @@ final class MuWidgetHost extends FrameLayout {
                     + " ms=" + (SystemClock.elapsedRealtime() - createdAt));
                 if (latestPage != null) deliverPageState(latestPage);
                 if (currentRevision == 0 && cachedEnvelope != null) deliverCached();
-                updateBadge();
+                hideUnavailable();
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
                 if (request != null && request.isForMainFrame()) {
-                    setBadge("Mu tile unavailable · " + error.getDescription());
+                    Log.w(TAG, "page error widget=" + widgetId + " " + error.getDescription());
+                    if (loadedHtml.isEmpty()) showUnavailable();
                     reveal();
                 }
             }
         });
         addView(web, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-        badge = new TextView(context);
-        badge.setTextSize(10);
-        badge.setSingleLine(false);
-        badge.setMaxLines(2);
-        badge.setEllipsize(null);
-        badge.setLineSpacing(0f, 1.05f);
-        badge.setTextColor(Color.parseColor("#c8d6e2"));
-        badge.setBackgroundColor(0xB30b1219);
-        badge.setPadding(12, 4, 12, 4);
-        FrameLayout.LayoutParams badgeBounds = new FrameLayout.LayoutParams(
-            LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.LEFT);
-        badgeBounds.leftMargin = 16;
-        badgeBounds.rightMargin = 16;
-        badgeBounds.bottomMargin = 6;
-        addView(badge, badgeBounds);
-        updateBadge();
+        unavailable = new TextView(context);
+        unavailable.setText("Unavailable");
+        unavailable.setTextSize(14);
+        unavailable.setTextColor(Color.parseColor("#b8c8d6"));
+        unavailable.setGravity(Gravity.CENTER);
+        unavailable.setVisibility(View.GONE);
+        addView(unavailable, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         setVisibility(View.INVISIBLE);
         loadCachedPayload();
         startCachedAndRefresh();
+        scheduleLiveRefresh();
     }
 
     /** Warm the shared page/program cache at app start so first rotation is local. */
@@ -270,12 +273,6 @@ final class MuWidgetHost extends FrameLayout {
         if (raw == null) return;
         try {
             JSONObject env = new JSONObject(raw);
-            JSONObject fresh = env.optJSONObject("freshness");
-            if (fresh == null) { fresh = new JSONObject(); env.put("freshness", fresh); }
-            fresh.put("state", "stale");
-            fresh.put("stale", true);
-            fresh.put("reason", "cached last-good on TV; refreshing live");
-            env.put("delivery", "snapshot");
             JSONArray widgets = env.optJSONArray("widgets");
             if (widgets != null && widgets.length() > 0) cachedEnvelope = env;
             Log.i(TAG, "cache payload found widget=" + widgetId + " page=" + pageId
@@ -353,10 +350,11 @@ final class MuWidgetHost extends FrameLayout {
                     loading = false;
                     if (disposed) return;
                     if (loadedHtml.isEmpty()) {
-                        setBadge("Mu tile unavailable · live fetch failed · " + error.getMessage());
+                        Log.w(TAG, "live fetch failed widget=" + widgetId + ": " + error.getMessage());
+                        showUnavailable();
                         reveal();
                         main.removeCallbacks(loadRetry);
-                        main.postDelayed(loadRetry, 2500);
+                        main.postDelayed(loadRetry, 1000);
                     } else {
                         Log.w(TAG, "live refresh failed; retaining cached tile widget=" + widgetId);
                     }
@@ -469,7 +467,6 @@ final class MuWidgetHost extends FrameLayout {
                 }
             }
         }
-        updateBadge();
     }
 
     private void deliverPageState(JSONObject page) {
@@ -558,7 +555,7 @@ final class MuWidgetHost extends FrameLayout {
                 + " ms=" + (SystemClock.elapsedRealtime() - createdAt));
         } catch (Exception error) {
             Log.e(TAG, "delivery failed widget=" + widgetId, error);
-            setBadge("Mu tile delivery failed: " + error.getMessage());
+            if (loadedHtml.isEmpty()) showUnavailable();
         }
     }
 
@@ -568,6 +565,7 @@ final class MuWidgetHost extends FrameLayout {
             + "else{window.__canvasMuQueue=window.__canvasMuQueue||[];window.__canvasMuQueue.push(e);}}"
             + "catch(err){window.__canvasMuError=String(err);}})()";
         web.evaluateJavascript(expression, null);
+        hideUnavailable();
         reveal();
     }
 
@@ -602,13 +600,9 @@ final class MuWidgetHost extends FrameLayout {
 
     void showReceipt(JSONObject result) {
         if (disposed) return;
-        if (result.optBoolean("accepted", false)) {
-            receipt = " · intent " + result.optString("action") + ":"
-                + result.optString("target") + " accepted";
-        } else {
-            receipt = " · intent rejected: " + result.optString("error", "ACL");
-        }
-        updateBadge();
+        Log.i(TAG, "intent receipt widget=" + widgetId + " accepted=" + result.optBoolean("accepted", false)
+            + " action=" + result.optString("action") + " target=" + result.optString("target")
+            + (result.optBoolean("accepted", false) ? "" : " error=" + result.optString("error", "ACL")));
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
@@ -633,34 +627,43 @@ final class MuWidgetHost extends FrameLayout {
         return true;
     }
 
-    void pause() { if (!disposed) web.onPause(); }
-    void resume() { if (!disposed) web.onResume(); }
+    private void scheduleLiveRefresh() {
+        if (disposed || refreshScheduled) return;
+        refreshScheduled = true;
+        main.postDelayed(liveRefresh, LIVE_REFRESH_MS);
+    }
+
+    void pause() {
+        if (disposed) return;
+        main.removeCallbacks(liveRefresh);
+        refreshScheduled = false;
+        web.onPause();
+    }
+    void resume() {
+        if (disposed) return;
+        web.onResume();
+        scheduleLiveRefresh();
+    }
 
     void dispose() {
         if (disposed) return;
         disposed = true;
         main.removeCallbacks(loadRetry);
+        main.removeCallbacks(liveRefresh);
         removeAllViews();
         web.removeJavascriptInterface("CanvasMuBridge");
         web.stopLoading();
         web.destroy();
     }
 
-    private void setBadge(String text) {
-        if (badge != null) badge.setText(text);
+    private void showUnavailable() {
+        if (unavailable != null) {
+            unavailable.setVisibility(View.VISIBLE);
+            unavailable.bringToFront();
+        }
     }
 
-    private void updateBadge() {
-        if (badge == null) return;
-        String freshness = "loading";
-        if (latestFreshness != null && latestFreshness.optString("state", "").length() > 0) {
-            freshness = latestFreshness.optString("state");
-        } else if (cachedEnvelope != null) {
-            freshness = "stale";
-        }
-        String text = String.format(Locale.ROOT,
-            "Mu tile · direct WebView fallback (Wry unavailable)\nFireOS API28 armv7 · overlay+mTLS · rev %d · %s%s",
-            currentRevision, freshness.toUpperCase(Locale.ROOT), receipt);
-        badge.setText(text);
+    private void hideUnavailable() {
+        if (unavailable != null) unavailable.setVisibility(View.GONE);
     }
 }

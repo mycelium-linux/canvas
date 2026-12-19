@@ -256,43 +256,17 @@
       if (items.length) return statusList(items.map(function (i) { return { label: i.label || i.title || i.id, detail: i.detail || '', state: i.state }; }));
       return '<div class="card-body">' + esc(panel.headline || panel.body || spec.title || 'signal view') + '</div>';
     }
-    return '<div class="empty">' + esc(widget.contract || '') + ' · ' + esc(kind || schema || 'unsupported widget') + '</div>';
+    return '<div class="empty">Unavailable</div>';
   }
 
-  function sourceText(widget) {
-    var spec = widget.spec || {};
-    var data = spec.data && typeof spec.data === 'object' ? spec.data : {};
-    var bits = [];
-    if (spec.source) bits.push(spec.source);
-    if (data.source && bits.indexOf(data.source) < 0) bits.push(data.source);
-    if (data.provenance) bits.push('provenance=' + data.provenance);
-    if (data.state) bits.push('state=' + data.state);
-    return bits.join(' · ');
-  }
   function render() {
     var env = state.envelope, widget = state.widget;
-    var title = document.getElementById('title'), rev = document.getElementById('rev'),
-        meta = document.getElementById('meta'), body = document.getElementById('body'),
-        freshEl = document.getElementById('fresh');
+    var title = document.getElementById('title'), body = document.getElementById('body');
     var tile = document.getElementById('tile');
     if (tile) tile.className = state.focused ? 'focused' : '';
     if (!env || !widget) return;
     var spec = widget.spec || {};
-    var fresh = env.freshness || {};
-    var stateName = String(fresh.state || 'unavailable').toLowerCase();
     title.textContent = spec.title || spec.name || widget.id;
-    rev.textContent = 'rev ' + env.revision + ' · ' + (env.delivery || 'snapshot');
-    if (freshEl) {
-      freshEl.textContent = stateName === 'live' ? 'LIVE' : stateName === 'stale' ? 'STALE' : 'UNAVAILABLE';
-      freshEl.className = 'pill ' + (stateName === 'live' ? 'live' : stateName === 'stale' ? 'stale' : 'unavailable');
-    }
-    var data = (spec.data && typeof spec.data === 'object') ? spec.data : {};
-    var metaLine = (spec.kind || widget.contract) + ' · ' + widget.contract;
-    if (data.state && data.state !== 'ready') metaLine += ' · ' + String(data.state).replace(/_/g, ' ');
-    var observed = data.observed_at || fresh.observed_at;
-    if (observed) metaLine += ' · observed ' + String(observed).replace('+00:00', 'Z');
-    meta.textContent = metaLine;
-    meta.title = (env.source || '') + ' · ' + sourceText(widget) + (fresh.reason ? ' · ' + fresh.reason : '');
     body.innerHTML = renderBody(widget);
     if (spec.kind === 'clock') {
       var updateClock = function () {

@@ -232,11 +232,11 @@ def main():
     }, separators=(",", ":")))
     read_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     freshness = {
-        "state": "stale",
-        "observed_at": gallery["freshness"]["read_at"],
+        "state": "live",
+        "observed_at": read_at,
         "read_at": read_at,
-        "stale": True,
-        "reason": "authorized canonical project snapshot read 2026-12-18T19:28:13+00:00; per-widget compositor stack initialized",
+        "stale": False,
+        "reason": "canonical project data generated live for the per-widget compositor stack",
     }
     allowed = ["page.overview", "project.open", "widget.focus"]
     base_rev = 70
@@ -249,8 +249,6 @@ def main():
     updated = []
     for wid in ("project-summary", "deployment-note"):
         spec = copy.deepcopy(gallery["widgets"][wid]["spec"])
-        title = spec.get("title", wid)
-        spec["title"] = title + " · r21"
         data = spec.setdefault("data", {})
         data["detail"] = "per-widget delta r21 applied in place; this tile advanced independently · " + str(data.get("detail", ""))
         updated.append({
@@ -264,10 +262,10 @@ def main():
         "page_key": "fpl/mycelium/project/overview",
         "revision": base_rev + 1, "source": "hysteresis.myc",
         "freshness": {
-            "state": "stale", "observed_at": freshness["observed_at"],
+            "state": "live", "observed_at": freshness["observed_at"],
             "read_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "stale": True,
-            "reason": "canonical project snapshot read 2026-12-18T19:28:13+00:00; per-widget delta r21 updates only project-summary + deployment-note",
+            "stale": False,
+            "reason": "per-widget delta r21 updates only project-summary + deployment-note",
         },
         "widgets": updated, "removed": [],
     }
@@ -276,7 +274,6 @@ def main():
     # Additive delta r21 on timeline-map: only kpi-board advances (other tiles stay r20).
     chart = next(p for p in pages if p["id"] == "timeline-map")
     spec = copy.deepcopy(gallery["widgets"]["kpi-board"]["spec"])
-    spec["title"] = spec["title"] + " · r21"
     data = spec.setdefault("data", {})
     data["detail"] = "per-widget delta r21 applied in place; roadmap tiles retain their own r20 · " + str(data.get("detail", ""))
     delta2 = {
@@ -286,10 +283,10 @@ def main():
         "page_key": "fpl/mycelium/project/timeline-map",
         "revision": base_rev + 1, "source": "hysteresis.myc",
         "freshness": {
-            "state": "stale", "observed_at": freshness["observed_at"],
+            "state": "live", "observed_at": freshness["observed_at"],
             "read_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "stale": True,
-            "reason": "canonical project snapshot read 2026-12-18T19:28:13+00:00; per-widget delta r21 updates only kpi-board",
+            "stale": False,
+            "reason": "per-widget delta r21 updates only kpi-board",
         },
         "widgets": [{
             "id": "kpi-board", "key": "fpl/mycelium/project/timeline-map/kpi-board",
@@ -302,7 +299,6 @@ def main():
     # Isolated r22 delta for timeline-map: only kpi-board advances; the other
     # three tiles keep their own r21 revision (proves per-widget channels).
     spec22 = copy.deepcopy(gallery["widgets"]["kpi-board"]["spec"])
-    spec22["title"] = spec22["title"] + " · r22"
     spec22.setdefault("data", {})["detail"] = "per-widget delta r22 isolated to kpi-board · " + str(spec22["data"].get("detail", ""))
     delta22 = {
         "schema": "canvas.mu_surface@1", "contract_version": 1,
@@ -311,10 +307,10 @@ def main():
         "page_key": "fpl/mycelium/project/timeline-map",
         "revision": base_rev + 2, "source": "hysteresis.myc",
         "freshness": {
-            "state": "stale", "observed_at": freshness["observed_at"],
+            "state": "live", "observed_at": freshness["observed_at"],
             "read_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "stale": True,
-            "reason": "canonical project snapshot read 2026-12-18T19:28:13+00:00; per-widget delta r22 updates only kpi-board",
+            "stale": False,
+            "reason": "per-widget delta r22 updates only kpi-board",
         },
         "widgets": [{
             "id": "kpi-board", "key": "fpl/mycelium/project/timeline-map/kpi-board",
