@@ -561,7 +561,7 @@ public final class TvActivity extends Activity {
             float[] records = nativeBoidsFrame(getWidth(), getHeight(), elapsed, aquarium);
             if (records == null || records.length % 8 != 0) throw new IllegalStateException("Invalid flock primitives");
             for (int i=0; i<records.length; i+=8) {
-                if(records[i] == 9f) { target.drawARGB(Math.round(records[i+1]*110f),160,0,20); continue; }
+                if(records[i] == 9f) { target.drawARGB(Math.round(records[i+1]*38f),90,28,38); continue; }
                 if(records[i] != 5f) throw new IllegalStateException("Unsupported flock primitive");
                 ink.setStrokeWidth(records[i+5]);
                 ink.setColor(records[i+6] == 2f ? sharkInk : fishInk);
@@ -669,13 +669,14 @@ public final class TvActivity extends Activity {
             scroll = new FrameLayout(TvActivity.this);
             scroll.setBackgroundColor(Color.TRANSPARENT);
             scroll.addView(image, new FrameLayout.LayoutParams(-1, -1));
-            label = new TextView(TvActivity.this); label.setTextSize(20);
+            label = new TextView(TvActivity.this); label.setTextSize(18);
             label.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
-            label.setSingleLine(true);
+            label.setSingleLine(false);
+            label.setMaxLines(2);
             label.setEllipsize(android.text.TextUtils.TruncateAt.END);
             label.setTextColor(Color.parseColor(palette.getString("text")));
             label.setPadding(dp(6), 0, dp(6), dp(4));
-            addView(label, new LinearLayout.LayoutParams(-1, dp(34)));
+            addView(label, new LinearLayout.LayoutParams(-1, dp(46)));
             addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
             controls = new LinearLayout(TvActivity.this);
             controls.setGravity(Gravity.CENTER_VERTICAL);
@@ -687,12 +688,12 @@ public final class TvActivity extends Activity {
             styleControl(previous, palette, false); styleControl(next, palette, false);
             styleControl(sizing, palette, false);
             styleControl(fitSheet, palette, false); styleControl(fitDrawing, palette, false);
-            for (Button control : new Button[]{previous,next,sizing,fitSheet,fitDrawing}) control.setTextSize(21);
-            controls.addView(previous, new LinearLayout.LayoutParams(0, -1, 1));
-            controls.addView(fitSheet, new LinearLayout.LayoutParams(0, -1, 1));
-            controls.addView(sizing, new LinearLayout.LayoutParams(0, -1, 1));
-            controls.addView(next, new LinearLayout.LayoutParams(0, -1, 1));
-            addView(controls, new LinearLayout.LayoutParams(-1, dp(48)));
+            for (Button control : new Button[]{previous,next,sizing,fitSheet,fitDrawing}) control.setTextSize(17);
+            controls.addView(previous, new LinearLayout.LayoutParams(0, -1, 1.25f));
+            controls.addView(fitSheet, new LinearLayout.LayoutParams(0, -1, 0.85f));
+            controls.addView(sizing, new LinearLayout.LayoutParams(0, -1, 0.9f));
+            controls.addView(next, new LinearLayout.LayoutParams(0, -1, 0.9f));
+            addView(controls, new LinearLayout.LayoutParams(-1, dp(44)));
             previous.setOnClickListener(v -> render(pageIndex - 1));
             next.setOnClickListener(v -> render(pageIndex + 1));
             sizing.setOnClickListener(v -> toggleSizing());
@@ -2087,6 +2088,7 @@ public final class TvActivity extends Activity {
             boolean crossfade = retainPanels && currentWorkspaceId.equals(renderedWorkspace) && page != renderedPage;
             if (muHost != null) { muHost.dispose(); muHost = null; }
             disposeMuWidgets();
+            MuWidgetHost.holdRevealUntil(android.os.SystemClock.elapsedRealtime() + 550);
             java.util.Set<View> previousPanels = new java.util.HashSet<>(widgets);
             java.util.Set<String> desiredPanels = new java.util.HashSet<>();
             if (retainPanels) for (int i = 0; i < tiles.length(); i++) desiredPanels.add(panelKey(tiles.getJSONObject(i), palette));

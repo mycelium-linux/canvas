@@ -52,13 +52,13 @@ def make_doc(gallery, layout_name=None):
         "widgets": ["fleet-status"],
         "tiles": [
             {"kind": "native_clock", "surface_id": "preserved-clock",
-             "bounds": (0.03, 0.09, 0.20, 0.36)},
+             "bounds": (0.025, 0.065, 0.235, 0.29)},
             {"kind": "native_text", "surface_id": "preserved-notes",
-             "bounds": (0.03, 0.51, 0.20, 0.40)},
+             "bounds": (0.025, 0.40, 0.235, 0.52)},
             {"kind": "mu_widget", "widget_id": "fleet-status",
-             "bounds": (0.255, 0.09, 0.29, 0.82)},
+             "bounds": (0.275, 0.065, 0.265, 0.855)},
             {"kind": "native_pdf", "surface_id": "preserved-pdf",
-             "bounds": (0.575, 0.09, 0.395, 0.82)},
+             "bounds": (0.555, 0.065, 0.42, 0.855)},
         ],
     })
     pages.append({
@@ -71,9 +71,9 @@ def make_doc(gallery, layout_name=None):
             {"kind": "native_aquarium", "surface_id": "native-aquarium",
              "bounds": (0.35, 0.09, 0.29, 0.82)},
             {"kind": "native_conways", "surface_id": "native-conways",
-             "bounds": (0.67, 0.09, 0.30, 0.37)},
+             "bounds": (0.67, 0.065, 0.30, 0.39)},
             {"kind": "mu_widget", "widget_id": "fleet-status",
-             "bounds": (0.67, 0.50, 0.30, 0.41)},
+             "bounds": (0.67, 0.48, 0.30, 0.44)},
         ],
     })
     surfaces = []
@@ -125,10 +125,10 @@ def make_doc(gallery, layout_name=None):
                 sid = tile["surface_id"]
                 surfaces.append({
                     "id": sid,
-                    "title": "Shared Canvas workspace · preserved reader",
+                    "title": "Preserved workspace reader",
                     "content": {"kind": "widget", "spec": {
                         "schema_version": 2, "id": "preserved-notes", "kind": "text",
-                        "text": "Preserved workspace reader\n\nOne workspace, multiple screens. This text reader is retained from the preserved workspace-canvas-sync and now shares the compositor with isolated Mu widget tiles.\n\nThe analog clock renders locally on each display. Workspace definitions sync explicitly; live inputs and media remain separate. Each import checks the destination revision, preserves unrelated workspaces, and verifies the retained scene.\n\nPreserved workspaces remain selectable in the menu; this page adds no duplicate project identity.",
+                        "text": "One workspace, multiple screens. This text reader is retained from the preserved workspace-canvas-sync and now shares the compositor with isolated Mu widget tiles.\n\nThe analog clock renders locally on each display. Workspace definitions sync explicitly; live inputs and media remain separate. Each import checks the destination revision, preserves unrelated workspaces, and verifies the retained scene.\n\nPreserved workspaces remain selectable in the menu; this page adds no duplicate project identity.",
                         "chrome": "auto",
                         "data": {"state": "ready", "provenance": "snapshot",
                                  "source": "preserved workspace workspace-canvas-sync/sync-notes",
@@ -140,7 +140,7 @@ def make_doc(gallery, layout_name=None):
                 sid = tile["surface_id"]
                 surfaces.append({
                     "id": sid,
-                    "title": "Attention Is All You Need · preserved file reader",
+                    "title": "Attention · file reader",
                     "content": {"kind": "asset", "asset": {
                         "sha256": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
                         "media_type": "application/pdf",
@@ -175,7 +175,7 @@ def make_doc(gallery, layout_name=None):
                 raise ValueError(kind)
             placements.append({"surface_id": sid, "bounds": bounds, "layer": 0})
         layouts.append({"name": page["name"], "layout": {"kind": "canvas", "placements": placements}})
-    revision = int(datetime.now(timezone.utc).strftime("%Y%m%d%H%M"))
+    revision = int(datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S"))
     document = {
         "schema_version": 1, "id": "mycelium", "project_id": "mycelium",
         "revision": max(2, revision),
@@ -239,7 +239,7 @@ def main():
         "reason": "authorized canonical project snapshot read 2026-12-18T19:28:13+00:00; per-widget compositor stack initialized",
     }
     allowed = ["page.overview", "project.open", "widget.focus"]
-    base_rev = 20
+    base_rev = 70
     for page in pages:
         env = make_envelope(gallery, page, base_rev, freshness)
         (out / f"mu-page-{page['id']}-r{base_rev}.json").write_text(

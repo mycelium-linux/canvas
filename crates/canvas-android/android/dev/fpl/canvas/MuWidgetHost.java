@@ -57,6 +57,7 @@ final class MuWidgetHost extends FrameLayout {
     private static final Map<String, String> HTML_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, Long> HTML_FETCHED = new ConcurrentHashMap<>();
     private static final Map<String, Object> HTML_LOCKS = new ConcurrentHashMap<>();
+    private static volatile long REVEAL_NOT_BEFORE = 0;
     private static final ExecutorService CACHE_WRITER = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "canvas-mu-cache-writer");
         t.setDaemon(true);
@@ -81,6 +82,8 @@ final class MuWidgetHost extends FrameLayout {
     private boolean disposed;
     private boolean loading;
     private boolean cachedOnly;
+    private boolean revealed;
+    private boolean revealScheduled;
     private String loadedHtml = "";
     private JSONObject latestFreshness;
     private JSONObject latestPage;
@@ -161,14 +164,17 @@ final class MuWidgetHost extends FrameLayout {
             @Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
                 if (request != null && request.isForMainFrame()) {
                     setBadge("Mu tile unavailable · " + error.getDescription());
+                    reveal();
                 }
             }
         });
         addView(web, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         badge = new TextView(context);
-        badge.setTextSize(12);
-        badge.setSingleLine(true);
-        badge.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        badge.setTextSize(10);
+        badge.setSingleLine(false);
+        badge.setMaxLines(2);
+        badge.setEllipsize(null);
+        badge.setLineSpacing(0f, 1.05f);
         badge.setTextColor(Color.parseColor("#c8d6e2"));
         badge.setBackgroundColor(0xB30b1219);
         badge.setPadding(12, 4, 12, 4);
@@ -179,6 +185,7 @@ final class MuWidgetHost extends FrameLayout {
         badgeBounds.bottomMargin = 6;
         addView(badge, badgeBounds);
         updateBadge();
+        setVisibility(View.INVISIBLE);
         loadCachedPayload();
         startCachedAndRefresh();
     }
@@ -347,6 +354,7 @@ final class MuWidgetHost extends FrameLayout {
                     if (disposed) return;
                     if (loadedHtml.isEmpty()) {
                         setBadge("Mu tile unavailable · live fetch failed · " + error.getMessage());
+                        reveal();
                         main.removeCallbacks(loadRetry);
                         main.postDelayed(loadRetry, 2500);
                     } else {
@@ -361,6 +369,11 @@ final class MuWidgetHost extends FrameLayout {
         if (disposed) return;
         loadedHtml = html;
         pageReady = false;
+        // A fresh WebView document has an empty JS context: re-deliver the
+        // current revision even when the revision number did not change.
+        currentRevision = 0;
+        lastWidgetJson = "";
+        cachedOnly = false;
         Log.i(TAG, "document loaded mode=" + mode + " widget=" + widgetId
             + " kind=" + widgetKind + " page=" + pageId + " url=" + tileUrl
             + " bytes=" + html.length() + " ms=" + (SystemClock.elapsedRealtime() - started));
@@ -424,6 +437,10 @@ final class MuWidgetHost extends FrameLayout {
             } catch (Exception ignored) {}
             return html;
         }
+    }
+
+    boolean owns(View view) {
+        return view == this || view == web;
     }
 
     private final class Bridge {
@@ -551,6 +568,29 @@ final class MuWidgetHost extends FrameLayout {
             + "else{window.__canvasMuQueue=window.__canvasMuQueue||[];window.__canvasMuQueue.push(e);}}"
             + "catch(err){window.__canvasMuError=String(err);}})()";
         web.evaluateJavascript(expression, null);
+        reveal();
+    }
+
+    /** Hold every tile created in one page rebuild so the page appears together. */
+    static void holdRevealUntil(long uptimeMs) {
+        REVEAL_NOT_BEFORE = Math.max(REVEAL_NOT_BEFORE, uptimeMs);
+    }
+
+    private void reveal() {
+        if (disposed || revealed) return;
+        long delay = REVEAL_NOT_BEFORE - SystemClock.elapsedRealtime();
+        if (delay > 0) {
+            if (!revealScheduled) {
+                revealScheduled = true;
+                main.postDelayed(() -> { revealScheduled = false; reveal(); }, delay);
+            }
+            return;
+        }
+        revealed = true;
+        post(() -> {
+            if (disposed) return;
+            setVisibility(View.VISIBLE);
+        });
     }
 
     private boolean matches(JSONObject envelope) {
@@ -619,7 +659,7 @@ final class MuWidgetHost extends FrameLayout {
             freshness = "stale";
         }
         String text = String.format(Locale.ROOT,
-            "Mu tile · direct WebView fallback · Wry unavailable FireOS API28 armv7 · overlay+mTLS · rev %d · %s%s",
+            "Mu tile · direct WebView fallback (Wry unavailable)\nFireOS API28 armv7 · overlay+mTLS · rev %d · %s%s",
             currentRevision, freshness.toUpperCase(Locale.ROOT), receipt);
         badge.setText(text);
     }

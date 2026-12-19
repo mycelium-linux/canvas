@@ -101,27 +101,27 @@
         "schema_version": 2,
         "id": "fleet-status",
         "kind": "status_list",
-        "title": "Fleet observed · snapshot · no live probe",
+        "title": "Fleet observed · snapshot",
         "nodes": [
           {
             "label": "Fleet telemetry",
             "state": "warning",
-            "detail": "live mesh probe source not attached; snapshot facts only"
+            "detail": "no live probe source; snapshot facts only"
           },
           {
             "label": "Theseus agents",
             "state": "neutral",
-            "detail": "observed agent records retained in agents snapshot · read 2026-12-18T00:15:06Z"
+            "detail": "observed agent records · read 2026-12-18T00:15Z"
           },
           {
             "label": "Agora One",
             "state": "neutral",
-            "detail": "gateway named in verified overlay receipts · not live-probed"
+            "detail": "gateway in verified overlay receipts · not probed"
           },
           {
             "label": "Mac Studio",
             "state": "neutral",
-            "detail": "local compositor host · not live-probed"
+            "detail": "local compositor host · not probed"
           }
         ],
         "data": {
@@ -368,7 +368,7 @@
         "kind": "rich_card",
         "title": "Canvas FireTV delivery note · snapshot",
         "format": "markdown",
-        "body": "Same-key APK installed in place on the physical FireTV; 19 workspaces and rollback retained.\n\nEach Mu widget is an isolated WebView tile over the shared WebGPU background, with its own typed data-in revision. canvasctl controls page, placement, visibility, background and kiosk rotation.\n\nKiosk tiles are authorized snapshots or explicitly marked unavailable; no synthetic sample data is presented.",
+        "body": "Same-key APK installed in place on the physical FireTV; 19 workspaces and rollback retained.\n\nEach Mu widget is an isolated WebView tile over the shared WebGPU background with its own typed data-in revision. canvasctl controls page, placement, visibility, background and kiosk rotation. Kiosk tiles are authorized snapshots or explicitly marked unavailable.",
         "citations": [
           {
             "label": "PR #61",
@@ -730,49 +730,29 @@
         "data": {
           "state": "ready",
           "source": "Authorized Hysteresis/Mu snapshot · read 2026-12-18T00:15:06Z · soil:records/scan fpl/avery/marbles + theseus:agents",
-          "detail": "Authorized snapshot 2026-12-18T00:15:06Z · 8 of 24 observed agents shown",
+          "detail": "4 of 24 observed agents shown · authorized snapshot 2026-12-18T00:15:06Z",
           "provenance": "snapshot"
         },
         "kind": "status_list",
         "nodes": [
           {
-            "detail": "rejected · director director:mycelium-program · task mycelium-program-ha6w · updated 2026-12-16T20:44:57+00:00",
+            "detail": "rejected · mycelium-program-ha6w · 2026-12-16T20:44:57Z",
             "label": "director-worker-mycelium-program-61-t1797x4536x72485",
             "state": "neutral"
           },
           {
-            "detail": "rejected · director director:mycelium-program · task mycelium-program-ha6w · updated 2026-12-16T20:40:52+00:00",
+            "detail": "rejected · mycelium-program-ha6w · 2026-12-16T20:40:52Z",
             "label": "director-worker-mycelium-program-59-t1797x4529x35868",
             "state": "neutral"
           },
           {
-            "detail": "rejected · director director:mycelium-program · task mycelium-program-3cqv · updated 2026-12-16T20:37:22+00:00",
+            "detail": "rejected · mycelium-program-3cqv · 2026-12-16T20:37:22Z",
             "label": "director-worker-mycelium-program-60-t1797x4530x26362",
             "state": "neutral"
           },
           {
-            "detail": "rejected · director director:mycelium-program · task mycelium-program-3cqv · updated 2026-12-16T20:30:01+00:00",
+            "detail": "rejected · mycelium-program-3cqv · 2026-12-16T20:30:01Z",
             "label": "director-worker-mycelium-program-57-t1797x4524x59636",
-            "state": "neutral"
-          },
-          {
-            "detail": "rejected · director director:mycelium-program · task mycelium-program-ha6w · updated 2026-12-16T20:28:35+00:00",
-            "label": "director-worker-mycelium-program-58-t1797x4525x10495",
-            "state": "neutral"
-          },
-          {
-            "detail": "rejected · director director:mycelium-program · task mycelium-program-3cqv · updated 2026-12-16T11:53:03+00:00",
-            "label": "director-worker-mycelium-program-56-t1797x4214x32404",
-            "state": "neutral"
-          },
-          {
-            "detail": "rejected · director director:mycelium-program · task mycelium-program-3cqv · updated 2026-12-16T11:43:09+00:00",
-            "label": "director-worker-mycelium-program-55-t1797x4211x58123",
-            "state": "neutral"
-          },
-          {
-            "detail": "rejected · director director:mycelium-program · task mycelium-program-3cqv · updated 2026-12-16T11:39:00+00:00",
-            "label": "director-worker-mycelium-program-54-t1797x4207x67177",
             "state": "neutral"
           }
         ],
@@ -791,22 +771,22 @@
           {
             "label": "Canonical project",
             "state": "good",
-            "detail": "mycelium · marbles.project@1 project/[\"mycelium\"] · blake3:626ad64e892ec2e08d7fdca03d7faeccb7f6bafa0494fac5717de1f1a973ccaa"
+            "detail": "marbles.project@1 project/[\"mycelium\"] · rev blake3:626ad64e"
           },
           {
             "label": "Marbles tracker",
             "state": "good",
-            "detail": "fpl/avery/marbles · 388 issues · 1:1 canonical project ID (no duplicate project)"
+            "detail": "fpl/avery/marbles · 388 issues · 1:1 canonical project ID"
           },
           {
             "label": "Records / VFS",
             "state": "good",
-            "detail": "fpl/avery/marbles · vfs://fpl/projects/fpl/mycelium/image-links.json · references do not grant access"
+            "detail": "fpl/avery/marbles · vfs://fpl/projects/fpl/mycelium/image-links.json"
           },
           {
             "label": "Hysteresis views",
             "state": "neutral",
-            "detail": "canonical project overview + gallery view collection · kiosk rotation is display preference"
+            "detail": "project overview + gallery views · kiosk display preference"
           }
         ],
         "data": {
@@ -1058,7 +1038,6 @@
     },
     "gallery-line": {
       "spec": {
-        "schema_version": 2,
         "id": "gallery-line",
         "kind": "line",
         "title": "Marbles daily net (created − closed) · snapshot",
@@ -1236,7 +1215,8 @@
           "detail": "Real snapshot-derived series; not live telemetry",
           "observed_at": "2026-12-18T00:15:06+00:00",
           "provenance": "snapshot"
-        }
+        },
+        "schema": "soil.mu.plot.v1"
       }
     },
     "gallery-function": {
@@ -1308,22 +1288,12 @@
             "label": "time_series",
             "state": "good",
             "detail": "sparkline/line series · web Mu + Android TrendView"
-          },
-          {
-            "label": "ranked_bar",
-            "state": "good",
-            "detail": "bar rows + values · web Mu + Android RankedBarView"
-          },
-          {
-            "label": "Mu plot bars / line",
-            "state": "warning",
-            "detail": "real snapshot bars + derived net line; scatter/function tiles honest unavailable"
           }
         ],
         "data": {
           "state": "ready",
           "source": "Coverage contract · docs/mu-gallery-coverage.md · authorized snapshot or honest unavailable",
-          "detail": "Shared web/Android Mu project scope",
+          "detail": "Shared web/Android Mu project scope · key kinds shown",
           "observed_at": "2026-12-18T19:28:13+00:00",
           "provenance": "snapshot"
         }
@@ -1355,16 +1325,6 @@
             "label": "Media / sensors",
             "state": "warning",
             "detail": "media_card, media_transport, model_telemetry, lyrics_display, cdg_viewer, signal_view, spectral_waterfall"
-          },
-          {
-            "label": "Maps / topology",
-            "state": "warning",
-            "detail": "neural_graph, network_topology, spatial_tracks; geo_map only on native signal_view path"
-          },
-          {
-            "label": "Native-only Android renders",
-            "state": "neutral",
-            "detail": "clock, boids, aquarium, conways, PDF asset, stream — not in shared Mu web project yet"
           }
         ],
         "data": {
@@ -1420,48 +1380,28 @@
           {
             "label": "mycelium-r8xj",
             "state": "good",
-            "detail": "open · Task/project/Desktop/session/artifact associations and separate attention projection"
+            "detail": "open · task/project/session/artifact associations"
           },
           {
             "label": "mycelium-3iy2",
             "state": "good",
-            "detail": "open · Loam native resource admission and placement"
+            "detail": "open · Loam native resource admission/placement"
           },
           {
             "label": "mycelium-bgrp",
             "state": "good",
-            "detail": "open · Route Studio durability P0 through existing Theseus Director root"
+            "detail": "open · Studio durability P0 via Theseus Director"
           },
           {
             "label": "hysteresis-reactive-desktops-epic",
             "state": "good",
-            "detail": "open · Hysteresis — agent-curated reactive Soil desktops and project workspaces"
-          },
-          {
-            "label": "hysteresis-live-records-proof",
-            "state": "warning",
-            "detail": "review · Live Soil Desktop/Project/Marbles source qualification"
-          },
-          {
-            "label": "hysteresis-widget-contract",
-            "state": "warning",
-            "detail": "review · Reusable Soil/Mu widget contract and attention policy"
-          },
-          {
-            "label": "hysteresis-spore-presentation",
-            "state": "warning",
-            "detail": "review · Promote reusable widgets to Hysteresis Spore and native/browser presentation"
-          },
-          {
-            "label": "canvas-studio-workspace-chrome-mu",
-            "state": "warning",
-            "detail": "review · Studio Canvas eval: canonical workspace chrome and materialized Mu surfaces"
+            "detail": "open · agent-curated reactive Soil desktops"
           }
         ],
         "data": {
           "state": "ready",
           "source": "marbles.issue@1 · fpl/avery/marbles · project mycelium · read 2026-12-18T19:28:13+00:00",
-          "detail": "8 of 388 canonical project tasks shown · read 2026-12-18T19:28:13+00:00",
+          "detail": "4 of 388 canonical project tasks shown · read 2026-12-18T19:28:13+00:00",
           "provenance": "snapshot"
         }
       }
@@ -1976,28 +1916,28 @@
       "name": "Equal 2x2 grid",
       "slots": [
         [
-          0.03,
-          0.08,
-          0.455,
-          0.42
+          0.025,
+          0.065,
+          0.465,
+          0.455
         ],
         [
-          0.515,
-          0.08,
-          0.455,
-          0.42
+          0.51,
+          0.065,
+          0.465,
+          0.455
         ],
         [
-          0.03,
-          0.53,
-          0.455,
-          0.4
+          0.025,
+          0.535,
+          0.465,
+          0.43
         ],
         [
-          0.515,
-          0.53,
-          0.455,
-          0.4
+          0.51,
+          0.535,
+          0.465,
+          0.43
         ]
       ]
     },
@@ -2005,28 +1945,28 @@
       "name": "Hero left, three stacked right",
       "slots": [
         [
-          0.03,
-          0.08,
-          0.47,
-          0.82
+          0.025,
+          0.065,
+          0.475,
+          0.9
         ],
         [
-          0.52,
-          0.08,
-          0.45,
-          0.255
+          0.515,
+          0.065,
+          0.46,
+          0.29
         ],
         [
-          0.52,
-          0.365,
-          0.45,
-          0.255
+          0.515,
+          0.375,
+          0.46,
+          0.29
         ],
         [
-          0.52,
-          0.65,
-          0.45,
-          0.26
+          0.515,
+          0.685,
+          0.46,
+          0.28
         ]
       ]
     },
@@ -2034,28 +1974,28 @@
       "name": "Hero top, three columns below",
       "slots": [
         [
-          0.03,
-          0.08,
-          0.94,
-          0.43
+          0.025,
+          0.065,
+          0.95,
+          0.47
         ],
         [
-          0.03,
-          0.54,
-          0.3,
-          0.37
+          0.025,
+          0.555,
+          0.305,
+          0.41
         ],
         [
-          0.35,
-          0.54,
-          0.3,
-          0.37
+          0.348,
+          0.555,
+          0.305,
+          0.41
         ],
         [
           0.67,
-          0.54,
-          0.3,
-          0.37
+          0.555,
+          0.305,
+          0.41
         ]
       ]
     }

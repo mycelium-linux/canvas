@@ -54,7 +54,7 @@
       }).map(function (p) { return sx(Number(p.x)).toFixed(1) + ',' + sy(Number(p.y)).toFixed(1); });
       if (!pts.length) return '';
       var color = esc(s.color || ['#5ce1c2', '#ffd166', '#7aa7ff', '#ff8fab'][idx % 4]);
-      if (series.length > 1 || s.name) legend += '<span class="legend-item"><span class="legend-swatch" style="background:' + color + '"></span>' + esc(s.name || ('series ' + (idx + 1))) + '</span>';
+      if (series.length > 1 || s.name) legend += '<span class="legend-item"><span class="legend-swatch" style="background:' + color + '"></span>' + esc(s.name || s.label || ('series ' + (idx + 1))) + '</span>';
       if (kind === 'scatter') {
         return pts.map(function (pair) {
           var xy = pair.split(',');
@@ -82,8 +82,9 @@
   }
   function statusList(nodes) {
     if (!Array.isArray(nodes) || !nodes.length) return '<div class="empty">no nodes</div>';
+    var dense = nodes.length > 4 ? ' dense' : '';
     return nodes.map(function (n) {
-      return '<div class="node"><span class="dot ' + stateClass(n.state) + '"></span>'
+      return '<div class="node' + dense + '"><span class="dot ' + stateClass(n.state) + '"></span>'
         + '<span class="node-label">' + esc(n.label || '') + '</span>'
         + '<span class="node-detail">' + esc(n.detail || '') + '</span></div>';
     }).join('');
@@ -169,7 +170,7 @@
     var dots = nodes.map(function (n) {
       var p = pos[n.id];
       return '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="14" fill="' + colorState(n.state) + '" opacity="0.85"/>'
-        + '<text x="' + p.x.toFixed(1) + '" y="' + (p.y + 30).toFixed(1) + '" text-anchor="middle" fill="#dce6ee" font-size="20">' + esc(n.label || n.id) + '</text>';
+        + '<text x="' + p.x.toFixed(1) + '" y="' + (p.y + 30).toFixed(1) + '" text-anchor="middle" fill="#dce6ee" font-size="13">' + esc(n.label || n.id) + '</text>';
     }).join('');
     return '<div class="map-wrap"><svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet">' + lines + dots + '</svg></div>';
   }
@@ -285,11 +286,11 @@
       freshEl.textContent = stateName === 'live' ? 'LIVE' : stateName === 'stale' ? 'STALE' : 'UNAVAILABLE';
       freshEl.className = 'pill ' + (stateName === 'live' ? 'live' : stateName === 'stale' ? 'stale' : 'unavailable');
     }
+    var data = (spec.data && typeof spec.data === 'object') ? spec.data : {};
     var metaLine = (spec.kind || widget.contract) + ' · ' + widget.contract;
-    if (fresh.observed_at) metaLine += ' · observed ' + fresh.observed_at;
-    if (spec.data && spec.data.source) metaLine += ' · ' + spec.data.source;
-    else if (spec.source) metaLine += ' · ' + spec.source;
-    if (fresh.reason && stateName !== 'live') metaLine += ' · ' + fresh.reason;
+    if (data.state && data.state !== 'ready') metaLine += ' · ' + String(data.state).replace(/_/g, ' ');
+    var observed = data.observed_at || fresh.observed_at;
+    if (observed) metaLine += ' · observed ' + String(observed).replace('+00:00', 'Z');
     meta.textContent = metaLine;
     meta.title = (env.source || '') + ' · ' + sourceText(widget) + (fresh.reason ? ' · ' + fresh.reason : '');
     body.innerHTML = renderBody(widget);
