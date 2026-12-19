@@ -1186,6 +1186,16 @@ mod tests {
         ] {
             assert!(kinds.contains(expected), "missing {expected}: {kinds:?}");
         }
+        // Kiosk data honesty: no fixture/sample tile remains in the gallery.
+        for surface in &document.surfaces {
+            let SurfaceContent::Widget { spec } = &surface.content else {
+                panic!("expected widget surface");
+            };
+            assert_ne!(spec.data.provenance, Provenance::Sample);
+            if let Some(source) = spec.data.source.as_deref() {
+                assert!(!source.to_ascii_uppercase().contains("FIXTURE"), "{}", surface.id);
+            }
+        }
         let fleet = document
             .surfaces
             .iter()
@@ -1194,8 +1204,7 @@ mod tests {
         let SurfaceContent::Widget { spec } = &fleet.content else {
             panic!()
         };
-        assert_eq!(spec.data.provenance, Provenance::Sample);
-        assert!(spec.data.source.as_deref().unwrap().starts_with("FIXTURE"));
+        assert_eq!(spec.data.provenance, Provenance::Snapshot);
         let summary = document
             .surfaces
             .iter()

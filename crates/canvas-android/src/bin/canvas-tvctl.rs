@@ -126,7 +126,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let text_mode = !raw.trim_start().starts_with('{');
     if text_mode {
         let first = raw.split_whitespace().next().unwrap_or_default();
-        if matches!(first, "page" | "tile" | "background") {
+        if matches!(first, "page" | "rotation" | "tile" | "background") {
             return compositor_command(&serial, raw.trim());
         }
     }
@@ -213,7 +213,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 _ => return Err(
-                    "Use inspect, doc, page next|prev|N, tile hide ID / tile place ID X Y W H, background SHADER SPEED, workspace list/read/switch/install, hysteresis PATH [--no-activate], mu-surface push PATH, session list/launch/attach/detach, or presentation JSON"
+                    "Use inspect, doc, page next|prev|N, rotation pause|resume|toggle, tile hide ID / tile place ID X Y W H, background SHADER SPEED, workspace list/read/switch/install, hysteresis PATH [--no-activate], mu-surface push PATH, session list/launch/attach/detach, or presentation JSON"
                         .into(),
                 ),
             };
@@ -412,6 +412,23 @@ fn compositor_command(
                 command: PresentationCommand::ApplyPatch { patch },
             }
         }
+        ["rotation", action] => {
+            let currently_paused = observed["data"]["kiosk_rotation"]["paused"]
+                .as_bool()
+                .unwrap_or(false);
+            let paused = match *action {
+                "pause" => true,
+                "resume" => false,
+                "toggle" => !currently_paused,
+                _ => return Err("rotation expects pause, resume, or toggle".into()),
+            };
+            Request {
+                schema_version: 1,
+                request_id: "tvctl-rotation".into(),
+                expected_revision: Some(expected_revision),
+                command: PresentationCommand::SetKioskRotation { paused },
+            }
+        }
         ["background", shader, speed] => {
             let shader_id: canvas_workspace::BackgroundShader =
                 serde_json::from_value(serde_json::Value::String((*shader).into()))?;
@@ -437,7 +454,7 @@ fn compositor_command(
         }
         _ => {
             return Err(
-                "usage: page next|prev|INDEX | tile hide SURFACE | tile place SURFACE X Y W H | background SHADER SPEED"
+                "usage: page next|prev|INDEX | rotation pause|resume|toggle | tile hide SURFACE | tile place SURFACE X Y W H | background SHADER SPEED"
                     .into(),
             )
         }

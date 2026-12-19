@@ -79,6 +79,11 @@ pub enum Command {
     WorkspacePage {
         index: usize,
     },
+    /// Explicit kiosk rotation pause/resume, applied to presentation timing by
+    /// the host (canvasctl/D-pad both reach the same state).
+    SetKioskRotation {
+        paused: bool,
+    },
     ApplyPatch {
         patch: WorkspacePatch,
     },
@@ -127,6 +132,12 @@ pub enum Command {
     },
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct KioskRotationState {
+    pub paused: bool,
+    pub revision: u64,
+}
+
 #[derive(Clone)]
 pub struct Endpoint {
     task_selection: std::collections::BTreeMap<(String, String), (Option<String>, bool)>,
@@ -148,6 +159,7 @@ pub struct Endpoint {
     mu_surface_allowed: std::collections::BTreeMap<(String, String), std::collections::BTreeSet<String>>,
     mu_surface_intent: std::collections::BTreeMap<(String, String), serde_json::Value>,
     mu_surface_last_key: Option<(String, String)>,
+    kiosk_rotation: Option<KioskRotationState>,
 }
 
 impl Endpoint {
@@ -165,6 +177,7 @@ impl Endpoint {
             mu_surface_allowed: Default::default(),
             mu_surface_intent: Default::default(),
             mu_surface_last_key: None,
+            kiosk_rotation: None,
         }
     }
 
@@ -211,6 +224,8 @@ impl Endpoint {
             }
         }
         snapshot["mu_surface_pages"] = serde_json::Value::Object(pages);
+        snapshot["kiosk_rotation"] = serde_json::to_value(&self.kiosk_rotation)
+            .unwrap_or(serde_json::Value::Null);
         if let Some(surfaces) = snapshot["document"]["surfaces"].as_array_mut() {
             for surface in surfaces {
                 if surface["content"]["spec"]["kind"] != "status_list" {
@@ -752,6 +767,12 @@ impl Endpoint {
                     .as_mut()
                     .ok_or("Endpoint has no catalog")?
                     .select_page(index)?;
+            }
+            Command::SetKioskRotation { paused } => {
+                self.kiosk_rotation = Some(KioskRotationState {
+                    paused,
+                    revision: next_revision,
+                });
             }
             Command::ApplyPatch { patch } => {
                 let previous = self

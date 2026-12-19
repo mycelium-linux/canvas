@@ -26,21 +26,22 @@ def widget_title(spec, wid):
     return spec.get("title") or spec.get("name") or wid
 
 
-def make_doc(gallery):
-    wall = {
-        "0": (0.03, 0.08, 0.455, 0.42),
-        "1": (0.515, 0.08, 0.455, 0.42),
-        "2": (0.03, 0.53, 0.455, 0.40),
-        "3": (0.515, 0.53, 0.455, 0.40),
-    }
+def make_doc(gallery, layout_name=None):
+    layout_name = layout_name or gallery.get("default_layout", "grid-2x2")
+    definitions = gallery.get("layouts", {})
+    if layout_name not in definitions:
+        raise SystemExit(f"unknown shared layout {layout_name!r}; define it in mu-gallery.json layouts")
+    slots = [tuple(slot) for slot in definitions[layout_name]["slots"]]
     pages = []
     for page in gallery["pages"]:
+        if len(page["widgets"]) > len(slots):
+            raise SystemExit(f"layout {layout_name} has {len(slots)} slots, page {page['id']} needs {len(page['widgets'])}")
         pages.append({
             "id": page["id"],
             "name": page["title"],
             "widgets": page["widgets"],
             "tiles": [
-                {"kind": "mu_widget", "widget_id": wid, "bounds": wall[str(i)]}
+                {"kind": "mu_widget", "widget_id": wid, "bounds": slots[i]}
                 for i, wid in enumerate(page["widgets"])
             ],
         })
@@ -179,7 +180,7 @@ def make_doc(gallery):
         "schema_version": 1, "id": "mycelium", "project_id": "mycelium",
         "revision": max(2, revision),
         "theme": {"source": "project"},
-        "background": {"kind": "shader", "shader_id": "tidepool", "speed": 0.35},
+        "background": {"kind": "shader", "shader_id": "aurora-drift", "speed": 0.45},
         "chrome": {"title": "hidden", "canvas_padding": 0, "surface_gap": 0},
         "surfaces": surfaces,
         "layout": layouts[0]["layout"],
@@ -218,11 +219,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--gallery", default=str(ROOT / "config/deploy/firetv/mu-gallery.json"))
+    ap.add_argument("--layout", default=None, help="shared layout variant from mu-gallery.json layouts")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     gallery = json.loads(Path(args.gallery).read_text())
-    document, pages = make_doc(gallery)
+    document, pages = make_doc(gallery, args.layout)
     (out / "workspace-import.json").write_text(json.dumps({
         "schema_version": 1, "request_id": "compositor-workspace-import",
         "expected_revision": None,
@@ -326,6 +328,7 @@ def main():
         "out": str(out), "pages": [p["id"] for p in pages],
         "surfaces": len(document["surfaces"]), "widgets": len(gallery["widgets"]),
         "workspace_revision": document["revision"],
+        "layout": args.layout or gallery.get("default_layout", "grid-2x2"),
     }, indent=2))
 
 

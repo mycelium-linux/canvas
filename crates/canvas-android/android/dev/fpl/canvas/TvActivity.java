@@ -111,6 +111,8 @@ public final class TvActivity extends Activity {
     private final PageRotation pageRotation = new PageRotation();
     private int rotationInterval = 5000;
     private int currentPageCount = 1, currentPageIndex = 0;
+    private long lastKioskRotationRevision = 0;
+    private boolean menuDirty = false;
     private final java.util.Map<String, View> panelCache = new java.util.HashMap<>();
     private String renderedWorkspace = "";
     private int renderedPage = -1;
@@ -655,34 +657,42 @@ public final class TvActivity extends Activity {
             this.asset = source.toString(); this.title = title;
             rasterWidth = Math.max(1, Math.min(width, 1920));
             setOrientation(VERTICAL);
-            // The page is opaque paper; unused fit/scroll bounds are not chrome.
-            setBackgroundColor(Color.TRANSPARENT);
-            image = new PdfPageView(TvActivity.this, Color.parseColor(palette.getString("surface")),
+            int surfaceColor = Color.parseColor(palette.getString("surface"));
+            GradientDrawable readerBg = new GradientDrawable();
+            readerBg.setColor(Color.argb(226, Color.red(surfaceColor), Color.green(surfaceColor), Color.blue(surfaceColor)));
+            readerBg.setCornerRadius(dp(16));
+            readerBg.setStroke(dp(2), Color.parseColor(palette.getString("border")));
+            setBackground(readerBg);
+            setPadding(dp(10), dp(8), dp(10), dp(8));
+            image = new PdfPageView(TvActivity.this, surfaceColor,
                 Color.parseColor(palette.getString("text")), () -> updateZoomLabel());
             scroll = new FrameLayout(TvActivity.this);
+            scroll.setBackgroundColor(Color.TRANSPARENT);
             scroll.addView(image, new FrameLayout.LayoutParams(-1, -1));
+            label = new TextView(TvActivity.this); label.setTextSize(20);
+            label.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
+            label.setSingleLine(true);
+            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            label.setTextColor(Color.parseColor(palette.getString("text")));
+            label.setPadding(dp(6), 0, dp(6), dp(4));
+            addView(label, new LinearLayout.LayoutParams(-1, dp(34)));
             addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
             controls = new LinearLayout(TvActivity.this);
             controls.setGravity(Gravity.CENTER_VERTICAL);
             previous = new Button(TvActivity.this); previous.setText("Previous");
             next = new Button(TvActivity.this); next.setText("Next");
-            fitSheet = new Button(TvActivity.this); fitSheet.setText("Fit sheet");
-            fitDrawing = new Button(TvActivity.this); fitDrawing.setText("Fit drawing");
+            fitSheet = new Button(TvActivity.this); fitSheet.setText("Fit");
+            fitDrawing = new Button(TvActivity.this); fitDrawing.setText("Fit fig");
             sizing = new Button(TvActivity.this); sizing.setText("Zoom");
             styleControl(previous, palette, false); styleControl(next, palette, false);
             styleControl(sizing, palette, false);
             styleControl(fitSheet, palette, false); styleControl(fitDrawing, palette, false);
-            for (Button control : new Button[]{previous,next,sizing,fitSheet,fitDrawing}) control.setTextSize(18);
-            label = new TextView(TvActivity.this); label.setTextSize(16);
-            label.setGravity(Gravity.CENTER);
-            label.setTextColor(Color.parseColor(palette.getString("text")));
-            controls.addView(previous, new LinearLayout.LayoutParams(dp(112), -1));
-            controls.addView(label, new LinearLayout.LayoutParams(0, -1, 1));
-            controls.addView(fitSheet, new LinearLayout.LayoutParams(dp(128), -1));
-            controls.addView(fitDrawing, new LinearLayout.LayoutParams(dp(148), -1));
-            controls.addView(sizing, new LinearLayout.LayoutParams(dp(104), -1));
-            controls.addView(next, new LinearLayout.LayoutParams(dp(96), -1));
-            addView(controls, new LinearLayout.LayoutParams(-1, dp(56)));
+            for (Button control : new Button[]{previous,next,sizing,fitSheet,fitDrawing}) control.setTextSize(21);
+            controls.addView(previous, new LinearLayout.LayoutParams(0, -1, 1));
+            controls.addView(fitSheet, new LinearLayout.LayoutParams(0, -1, 1));
+            controls.addView(sizing, new LinearLayout.LayoutParams(0, -1, 1));
+            controls.addView(next, new LinearLayout.LayoutParams(0, -1, 1));
+            addView(controls, new LinearLayout.LayoutParams(-1, dp(48)));
             previous.setOnClickListener(v -> render(pageIndex - 1));
             next.setOnClickListener(v -> render(pageIndex + 1));
             sizing.setOnClickListener(v -> toggleSizing());
@@ -701,7 +711,7 @@ public final class TvActivity extends Activity {
             if (failedPage >= 0) { render(failedPage); return; }
             sizing.setText("Zoom");
             label.setText(title + " · " + (pageIndex + 1) + " / " + pageCount
-                + " · " + image.mode() + "\nOK zoom | arrows pan | Rewind / Fast-forward sheet | BACK fit / return");
+                + " · " + image.mode() + " · dark page · D-pad pan/OK zoom");
         }
 
         private void applyPageBounds(Bitmap page, double[] bounds) {
@@ -859,6 +869,7 @@ public final class TvActivity extends Activity {
         status.setTextColor(0xffffffff);
         status.setTextSize(24);
         status.setGravity(Gravity.CENTER);
+        status.setVisibility(View.GONE);
         frame.addView(status, new FrameLayout.LayoutParams(-1, -1));
         muteButton = new Button(this);
         muteButton.setTextSize(16);
@@ -918,6 +929,7 @@ public final class TvActivity extends Activity {
         legacyBounds.rightMargin=18; legacyBounds.bottomMargin=14;
         frame.addView(legacyBadge,legacyBounds);
         startOverlayIfConfigured();
+        MuWidgetHost.prewarm("https://hysteresis.myc", getFilesDir(), "fpl/mycelium/project/overview");
         String controlError = nativeStartControl(getFilesDir().getAbsolutePath());
         String decodeError = nativeRegisterDecodeProfile(NativeDecode.describe());
         if (decodeError != null && !decodeError.isEmpty()) android.util.Log.w("CanvasDecode", decodeError);
@@ -1074,7 +1086,7 @@ public final class TvActivity extends Activity {
         video.stopPlayback();
         if (intent.hasExtra("muted")) setSurfaceMuted(intent.getBooleanExtra("muted", false));
         String url = intent.getStringExtra("stream_url");
-        if (url == null) { showStatus("fungOS Fire TV — select a stream"); return; }
+        if (url == null) { status.setVisibility(View.GONE); return; }
         String error = nativeValidate(url);
         if (error == null || !error.isEmpty()) {
             showStatus(error == null ? "Command validation failed" : error);
@@ -1651,6 +1663,7 @@ public final class TvActivity extends Activity {
             long now = android.os.SystemClock.uptimeMillis();
             if (key == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && event.getRepeatCount() == 0) {
                 boolean paused = pageRotation.togglePause(now, rotationInterval);
+                menuDirty = true;
                 showStatus((paused ? "Kiosk paused · " : "Kiosk resumed · ") + (currentPageIndex + 1) + " / " + currentPageCount);
                 lastProjection = "";
                 refreshWorkspace();
@@ -1988,6 +2001,15 @@ public final class TvActivity extends Activity {
             rotationInterval = interval;
             long now = android.os.SystemClock.uptimeMillis();
             if (pageRotation.enter(currentWorkspaceId, now, interval)) { disposeExtraStreams(); clearPanelCache(); }
+            JSONObject kioskRotation = projection.optJSONObject("kiosk_rotation");
+            if (kioskRotation != null) {
+                long rotationRevision = kioskRotation.optLong("revision", 0);
+                if (rotationRevision > lastKioskRotationRevision) {
+                    lastKioskRotationRevision = rotationRevision;
+                    pageRotation.setPaused(kioskRotation.optBoolean("paused", false), now, interval);
+                    menuDirty = true;
+                }
+            }
             JSONArray rotatingPages = projection.getJSONObject("document").optJSONArray("pages");
             int nextPage = pageRotation.due(now, interval, rotatingPages == null ? 0 : rotatingPages.length(), projection.getJSONObject("document").optInt("active_page", 0));
             if (nextPage >= 0) {
@@ -2031,6 +2053,10 @@ public final class TvActivity extends Activity {
                 for (MuWidgetHost host : muWidgetHosts) host.update(projection);
                 legacyBadge.setVisibility(muHost == null && muWidgetHosts.isEmpty() && projectionUsesLegacyNativeWidget(projection) ? View.VISIBLE : View.GONE);
                 if (legacyBadge.getVisibility() == View.VISIBLE) legacyBadge.setText("Legacy native fallback · not Mu");
+                if (menuDirty) {
+                    menuDirty = false;
+                    try { renderWorkspaceMenu(projection); } catch (Exception menuError) { showStatus("Menu failed: " + menuError.getMessage()); }
+                }
                 lastProjection = raw;
                 return;
             }
@@ -2051,6 +2077,7 @@ public final class TvActivity extends Activity {
             styleControl(muteButton, palette, false);
             styleControl(channelButton, palette, false);
             renderWorkspaceMenu(projection);
+            menuDirty = false;
             View previousFocus = getCurrentFocus();
             String focusedTask = currentWorkspaceId.equals(renderedWorkspace) && previousFocus instanceof SignalView
                 ? ((SignalView)previousFocus).surfaceId : "";
@@ -2222,40 +2249,33 @@ public final class TvActivity extends Activity {
                     frame.addView(clock, geometry); widgets.add(clock);
                 } else if (content.getString("kind").equals("widget")
                     && content.getJSONObject("spec").getString("kind").equals("text")) {
-                    TextView reader = new TextView(this);
                     JSONObject spec = content.getJSONObject("spec");
-                    reader.setText(spec.optString("text", surface.getString("title")));
-                    reader.setTextSize(17);
-                    reader.setTextColor(Color.parseColor(palette.getString("text")));
-                    reader.setBackgroundColor(Color.parseColor(palette.getString("surface")));
-                    reader.setGravity(Gravity.TOP | Gravity.LEFT);
-                    reader.setPadding(20, 20, 20, 20);
+                    JSONObject cardSpec = new JSONObject();
+                    cardSpec.put("title", surface.optString("title", "Reader"));
+                    cardSpec.put("format", "markdown");
+                    cardSpec.put("body", spec.optString("text", surface.optString("title")));
+                    if (spec.optJSONObject("data") != null) cardSpec.put("data", spec.getJSONObject("data"));
+                    RichCardView reader = new RichCardView(this, cardSpec, palette);
                     frame.addView(reader, geometry); widgets.add(reader);
+                    richCards.put(surface.getString("id"), reader);
                 } else {
-                    TextView widget;
                     String kind = content.getString("kind");
                     if (kind.equals("widget") && content.getJSONObject("spec").getString("kind").equals("clock")) {
                         TextClock clock = new TextClock(this);
                         clock.setFormat12Hour("h:mm:ss a"); clock.setFormat24Hour("HH:mm:ss");
-                        widget = clock;
+                        clock.setTextSize(28);
+                        clock.setTextColor(Color.parseColor(palette.getString("text")));
+                        clock.setBackgroundColor(Color.parseColor(palette.getString("surface")));
+                        clock.setGravity(Gravity.CENTER);
+                        clock.setPadding(20, 20, 20, 20);
+                        frame.addView(clock, geometry); widgets.add(clock);
                     } else {
-                        widget = new TextView(this);
-                        String label = surface.getString("title");
-                        if (kind.equals("scene")) {
-                            JSONArray nodes = content.getJSONObject("scene").getJSONArray("nodes");
-                            for (int n = 0; n < nodes.length(); n++) {
-                                JSONObject node = nodes.getJSONObject(n).getJSONObject("content");
-                                if (node.getString("kind").equals("text")) label += "\n" + node.getString("text");
-                            }
-                        } else label += "\nUnsupported on TV: " + kind;
-                        widget.setText(label);
+                        // Unimplemented content kinds are hidden gracefully in
+                        // the kiosk rather than showing a placeholder tile.
+                        android.util.Log.w("CanvasPresentation", "Skipping unsupported content kind=" + kind
+                            + " surface=" + surface.getString("id"));
+                        continue;
                     }
-                    widget.setTextSize(widget instanceof TextClock ? 28 : 18);
-                    widget.setTextColor(Color.parseColor(palette.getString("text")));
-                    widget.setBackgroundColor(Color.parseColor(palette.getString("surface")));
-                    widget.setGravity(Gravity.CENTER);
-                    widget.setPadding(20, 20, 20, 20);
-                    frame.addView(widget, geometry); widgets.add(widget);
                 }
                 if (!cacheKey.isEmpty() && widgets.size() > beforeWidgets && panelCache.size() < 12) {
                     View panel = widgets.get(widgets.size() - 1);

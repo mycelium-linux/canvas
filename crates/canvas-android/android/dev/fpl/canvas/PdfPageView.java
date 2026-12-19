@@ -13,6 +13,12 @@ import android.view.View;
 final class PdfPageView extends View {
     private final PdfViewport viewport=new PdfViewport();
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+    private final android.graphics.ColorMatrixColorFilter darkPage;
+    { android.graphics.ColorMatrix matrix=new android.graphics.ColorMatrix(new float[]{
+        -0.90f,0,0,0,232,
+        0,-0.90f,0,0,232,
+        0,0,-0.90f,0,232,
+        0,0,0,1,0}); darkPage=new android.graphics.ColorMatrixColorFilter(matrix); }
     private Bitmap page;
     private String error="";
     private final Runnable changed;
@@ -54,7 +60,7 @@ final class PdfPageView extends View {
         canvas.save();
         canvas.translate(getWidth()/2f-viewport.centerX()*scale+viewport.x,
             getHeight()/2f-viewport.centerY()*scale+viewport.y);
-        canvas.scale(scale,scale); canvas.drawBitmap(page,0,0,paint); canvas.restore();
+        canvas.scale(scale,scale); paint.setColorFilter(darkPage); canvas.drawBitmap(page,0,0,paint); paint.setColorFilter(null); canvas.restore();
     }
     @Override public boolean onKeyDown(int key,KeyEvent event) {
         if(key==KeyEvent.KEYCODE_DPAD_CENTER||key==KeyEvent.KEYCODE_ENTER) {

@@ -39,22 +39,29 @@
     });
     if (minX === maxX) maxX = minX + 1;
     if (minY === maxY) maxY = minY + 1;
-    var W = 800, H = 300, pad = 24;
+    var W = 800, H = 300, pad = 28;
     function sx(x) { return pad + (x - minX) / (maxX - minX) * (W - pad * 2); }
     function sy(y) { return H - pad - (y - minY) / (maxY - minY) * (H - pad * 2); }
+    var grid = '';
+    for (var g = 1; g <= 3; g++) {
+      var gy = pad + (H - pad * 2) * g / 4;
+      grid += '<line x1="' + pad + '" y1="' + gy.toFixed(1) + '" x2="' + (W - pad) + '" y2="' + gy.toFixed(1) + '" stroke="rgba(120,150,175,.18)" stroke-width="1"/>';
+    }
+    var legend = '';
     var paths = series.map(function (s, idx) {
       var pts = (Array.isArray(s.points) ? s.points : []).filter(function (p) {
         return isFinite(Number(p.x)) && isFinite(Number(p.y));
       }).map(function (p) { return sx(Number(p.x)).toFixed(1) + ',' + sy(Number(p.y)).toFixed(1); });
       if (!pts.length) return '';
       var color = esc(s.color || ['#5ce1c2', '#ffd166', '#7aa7ff', '#ff8fab'][idx % 4]);
+      if (series.length > 1 || s.name) legend += '<span class="legend-item"><span class="legend-swatch" style="background:' + color + '"></span>' + esc(s.name || ('series ' + (idx + 1))) + '</span>';
       if (kind === 'scatter') {
         return pts.map(function (pair) {
           var xy = pair.split(',');
-          return '<circle cx="' + xy[0] + '" cy="' + xy[1] + '" r="4" fill="' + color + '"/>';
+          return '<circle cx="' + xy[0] + '" cy="' + xy[1] + '" r="6" fill="' + color + '"/>';
         }).join('');
       }
-      return '<polyline fill="none" stroke="' + color + '" stroke-width="3" points="' + pts.join(' ') + '"/>';
+      return '<polyline fill="none" stroke="' + color + '" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" points="' + pts.join(' ') + '"/>';
     }).join('');
     if (kind === 'bars') {
       var first = series[0] || { points: [] };
@@ -70,7 +77,8 @@
           + '<span class="bar-value">' + esc(value) + '</span></div>';
       }).join('') + '</div>';
     }
-    return '<svg class="plot" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' + paths + '</svg>';
+    return (legend ? '<div class="legend">' + legend + '</div>' : '')
+      + '<svg class="plot" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' + grid + paths + '</svg>';
   }
   function statusList(nodes) {
     if (!Array.isArray(nodes) || !nodes.length) return '<div class="empty">no nodes</div>';
@@ -161,7 +169,7 @@
     var dots = nodes.map(function (n) {
       var p = pos[n.id];
       return '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="14" fill="' + colorState(n.state) + '" opacity="0.85"/>'
-        + '<text x="' + p.x.toFixed(1) + '" y="' + (p.y + 30).toFixed(1) + '" text-anchor="middle" fill="#dce6ee" font-size="15">' + esc(n.label || n.id) + '</text>';
+        + '<text x="' + p.x.toFixed(1) + '" y="' + (p.y + 30).toFixed(1) + '" text-anchor="middle" fill="#dce6ee" font-size="20">' + esc(n.label || n.id) + '</text>';
     }).join('');
     return '<div class="map-wrap"><svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet">' + lines + dots + '</svg></div>';
   }
@@ -263,21 +271,28 @@
   function render() {
     var env = state.envelope, widget = state.widget;
     var title = document.getElementById('title'), rev = document.getElementById('rev'),
-        meta = document.getElementById('meta'), body = document.getElementById('body'), foot = document.getElementById('foot');
+        meta = document.getElementById('meta'), body = document.getElementById('body'),
+        freshEl = document.getElementById('fresh');
     var tile = document.getElementById('tile');
     if (tile) tile.className = state.focused ? 'focused' : '';
     if (!env || !widget) return;
     var spec = widget.spec || {};
     var fresh = env.freshness || {};
+    var stateName = String(fresh.state || 'unavailable').toLowerCase();
     title.textContent = spec.title || spec.name || widget.id;
     rev.textContent = 'rev ' + env.revision + ' · ' + (env.delivery || 'snapshot');
-    meta.textContent = widget.id + ' · ' + (spec.kind || widget.contract) + ' · ' + widget.contract
-      + ' · ' + String(fresh.state || 'unavailable').toUpperCase() + (fresh.stale ? ' · stale=true' : '')
-      + ' · ' + env.page_id + ' · isolated tile';
+    if (freshEl) {
+      freshEl.textContent = stateName === 'live' ? 'LIVE' : stateName === 'stale' ? 'STALE' : 'UNAVAILABLE';
+      freshEl.className = 'pill ' + (stateName === 'live' ? 'live' : stateName === 'stale' ? 'stale' : 'unavailable');
+    }
+    var metaLine = (spec.kind || widget.contract) + ' · ' + widget.contract;
+    if (fresh.observed_at) metaLine += ' · observed ' + fresh.observed_at;
+    if (spec.data && spec.data.source) metaLine += ' · ' + spec.data.source;
+    else if (spec.source) metaLine += ' · ' + spec.source;
+    if (fresh.reason && stateName !== 'live') metaLine += ' · ' + fresh.reason;
+    meta.textContent = metaLine;
+    meta.title = (env.source || '') + ' · ' + sourceText(widget) + (fresh.reason ? ' · ' + fresh.reason : '');
     body.innerHTML = renderBody(widget);
-    var f = (env.source || '') + ' · ' + sourceText(widget) + (fresh.observed_at ? ' · observed ' + fresh.observed_at : '')
-      + (fresh.read_at ? ' · read ' + fresh.read_at : '') + (fresh.reason ? ' · ' + fresh.reason : '');
-    foot.textContent = f;
     if (spec.kind === 'clock') {
       var updateClock = function () {
         var el = document.getElementById('clock-big');

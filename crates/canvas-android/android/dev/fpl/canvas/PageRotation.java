@@ -18,6 +18,13 @@ final class PageRotation {
 
     boolean paused() { return paused; }
 
+    /** Explicit remote/control resume (also clears a stuck paused kiosk). */
+    void setPaused(boolean value, long now, int interval) {
+        if (paused == value) return;
+        paused = value;
+        if (!paused) defer(now, interval);
+    }
+
     boolean togglePause(long now, int interval) {
         if (paused) {
             paused = false;

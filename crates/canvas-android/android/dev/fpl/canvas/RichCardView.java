@@ -22,20 +22,21 @@ final class RichCardView extends LinearLayout {
     RichCardView(Context context, JSONObject spec, JSONObject palette) throws Exception {
         super(context);
         setOrientation(VERTICAL);
-        int pad = dp(12);
+        int pad = dp(22);
         setPadding(pad, pad, pad, pad);
         int foreground = Color.parseColor(palette.getString("text"));
         int muted = Color.parseColor(palette.getString("text_muted"));
         GradientDrawable shape = new GradientDrawable();
-        shape.setColor(Color.parseColor(palette.getString("surface")));
-        shape.setCornerRadius(dp(10));
-        shape.setStroke(dp(1), Color.parseColor(palette.getString("border")));
+        int surface = Color.parseColor(palette.getString("surface"));
+        shape.setColor(Color.argb(218, Color.red(surface), Color.green(surface), Color.blue(surface)));
+        shape.setCornerRadius(dp(16));
+        shape.setStroke(dp(2), Color.parseColor(palette.getString("border")));
         setBackground(shape);
 
         heading = new TextView(context);
         heading.setText(spec.getString("title"));
         heading.setTextColor(foreground);
-        heading.setTextSize(17);
+        heading.setTextSize(29);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         addView(heading, new LayoutParams(-1, -2));
 
@@ -44,9 +45,10 @@ final class RichCardView extends LinearLayout {
         body = new TextView(context);
         body.setText(spec.getString("body"));
         body.setTextColor(format.equals("diff") ? Color.parseColor(palette.getString("info")) : foreground);
-        body.setTextSize(code ? 15 : 14);
+        body.setTextSize(code ? 20 : 22);
         body.setTypeface(code ? Typeface.MONOSPACE : Typeface.DEFAULT);
-        body.setPadding(0, dp(8), 0, dp(8));
+        body.setPadding(0, dp(10), 0, dp(10));
+        body.setLineSpacing(dp(4), 1.0f);
         body.setGravity(Gravity.TOP | Gravity.LEFT);
         ScrollView scroll = new ScrollView(context);
         scroll.setFocusable(true);
@@ -74,7 +76,7 @@ final class RichCardView extends LinearLayout {
         footer.setText((code ? spec.optString("language", format) + " · " : "")
             + "D-pad: scroll" + (labels.length() == 0 ? "" : "\n" + labels));
         footer.setTextColor(muted);
-        footer.setTextSize(11);
+        footer.setTextSize(14);
         addView(footer, new LayoutParams(-1, -2));
     }
 

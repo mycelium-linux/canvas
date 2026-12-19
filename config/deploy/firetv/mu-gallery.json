@@ -19,14 +19,14 @@
     "read_at": "2026-12-18T19:28:13+00:00",
     "source_revision_ms": 1797622093,
     "stale_after_ms": 15000,
-    "note": "authorized canonical project mycelium read; existing Hysteresis/Mu fleet snapshot retained with its own observed_at; fixtures labelled"
+    "note": "authorized canonical project mycelium read; every kiosk tile is an authorized snapshot or explicitly unavailable, stale-labelled; no synthetic sample data"
   },
   "refresh_ms": 15000,
-  "refresh_label": "15s refresh \u00b7 12s kiosk",
+  "refresh_label": "15s refresh · 12s kiosk",
   "pages": [
     {
       "id": "overview",
-      "title": "Mycelium \u00b7 project overview",
+      "title": "Mycelium · project overview",
       "widgets": [
         "project-summary",
         "mycelium-tasks-list",
@@ -36,7 +36,7 @@
     },
     {
       "id": "resources",
-      "title": "Mycelium \u00b7 resources",
+      "title": "Mycelium · resources",
       "widgets": [
         "mycelium-resources",
         "mycelium-images",
@@ -46,7 +46,7 @@
     },
     {
       "id": "charts-line",
-      "title": "Charts \u00b7 Line & Sparkline",
+      "title": "Charts · Line & Sparkline",
       "widgets": [
         "marbles-activity",
         "throughput",
@@ -56,7 +56,7 @@
     },
     {
       "id": "charts-bars",
-      "title": "Charts \u00b7 Bars & Scatter",
+      "title": "Charts · Bars & Scatter",
       "widgets": [
         "project-bars",
         "gallery-bars",
@@ -66,7 +66,7 @@
     },
     {
       "id": "tables",
-      "title": "Lists \u00b7 Status \u00b7 Rich Card",
+      "title": "Lists · Status · Rich Card",
       "widgets": [
         "fleet-status",
         "agents",
@@ -76,7 +76,7 @@
     },
     {
       "id": "timeline-map",
-      "title": "Timeline \u00b7 KPI \u00b7 Map",
+      "title": "Timeline · KPI · Map",
       "widgets": [
         "kpi-board",
         "deploy-timeline",
@@ -86,7 +86,7 @@
     },
     {
       "id": "coverage",
-      "title": "Coverage \u00b7 Supported & Unavailable",
+      "title": "Coverage · Supported & Unavailable",
       "widgets": [
         "coverage-supported",
         "coverage-unavailable",
@@ -101,34 +101,35 @@
         "schema_version": 2,
         "id": "fleet-status",
         "kind": "status_list",
-        "title": "Compute mesh \u00b7 FIXTURE",
+        "title": "Fleet observed · snapshot · no live probe",
         "nodes": [
           {
-            "label": "Avery's Mac Studio",
-            "state": "good",
-            "detail": "local"
+            "label": "Fleet telemetry",
+            "state": "warning",
+            "detail": "live mesh probe source not attached; snapshot facts only"
+          },
+          {
+            "label": "Theseus agents",
+            "state": "neutral",
+            "detail": "observed agent records retained in agents snapshot · read 2026-12-18T00:15:06Z"
           },
           {
             "label": "Agora One",
-            "state": "good",
-            "detail": "gpu"
-          },
-          {
-            "label": "MCP Bridge",
-            "state": "warning",
-            "detail": "252 ms"
-          },
-          {
-            "label": "Elmer's",
             "state": "neutral",
-            "detail": "streaming"
+            "detail": "gateway named in verified overlay receipts · not live-probed"
+          },
+          {
+            "label": "Mac Studio",
+            "state": "neutral",
+            "detail": "local compositor host · not live-probed"
           }
         ],
         "data": {
-          "state": "ready",
-          "source": "FIXTURE \u00b7 config/widgets/ops-nodes.json \u00b7 not live",
-          "detail": "FIXTURE \u00b7 canonical widget fixture",
-          "provenance": "sample"
+          "state": "no_data",
+          "source": "Existing receipt/deployment facts + theseus:agents snapshot · no live probe source",
+          "detail": "Honest unavailable live telemetry · read 2026-12-18T19:28:13+00:00",
+          "observed_at": "2026-12-18T19:28:13+00:00",
+          "provenance": "snapshot"
         }
       }
     },
@@ -137,32 +138,38 @@
         "schema_version": 2,
         "id": "recent-events",
         "kind": "event_log",
-        "title": "Recent events \u00b7 FIXTURE",
+        "title": "Canvas delivery events · snapshot",
         "query": null,
         "paused": false,
-        "follow": true,
+        "follow": false,
         "entries": [
           {
-            "timestamp": "06:34:10",
-            "message": "Canvas deployment completed",
+            "timestamp": "19:28:13",
+            "message": "Canonical Mycelium project snapshot read · 388 issues",
             "level": "good"
           },
           {
-            "timestamp": "06:35:22",
-            "message": "MCP Bridge latency above 250 ms",
-            "level": "warning"
+            "timestamp": "19:10:56",
+            "message": "Compositor slice committed c39cc74 on PR #61 branch",
+            "level": "good"
           },
           {
-            "timestamp": "06:36:04",
-            "message": "Elmer's stream resumed at seq 1842",
+            "timestamp": "18:47:43",
+            "message": "FireTV APK 0.1.90-compositor installed in place (same key)",
+            "level": "good"
+          },
+          {
+            "timestamp": "18:39:00",
+            "message": "Physical TV rotation and per-widget revision evidence captured",
             "level": "neutral"
           }
         ],
         "data": {
           "state": "ready",
-          "source": "FIXTURE \u00b7 config/widgets/ops-events.json \u00b7 not live",
-          "detail": "FIXTURE \u00b7 canonical widget fixture",
-          "provenance": "sample"
+          "source": "Git branch feat/firetv-hysteresis-tv-1218 + docs/receipts/firetv-mu-compositor-20261219.md · read 2026-12-18T19:28:13+00:00",
+          "detail": "Historical delivery facts snapshot; not live stream",
+          "observed_at": "2026-12-18T19:28:13+00:00",
+          "provenance": "snapshot"
         }
       }
     },
@@ -171,81 +178,138 @@
         "schema_version": 2,
         "id": "throughput",
         "kind": "time_series",
-        "title": "Request throughput \u00b7 FIXTURE",
-        "unit": "req/s",
+        "title": "Marbles daily created/closed · snapshot",
+        "unit": "issues",
         "series": [
           {
-            "label": "api",
+            "label": "created",
             "points": [
               {
                 "x": 0,
-                "y": 118
+                "y": 133
               },
               {
                 "x": 1,
-                "y": 126
+                "y": 84
               },
               {
                 "x": 2,
-                "y": 121
+                "y": 26
               },
               {
                 "x": 3,
-                "y": 142
+                "y": 262
               },
               {
                 "x": 4,
-                "y": 151
+                "y": 34
               },
               {
                 "x": 5,
-                "y": 147
+                "y": 17
               },
               {
                 "x": 6,
-                "y": 164
+                "y": 73
+              },
+              {
+                "x": 7,
+                "y": 41
+              },
+              {
+                "x": 8,
+                "y": 25
+              },
+              {
+                "x": 9,
+                "y": 19
+              },
+              {
+                "x": 10,
+                "y": 58
+              },
+              {
+                "x": 11,
+                "y": 18
+              },
+              {
+                "x": 12,
+                "y": 5
+              },
+              {
+                "x": 13,
+                "y": 0
               }
             ]
           },
           {
-            "label": "worker",
+            "label": "closed",
             "points": [
               {
                 "x": 0,
-                "y": 76
+                "y": 14
               },
               {
                 "x": 1,
-                "y": 81
+                "y": 16
               },
               {
                 "x": 2,
-                "y": 79
+                "y": 6
               },
               {
                 "x": 3,
-                "y": 88
+                "y": 22
               },
               {
                 "x": 4,
-                "y": 91
+                "y": 22
               },
               {
                 "x": 5,
-                "y": 96
+                "y": 9
               },
               {
                 "x": 6,
-                "y": 101
+                "y": 2
+              },
+              {
+                "x": 7,
+                "y": 5
+              },
+              {
+                "x": 8,
+                "y": 1
+              },
+              {
+                "x": 9,
+                "y": 5
+              },
+              {
+                "x": 10,
+                "y": 8
+              },
+              {
+                "x": 11,
+                "y": 1
+              },
+              {
+                "x": 12,
+                "y": 0
+              },
+              {
+                "x": 13,
+                "y": 0
               }
             ]
           }
         ],
         "data": {
           "state": "ready",
-          "source": "FIXTURE \u00b7 config/widgets/ops-timeseries.json \u00b7 not live",
-          "detail": "FIXTURE \u00b7 canonical widget fixture",
-          "provenance": "sample"
+          "source": "soil:records/scan fpl/avery/marbles · read 2026-12-18T00:15:06+00:00 · marbles.marbles_event@1 daily counts ending 2026-12-18",
+          "detail": "14-day daily created/closed issue counts from authorized snapshot",
+          "observed_at": "2026-12-18T00:15:06+00:00",
+          "provenance": "snapshot"
         }
       }
     },
@@ -254,34 +318,46 @@
         "schema_version": 2,
         "id": "runtimes",
         "kind": "ranked_bar",
-        "title": "Slowest runtimes \u00b7 FIXTURE",
+        "title": "Marbles issues by status · snapshot",
+        "unit": "issues",
         "bars": [
           {
-            "label": "qwen3-8b-mlx-4bit",
-            "value": 154173,
-            "state": "critical"
+            "label": "open",
+            "value": 338,
+            "state": "good"
           },
           {
-            "label": "voxcpm2-jarvis-cuda",
-            "value": 6685,
+            "label": "review",
+            "value": 39,
+            "state": "good"
+          },
+          {
+            "label": "blocked",
+            "value": 8,
             "state": "warning"
           },
           {
-            "label": "qwen3-30b-a3b-q3",
-            "value": 5502,
+            "label": "in_progress",
+            "value": 1,
             "state": "warning"
           },
           {
-            "label": "macos-say-tts",
-            "value": 43
+            "label": "deferred",
+            "value": 2,
+            "state": "good"
+          },
+          {
+            "label": "closed",
+            "value": 0,
+            "state": "good"
           }
         ],
-        "unit": "ms",
         "data": {
           "state": "ready",
-          "source": "FIXTURE \u00b7 config/widgets/ops-ranked-bar.json \u00b7 not live",
-          "detail": "FIXTURE \u00b7 canonical widget fixture",
-          "provenance": "sample"
+          "source": "marbles.issue@1 · fpl/avery/marbles · project mycelium · 388 canonical project issues · read 2026-12-18T19:28:13+00:00",
+          "detail": "Real canonical project issue status counts",
+          "observed_at": "2026-12-18T19:28:13+00:00",
+          "provenance": "snapshot"
         }
       }
     },
@@ -290,23 +366,22 @@
         "schema_version": 2,
         "id": "ops-rich-code",
         "kind": "rich_card",
-        "title": "Deployment change \u00b7 FIXTURE",
-        "format": "diff",
-        "language": "rust",
-        "body": "- let fps = 60;\n+ let fps = profile.target_fps.min(24);\n\n// Theme and cadence remain host-owned.",
+        "title": "Canvas FireTV delivery note · snapshot",
+        "format": "markdown",
+        "body": "Same-key APK installed in place on the physical FireTV; 19 workspaces and rollback retained.\n\nEach Mu widget is an isolated WebView tile over the shared WebGPU background, with its own typed data-in revision. canvasctl controls page, placement, visibility, background and kiosk rotation.\n\nKiosk tiles are authorized snapshots or explicitly marked unavailable; no synthetic sample data is presented.",
         "citations": [
           {
-            "label": "canvas-edge",
-            "url": "fpl://dock/canvas-edge"
+            "label": "PR #61",
+            "url": "fpl://canvas/pr/61"
           }
         ],
         "data": {
           "state": "ready",
-          "source": "FIXTURE \u00b7 config/widgets/ops-rich-code.json \u00b7 not live",
-          "detail": "FIXTURE \u00b7 canonical widget fixture",
-          "provenance": "sample"
-        },
-        "chrome": "drag_only"
+          "source": "docs/receipts/firetv-mu-compositor-20261219.md + PR #61 branch · read 2026-12-18T19:28:13+00:00",
+          "detail": "Delivery summary snapshot",
+          "observed_at": "2026-12-18T19:28:13+00:00",
+          "provenance": "snapshot"
+        }
       }
     },
     "marbles-activity": {
@@ -440,7 +515,7 @@
             ]
           }
         ],
-        "source": "soil:records/scan fpl/avery/marbles \u00b7 read 2026-12-18T00:15:06+00:00 \u00b7 revision 1797551122 \u00b7 marbles.marbles_event@1 daily created/closed counts ending 2026-12-18",
+        "source": "soil:records/scan fpl/avery/marbles · read 2026-12-18T00:15:06+00:00 · revision 1797551122 · marbles.marbles_event@1 daily created/closed counts ending 2026-12-18",
         "table": [
           {
             "id": "created:2026-12-05",
@@ -639,13 +714,13 @@
             "y": 0
           }
         ],
-        "title": "FPL Desktop \u00b7 Marbles activity \u00b7 14d \u00b7 snapshot",
+        "title": "FPL Desktop · Marbles activity · 14d · snapshot",
         "x-label": "day",
         "y-label": "events",
         "data": {
           "state": "ready",
-          "source": "Authorized Hysteresis/Mu snapshot \u00b7 read 2026-12-18T00:15:06Z \u00b7 soil:records/scan fpl/avery/marbles + theseus:agents",
-          "detail": "Authorized snapshot 2026-12-18T00:15:06Z \u00b7 stale",
+          "source": "Authorized Hysteresis/Mu snapshot · read 2026-12-18T00:15:06Z · soil:records/scan fpl/avery/marbles + theseus:agents",
+          "detail": "Authorized snapshot 2026-12-18T00:15:06Z · stale",
           "provenance": "snapshot"
         }
       }
@@ -654,56 +729,56 @@
       "spec": {
         "data": {
           "state": "ready",
-          "source": "Authorized Hysteresis/Mu snapshot \u00b7 read 2026-12-18T00:15:06Z \u00b7 soil:records/scan fpl/avery/marbles + theseus:agents",
-          "detail": "Authorized snapshot 2026-12-18T00:15:06Z \u00b7 8 of 24 observed agents shown",
+          "source": "Authorized Hysteresis/Mu snapshot · read 2026-12-18T00:15:06Z · soil:records/scan fpl/avery/marbles + theseus:agents",
+          "detail": "Authorized snapshot 2026-12-18T00:15:06Z · 8 of 24 observed agents shown",
           "provenance": "snapshot"
         },
         "kind": "status_list",
         "nodes": [
           {
-            "detail": "rejected \u00b7 director director:mycelium-program \u00b7 task mycelium-program-ha6w \u00b7 updated 2026-12-16T20:44:57+00:00",
+            "detail": "rejected · director director:mycelium-program · task mycelium-program-ha6w · updated 2026-12-16T20:44:57+00:00",
             "label": "director-worker-mycelium-program-61-t1797x4536x72485",
             "state": "neutral"
           },
           {
-            "detail": "rejected \u00b7 director director:mycelium-program \u00b7 task mycelium-program-ha6w \u00b7 updated 2026-12-16T20:40:52+00:00",
+            "detail": "rejected · director director:mycelium-program · task mycelium-program-ha6w · updated 2026-12-16T20:40:52+00:00",
             "label": "director-worker-mycelium-program-59-t1797x4529x35868",
             "state": "neutral"
           },
           {
-            "detail": "rejected \u00b7 director director:mycelium-program \u00b7 task mycelium-program-3cqv \u00b7 updated 2026-12-16T20:37:22+00:00",
+            "detail": "rejected · director director:mycelium-program · task mycelium-program-3cqv · updated 2026-12-16T20:37:22+00:00",
             "label": "director-worker-mycelium-program-60-t1797x4530x26362",
             "state": "neutral"
           },
           {
-            "detail": "rejected \u00b7 director director:mycelium-program \u00b7 task mycelium-program-3cqv \u00b7 updated 2026-12-16T20:30:01+00:00",
+            "detail": "rejected · director director:mycelium-program · task mycelium-program-3cqv · updated 2026-12-16T20:30:01+00:00",
             "label": "director-worker-mycelium-program-57-t1797x4524x59636",
             "state": "neutral"
           },
           {
-            "detail": "rejected \u00b7 director director:mycelium-program \u00b7 task mycelium-program-ha6w \u00b7 updated 2026-12-16T20:28:35+00:00",
+            "detail": "rejected · director director:mycelium-program · task mycelium-program-ha6w · updated 2026-12-16T20:28:35+00:00",
             "label": "director-worker-mycelium-program-58-t1797x4525x10495",
             "state": "neutral"
           },
           {
-            "detail": "rejected \u00b7 director director:mycelium-program \u00b7 task mycelium-program-3cqv \u00b7 updated 2026-12-16T11:53:03+00:00",
+            "detail": "rejected · director director:mycelium-program · task mycelium-program-3cqv · updated 2026-12-16T11:53:03+00:00",
             "label": "director-worker-mycelium-program-56-t1797x4214x32404",
             "state": "neutral"
           },
           {
-            "detail": "rejected \u00b7 director director:mycelium-program \u00b7 task mycelium-program-3cqv \u00b7 updated 2026-12-16T11:43:09+00:00",
+            "detail": "rejected · director director:mycelium-program · task mycelium-program-3cqv · updated 2026-12-16T11:43:09+00:00",
             "label": "director-worker-mycelium-program-55-t1797x4211x58123",
             "state": "neutral"
           },
           {
-            "detail": "rejected \u00b7 director director:mycelium-program \u00b7 task mycelium-program-3cqv \u00b7 updated 2026-12-16T11:39:00+00:00",
+            "detail": "rejected · director director:mycelium-program · task mycelium-program-3cqv · updated 2026-12-16T11:39:00+00:00",
             "label": "director-worker-mycelium-program-54-t1797x4207x67177",
             "state": "neutral"
           }
         ],
         "schema": "soil.mu.status_list.v1",
-        "source": "soil:records/scan theseus:agents \u00b7 soil \u00b7 /home/ajmwagar/.local/share/theseus/records \u00b7 theseus.agent.v1 \u00b7 546 observed agents (done 17, escalated 316, failed 2, orphaned 10, rejected 149, running 52) \u00b7 read 2026-12-18T00:15:06+00:00 \u00b7 revision 1797453897414",
-        "title": "FPL \u00b7 Directors and workers \u00b7 snapshot"
+        "source": "soil:records/scan theseus:agents · soil · /home/ajmwagar/.local/share/theseus/records · theseus.agent.v1 · 546 observed agents (done 17, escalated 316, failed 2, orphaned 10, rejected 149, running 52) · read 2026-12-18T00:15:06+00:00 · revision 1797453897414",
+        "title": "FPL · Directors and workers · snapshot"
       }
     },
     "project-summary": {
@@ -711,33 +786,33 @@
         "schema_version": 2,
         "id": "project-summary",
         "kind": "status_list",
-        "title": "Mycelium \u00b7 canonical project",
+        "title": "Mycelium · canonical project",
         "nodes": [
           {
             "label": "Canonical project",
             "state": "good",
-            "detail": "mycelium \u00b7 marbles.project@1 project/[\"mycelium\"] \u00b7 blake3:626ad64e892ec2e08d7fdca03d7faeccb7f6bafa0494fac5717de1f1a973ccaa"
+            "detail": "mycelium · marbles.project@1 project/[\"mycelium\"] · blake3:626ad64e892ec2e08d7fdca03d7faeccb7f6bafa0494fac5717de1f1a973ccaa"
           },
           {
             "label": "Marbles tracker",
             "state": "good",
-            "detail": "fpl/avery/marbles \u00b7 388 issues \u00b7 1:1 canonical project ID (no duplicate project)"
+            "detail": "fpl/avery/marbles · 388 issues · 1:1 canonical project ID (no duplicate project)"
           },
           {
             "label": "Records / VFS",
             "state": "good",
-            "detail": "fpl/avery/marbles \u00b7 vfs://fpl/projects/fpl/mycelium/image-links.json \u00b7 references do not grant access"
+            "detail": "fpl/avery/marbles · vfs://fpl/projects/fpl/mycelium/image-links.json · references do not grant access"
           },
           {
             "label": "Hysteresis views",
             "state": "neutral",
-            "detail": "canonical project overview + gallery view collection \u00b7 kiosk rotation is display preference"
+            "detail": "canonical project overview + gallery view collection · kiosk rotation is display preference"
           }
         ],
         "data": {
           "state": "ready",
-          "source": "Records book fpl/avery/marbles \u00b7 project/[\"mycelium\"] \u00b7 revision blake3:626ad64e892ec2e08d7fdca03d7faeccb7f6bafa0494fac5717de1f1a973ccaa \u00b7 read 2026-12-18T19:28:13+00:00",
-          "detail": "Canonical project mycelium \u00b7 read 2026-12-18T19:28:13+00:00",
+          "source": "Records book fpl/avery/marbles · project/[\"mycelium\"] · revision blake3:626ad64e892ec2e08d7fdca03d7faeccb7f6bafa0494fac5717de1f1a973ccaa · read 2026-12-18T19:28:13+00:00",
+          "detail": "Canonical project mycelium · read 2026-12-18T19:28:13+00:00",
           "provenance": "snapshot"
         }
       }
@@ -746,8 +821,8 @@
       "spec": {
         "schema": "soil.mu.plot.v1",
         "kind": "bars",
-        "title": "Mycelium \u00b7 Marbles issue counts \u00b7 snapshot",
-        "source": "marbles.issue@1 \u00b7 fpl/avery/marbles \u00b7 project mycelium \u00b7 read 2026-12-18T19:28:13+00:00 \u00b7 388 canonical project issues",
+        "title": "Mycelium · Marbles issue counts · snapshot",
+        "source": "marbles.issue@1 · fpl/avery/marbles · project mycelium · read 2026-12-18T19:28:13+00:00 · 388 canonical project issues",
         "x-label": "status",
         "y-label": "issues",
         "legend": true,
@@ -841,7 +916,7 @@
         ],
         "data": {
           "state": "ready",
-          "source": "marbles.issue@1 \u00b7 fpl/avery/marbles \u00b7 project mycelium \u00b7 read 2026-12-18T19:28:13+00:00",
+          "source": "marbles.issue@1 · fpl/avery/marbles · project mycelium · read 2026-12-18T19:28:13+00:00",
           "observed_at": "2026-12-18T19:28:13+00:00",
           "provenance": "snapshot"
         }
@@ -851,833 +926,343 @@
       "spec": {
         "schema": "soil.mu.plot.v1",
         "kind": "bars",
-        "title": "Status counts \u00b7 FIXTURE",
-        "source": "FIXTURE \u00b7 existing Mu Gallery/Journals lib/mu.soil mu/gallery-bars-spec (bounded fixture; not live)",
+        "title": "Marbles issue counts · snapshot",
+        "source": "marbles.issue@1 · fpl/avery/marbles · project mycelium · read 2026-12-18T19:28:13+00:00 · 388 canonical project issues",
         "x-label": "status",
-        "y-label": "count",
+        "y-label": "issues",
         "legend": true,
         "series": [
           {
-            "name": "issues (fixture)",
-            "color": "#7c3aed",
+            "name": "Mycelium issues",
+            "color": "#2f6fed",
             "points": [
               {
                 "x": 0,
-                "y": 554,
+                "y": 338,
                 "id": "open",
                 "label": "open"
               },
               {
                 "x": 1,
-                "y": 52,
+                "y": 39,
                 "id": "review",
                 "label": "review"
               },
               {
                 "x": 2,
-                "y": 16,
+                "y": 8,
                 "id": "blocked",
                 "label": "blocked"
               },
               {
                 "x": 3,
-                "y": 10,
-                "id": "in-progress",
-                "label": "in progress"
+                "y": 1,
+                "id": "in_progress",
+                "label": "in_progress"
               },
               {
                 "x": 4,
-                "y": 7,
-                "id": "queued",
-                "label": "queued"
+                "y": 2,
+                "id": "deferred",
+                "label": "deferred"
               },
               {
                 "x": 5,
-                "y": 4,
-                "id": "verify",
-                "label": "verify"
-              },
-              {
-                "x": 6,
-                "y": 3,
-                "id": "done",
-                "label": "done"
-              },
-              {
-                "x": 7,
-                "y": 2,
-                "id": "archive",
-                "label": "archive"
+                "y": 0,
+                "id": "closed",
+                "label": "closed"
               }
             ]
           }
         ],
         "table": [
           {
-            "id": "bar-0",
+            "id": "mycelium-status:open",
             "label": "open",
-            "series": "fixture",
-            "x": 0,
-            "y": 554
+            "series": "mycelium",
+            "x": 338,
+            "y": "marbles.issue@1 canonical project"
           },
           {
-            "id": "bar-1",
+            "id": "mycelium-status:review",
             "label": "review",
-            "series": "fixture",
-            "x": 1,
-            "y": 52
+            "series": "mycelium",
+            "x": 39,
+            "y": "marbles.issue@1 canonical project"
           },
           {
-            "id": "bar-2",
+            "id": "mycelium-status:blocked",
             "label": "blocked",
-            "series": "fixture",
+            "series": "mycelium",
+            "x": 8,
+            "y": "marbles.issue@1 canonical project"
+          },
+          {
+            "id": "mycelium-status:in_progress",
+            "label": "in_progress",
+            "series": "mycelium",
+            "x": 1,
+            "y": "marbles.issue@1 canonical project"
+          },
+          {
+            "id": "mycelium-status:deferred",
+            "label": "deferred",
+            "series": "mycelium",
             "x": 2,
-            "y": 16
+            "y": "marbles.issue@1 canonical project"
           },
           {
-            "id": "bar-3",
-            "label": "in progress",
-            "series": "fixture",
-            "x": 3,
-            "y": 10
-          },
-          {
-            "id": "bar-4",
-            "label": "queued",
-            "series": "fixture",
-            "x": 4,
-            "y": 7
-          },
-          {
-            "id": "bar-5",
-            "label": "verify",
-            "series": "fixture",
-            "x": 5,
-            "y": 4
-          },
-          {
-            "id": "bar-6",
-            "label": "done",
-            "series": "fixture",
-            "x": 6,
-            "y": 3
-          },
-          {
-            "id": "bar-7",
-            "label": "archive",
-            "series": "fixture",
-            "x": 7,
-            "y": 2
+            "id": "mycelium-status:closed",
+            "label": "closed",
+            "series": "mycelium",
+            "x": 0,
+            "y": "marbles.issue@1 canonical project"
           }
         ],
         "data": {
           "state": "ready",
-          "source": "FIXTURE \u00b7 lib/mu.soil mu/gallery-bars-spec",
-          "detail": "FIXTURE \u00b7 deterministic Mu Gallery fixture",
-          "provenance": "sample"
-        }
+          "source": "marbles.issue@1 · fpl/avery/marbles · project mycelium · 388 canonical project issues · read 2026-12-18T19:28:13+00:00",
+          "detail": "338 open · 39 review · 8 blocked · 1 in_progress · 2 deferred · 0 closed",
+          "observed_at": "2026-12-18T19:28:13+00:00",
+          "provenance": "snapshot"
+        },
+        "id": "gallery-bars"
       }
     },
     "gallery-scatter": {
       "spec": {
-        "schema": "soil.mu.plot.v1",
-        "kind": "scatter",
-        "title": "Linked sample scatter \u00b7 FIXTURE",
-        "source": "FIXTURE \u00b7 existing Mu Gallery/Journals lib/mu.soil mu/gallery-scatter (first 12 of 160 deterministic synthetic samples)",
-        "x-label": "sample",
-        "y-label": "value",
-        "legend": true,
-        "series": [
+        "schema_version": 2,
+        "id": "gallery-scatter",
+        "kind": "status_list",
+        "title": "Scatter plot · unavailable in kiosk",
+        "nodes": [
           {
-            "name": "samples (fixture subset)",
-            "color": "#0f766e",
-            "points": [
-              {
-                "x": 0,
-                "y": 0,
-                "id": "p0",
-                "label": "0"
-              },
-              {
-                "x": 1,
-                "y": 18,
-                "id": "p1",
-                "label": "1"
-              },
-              {
-                "x": 2,
-                "y": 38,
-                "id": "p2",
-                "label": "2"
-              },
-              {
-                "x": 3,
-                "y": 60,
-                "id": "p3",
-                "label": "3"
-              },
-              {
-                "x": 4,
-                "y": 84,
-                "id": "p4",
-                "label": "4"
-              },
-              {
-                "x": 5,
-                "y": 13,
-                "id": "p5",
-                "label": "5"
-              },
-              {
-                "x": 6,
-                "y": 41,
-                "id": "p6",
-                "label": "6"
-              },
-              {
-                "x": 7,
-                "y": 71,
-                "id": "p7",
-                "label": "7"
-              },
-              {
-                "x": 8,
-                "y": 6,
-                "id": "p8",
-                "label": "8"
-              },
-              {
-                "x": 9,
-                "y": 40,
-                "id": "p9",
-                "label": "9"
-              },
-              {
-                "x": 10,
-                "y": 76,
-                "id": "p10",
-                "label": "10"
-              },
-              {
-                "x": 11,
-                "y": 17,
-                "id": "p11",
-                "label": "11"
-              }
-            ]
-          }
-        ],
-        "table": [
-          {
-            "id": "p0",
-            "label": "0",
-            "series": "fixture",
-            "x": 0,
-            "y": 0
+            "label": "Authorized numeric sample source",
+            "state": "warning",
+            "detail": "no associated per-issue numeric pair dataset for canonical project mycelium"
           },
           {
-            "id": "p1",
-            "label": "1",
-            "series": "fixture",
-            "x": 1,
-            "y": 18
-          },
-          {
-            "id": "p2",
-            "label": "2",
-            "series": "fixture",
-            "x": 2,
-            "y": 38
-          },
-          {
-            "id": "p3",
-            "label": "3",
-            "series": "fixture",
-            "x": 3,
-            "y": 60
-          },
-          {
-            "id": "p4",
-            "label": "4",
-            "series": "fixture",
-            "x": 4,
-            "y": 84
-          },
-          {
-            "id": "p5",
-            "label": "5",
-            "series": "fixture",
-            "x": 5,
-            "y": 13
-          },
-          {
-            "id": "p6",
-            "label": "6",
-            "series": "fixture",
-            "x": 6,
-            "y": 41
-          },
-          {
-            "id": "p7",
-            "label": "7",
-            "series": "fixture",
-            "x": 7,
-            "y": 71
-          },
-          {
-            "id": "p8",
-            "label": "8",
-            "series": "fixture",
-            "x": 8,
-            "y": 6
-          },
-          {
-            "id": "p9",
-            "label": "9",
-            "series": "fixture",
-            "x": 9,
-            "y": 40
-          },
-          {
-            "id": "p10",
-            "label": "10",
-            "series": "fixture",
-            "x": 10,
-            "y": 76
-          },
-          {
-            "id": "p11",
-            "label": "11",
-            "series": "fixture",
-            "x": 11,
-            "y": 17
+            "label": "Kiosk policy",
+            "state": "good",
+            "detail": "synthetic sample removed; tile reports honest unavailable"
           }
         ],
         "data": {
-          "state": "ready",
-          "source": "FIXTURE \u00b7 lib/mu.soil mu/gallery-scatter",
-          "detail": "FIXTURE \u00b7 bounded deterministic synthetic samples",
-          "provenance": "sample"
+          "state": "no_data",
+          "source": "Existing project linkage/ACL · no authorized scatter source · read 2026-12-18T19:28:13+00:00",
+          "detail": "Honest unavailable; synthetic sample removed from kiosk",
+          "observed_at": "2026-12-18T19:28:13+00:00",
+          "provenance": "snapshot"
         }
       }
     },
     "gallery-line": {
       "spec": {
-        "schema": "soil.mu.plot.v1",
+        "schema_version": 2,
+        "id": "gallery-line",
         "kind": "line",
-        "title": "Two signals \u00b7 FIXTURE",
-        "source": "FIXTURE \u00b7 existing Mu Gallery/Journals lib/mu.soil mu/gallery-line-spec (bounded 16-sample preview)",
-        "x-label": "sample",
-        "y-label": "amplitude (PCM)",
+        "title": "Marbles daily net (created − closed) · snapshot",
+        "source": "soil:records/scan fpl/avery/marbles · read 2026-12-18T00:15:06+00:00 · derived net from daily created/closed counts",
+        "x-label": "day",
+        "y-label": "net issues",
         "legend": true,
         "series": [
           {
-            "name": "sine",
+            "name": "net created−closed",
             "color": "#2f6fed",
             "points": [
               {
                 "x": 0,
-                "y": 0
+                "y": 119
               },
               {
                 "x": 1,
-                "y": 8485
+                "y": 68
               },
               {
                 "x": 2,
-                "y": 12000
+                "y": 20
               },
               {
                 "x": 3,
-                "y": 8485
+                "y": 240
               },
               {
                 "x": 4,
-                "y": 0
+                "y": 12
               },
               {
                 "x": 5,
-                "y": -8485
+                "y": 8
               },
               {
                 "x": 6,
-                "y": -12000
+                "y": 71
               },
               {
                 "x": 7,
-                "y": -8485
+                "y": 36
               },
               {
                 "x": 8,
-                "y": 0
+                "y": 24
               },
               {
                 "x": 9,
-                "y": 8485
+                "y": 14
               },
               {
                 "x": 10,
-                "y": 12000
+                "y": 50
               },
               {
                 "x": 11,
-                "y": 8485
+                "y": 17
               },
               {
                 "x": 12,
+                "y": 5
+              },
+              {
+                "x": 13,
                 "y": 0
-              },
-              {
-                "x": 13,
-                "y": -8485
-              },
-              {
-                "x": 14,
-                "y": -12000
-              },
-              {
-                "x": 15,
-                "y": -8485
-              }
-            ]
-          },
-          {
-            "name": "square",
-            "color": "#d97706",
-            "points": [
-              {
-                "x": 0,
-                "y": -12000
-              },
-              {
-                "x": 1,
-                "y": 12000
-              },
-              {
-                "x": 2,
-                "y": 12000
-              },
-              {
-                "x": 3,
-                "y": 12000
-              },
-              {
-                "x": 4,
-                "y": 12000
-              },
-              {
-                "x": 5,
-                "y": -12000
-              },
-              {
-                "x": 6,
-                "y": -12000
-              },
-              {
-                "x": 7,
-                "y": -12000
-              },
-              {
-                "x": 8,
-                "y": -12000
-              },
-              {
-                "x": 9,
-                "y": 12000
-              },
-              {
-                "x": 10,
-                "y": 12000
-              },
-              {
-                "x": 11,
-                "y": 12000
-              },
-              {
-                "x": 12,
-                "y": 12000
-              },
-              {
-                "x": 13,
-                "y": -12000
-              },
-              {
-                "x": 14,
-                "y": -12000
-              },
-              {
-                "x": 15,
-                "y": -12000
               }
             ]
           }
         ],
         "table": [
           {
-            "id": "line-0",
-            "label": "sample 0",
-            "series": "sine",
+            "id": "net-0",
+            "label": "day 0",
+            "series": "net",
             "x": 0,
-            "y": 0
+            "y": 119
           },
           {
-            "id": "line-1",
-            "label": "sample 1",
-            "series": "sine",
+            "id": "net-1",
+            "label": "day 1",
+            "series": "net",
             "x": 1,
-            "y": 8485
+            "y": 68
           },
           {
-            "id": "line-2",
-            "label": "sample 2",
-            "series": "sine",
+            "id": "net-2",
+            "label": "day 2",
+            "series": "net",
             "x": 2,
-            "y": 12000
+            "y": 20
           },
           {
-            "id": "line-3",
-            "label": "sample 3",
-            "series": "sine",
+            "id": "net-3",
+            "label": "day 3",
+            "series": "net",
             "x": 3,
-            "y": 8485
+            "y": 240
           },
           {
-            "id": "line-4",
-            "label": "sample 4",
-            "series": "sine",
+            "id": "net-4",
+            "label": "day 4",
+            "series": "net",
             "x": 4,
-            "y": 0
+            "y": 12
           },
           {
-            "id": "line-5",
-            "label": "sample 5",
-            "series": "sine",
+            "id": "net-5",
+            "label": "day 5",
+            "series": "net",
             "x": 5,
-            "y": -8485
+            "y": 8
           },
           {
-            "id": "line-6",
-            "label": "sample 6",
-            "series": "sine",
+            "id": "net-6",
+            "label": "day 6",
+            "series": "net",
             "x": 6,
-            "y": -12000
+            "y": 71
           },
           {
-            "id": "line-7",
-            "label": "sample 7",
-            "series": "sine",
+            "id": "net-7",
+            "label": "day 7",
+            "series": "net",
             "x": 7,
-            "y": -8485
+            "y": 36
           },
           {
-            "id": "line-8",
-            "label": "sample 8",
-            "series": "sine",
+            "id": "net-8",
+            "label": "day 8",
+            "series": "net",
             "x": 8,
-            "y": 0
+            "y": 24
           },
           {
-            "id": "line-9",
-            "label": "sample 9",
-            "series": "sine",
+            "id": "net-9",
+            "label": "day 9",
+            "series": "net",
             "x": 9,
-            "y": 8485
+            "y": 14
           },
           {
-            "id": "line-10",
-            "label": "sample 10",
-            "series": "sine",
+            "id": "net-10",
+            "label": "day 10",
+            "series": "net",
             "x": 10,
-            "y": 12000
+            "y": 50
           },
           {
-            "id": "line-11",
-            "label": "sample 11",
-            "series": "sine",
+            "id": "net-11",
+            "label": "day 11",
+            "series": "net",
             "x": 11,
-            "y": 8485
+            "y": 17
           },
           {
-            "id": "line-12",
-            "label": "sample 12",
-            "series": "sine",
+            "id": "net-12",
+            "label": "day 12",
+            "series": "net",
             "x": 12,
-            "y": 0
+            "y": 5
           },
           {
-            "id": "line-13",
-            "label": "sample 13",
-            "series": "sine",
+            "id": "net-13",
+            "label": "day 13",
+            "series": "net",
             "x": 13,
-            "y": -8485
-          },
-          {
-            "id": "line-14",
-            "label": "sample 14",
-            "series": "sine",
-            "x": 14,
-            "y": -12000
-          },
-          {
-            "id": "line-15",
-            "label": "sample 15",
-            "series": "sine",
-            "x": 15,
-            "y": -8485
+            "y": 0
           }
         ],
         "data": {
           "state": "ready",
-          "source": "FIXTURE \u00b7 lib/mu.soil mu/gallery-line-spec",
-          "detail": "FIXTURE \u00b7 deterministic waveform preview",
-          "provenance": "sample"
+          "source": "Derived from authorized Marbles daily created/closed snapshot · read 2026-12-18T00:15:06+00:00",
+          "detail": "Real snapshot-derived series; not live telemetry",
+          "observed_at": "2026-12-18T00:15:06+00:00",
+          "provenance": "snapshot"
         }
       }
     },
     "gallery-function": {
       "spec": {
-        "schema": "soil.mu.plot.v1",
-        "kind": "function",
-        "title": "Sampled sine \u00b7 FIXTURE",
-        "source": "FIXTURE \u00b7 existing Mu Gallery/Journals lib/mu.soil mu/gallery-function-spec (bounded 20-sample preview)",
-        "x-label": "sample",
-        "y-label": "amplitude (PCM)",
-        "legend": true,
-        "series": [
+        "schema_version": 2,
+        "id": "gallery-function",
+        "kind": "status_list",
+        "title": "Sampled function plot · unavailable in kiosk",
+        "nodes": [
           {
-            "name": "signal (fixture)",
-            "color": "#be123c",
-            "points": [
-              {
-                "x": 0,
-                "y": 0
-              },
-              {
-                "x": 1,
-                "y": 8485
-              },
-              {
-                "x": 2,
-                "y": 12000
-              },
-              {
-                "x": 3,
-                "y": 8485
-              },
-              {
-                "x": 4,
-                "y": 0
-              },
-              {
-                "x": 5,
-                "y": -8485
-              },
-              {
-                "x": 6,
-                "y": -12000
-              },
-              {
-                "x": 7,
-                "y": -8485
-              },
-              {
-                "x": 8,
-                "y": 0
-              },
-              {
-                "x": 9,
-                "y": 8485
-              },
-              {
-                "x": 10,
-                "y": 12000
-              },
-              {
-                "x": 11,
-                "y": 8485
-              },
-              {
-                "x": 12,
-                "y": 0
-              },
-              {
-                "x": 13,
-                "y": -8485
-              },
-              {
-                "x": 14,
-                "y": -12000
-              },
-              {
-                "x": 15,
-                "y": -8485
-              },
-              {
-                "x": 16,
-                "y": 0
-              },
-              {
-                "x": 17,
-                "y": 8485
-              },
-              {
-                "x": 18,
-                "y": 12000
-              },
-              {
-                "x": 19,
-                "y": 8485
-              }
-            ]
-          }
-        ],
-        "table": [
-          {
-            "id": "fn-0",
-            "label": "sample 0",
-            "series": "signal",
-            "x": 0,
-            "y": 0
+            "label": "Authorized function source",
+            "state": "warning",
+            "detail": "no associated mathematical function or sampled waveform source for canonical project mycelium"
           },
           {
-            "id": "fn-1",
-            "label": "sample 1",
-            "series": "signal",
-            "x": 1,
-            "y": 8485
-          },
-          {
-            "id": "fn-2",
-            "label": "sample 2",
-            "series": "signal",
-            "x": 2,
-            "y": 12000
-          },
-          {
-            "id": "fn-3",
-            "label": "sample 3",
-            "series": "signal",
-            "x": 3,
-            "y": 8485
-          },
-          {
-            "id": "fn-4",
-            "label": "sample 4",
-            "series": "signal",
-            "x": 4,
-            "y": 0
-          },
-          {
-            "id": "fn-5",
-            "label": "sample 5",
-            "series": "signal",
-            "x": 5,
-            "y": -8485
-          },
-          {
-            "id": "fn-6",
-            "label": "sample 6",
-            "series": "signal",
-            "x": 6,
-            "y": -12000
-          },
-          {
-            "id": "fn-7",
-            "label": "sample 7",
-            "series": "signal",
-            "x": 7,
-            "y": -8485
-          },
-          {
-            "id": "fn-8",
-            "label": "sample 8",
-            "series": "signal",
-            "x": 8,
-            "y": 0
-          },
-          {
-            "id": "fn-9",
-            "label": "sample 9",
-            "series": "signal",
-            "x": 9,
-            "y": 8485
-          },
-          {
-            "id": "fn-10",
-            "label": "sample 10",
-            "series": "signal",
-            "x": 10,
-            "y": 12000
-          },
-          {
-            "id": "fn-11",
-            "label": "sample 11",
-            "series": "signal",
-            "x": 11,
-            "y": 8485
-          },
-          {
-            "id": "fn-12",
-            "label": "sample 12",
-            "series": "signal",
-            "x": 12,
-            "y": 0
-          },
-          {
-            "id": "fn-13",
-            "label": "sample 13",
-            "series": "signal",
-            "x": 13,
-            "y": -8485
-          },
-          {
-            "id": "fn-14",
-            "label": "sample 14",
-            "series": "signal",
-            "x": 14,
-            "y": -12000
-          },
-          {
-            "id": "fn-15",
-            "label": "sample 15",
-            "series": "signal",
-            "x": 15,
-            "y": -8485
-          },
-          {
-            "id": "fn-16",
-            "label": "sample 16",
-            "series": "signal",
-            "x": 16,
-            "y": 0
-          },
-          {
-            "id": "fn-17",
-            "label": "sample 17",
-            "series": "signal",
-            "x": 17,
-            "y": 8485
-          },
-          {
-            "id": "fn-18",
-            "label": "sample 18",
-            "series": "signal",
-            "x": 18,
-            "y": 12000
-          },
-          {
-            "id": "fn-19",
-            "label": "sample 19",
-            "series": "signal",
-            "x": 19,
-            "y": 8485
+            "label": "Kiosk policy",
+            "state": "good",
+            "detail": "synthetic waveform removed; no synthetic waveform presented as live"
           }
         ],
         "data": {
-          "state": "ready",
-          "source": "FIXTURE \u00b7 lib/mu.soil mu/gallery-function-spec",
-          "detail": "FIXTURE \u00b7 deterministic function preview",
-          "provenance": "sample"
+          "state": "no_data",
+          "source": "Existing project linkage/ACL · no authorized function source · read 2026-12-18T19:28:13+00:00",
+          "detail": "Honest unavailable; synthetic sample removed from kiosk",
+          "observed_at": "2026-12-18T19:28:13+00:00",
+          "provenance": "snapshot"
         }
       }
     },
@@ -1686,12 +1271,12 @@
         "schema_version": 2,
         "id": "deployment-note",
         "kind": "rich_card",
-        "title": "Mycelium project view collection \u00b7 canonical model",
+        "title": "Mycelium project view collection · canonical model",
         "format": "markdown",
-        "body": "This is a Hysteresis view/page collection for the existing canonical Mycelium project, not a separate Mu Gallery project or application.\n\nProject identity is the existing `marbles.project@1` record `project/[\"mycelium\"]` in Records book `fpl/avery/marbles` (revision `blake3:626ad64e892ec2e08d7fdca03d7faeccb7f6bafa0494fac5717de1f1a973ccaa`). Marbles tracker project ID is 1:1 with that canonical project ID.\n\nTyped resource associations reuse existing project linkage/ACL artifacts: Loam Images (`mycelium.project_image_link.v1`), Repositories from the existing project artifact, Marbles, VFS, Records, Agents, and Hysteresis views. References never grant access; missing Spore/branch/commit associations are shown explicitly unavailable. No full project-model migration or duplicate registry was added.\n\nReal data is an authorized snapshot read 2026-12-18T19:28:13+00:00 (labelled Stale while cached). Fixtures are explicitly labelled FIXTURE and are not live telemetry.",
+        "body": "This is a Hysteresis view/page collection for the existing canonical Mycelium project, not a separate Mu Gallery project or application.\n\nProject identity is the existing `marbles.project@1` record `project/[\"mycelium\"]` in Records book `fpl/avery/marbles` (revision `blake3:626ad64e892ec2e08d7fdca03d7faeccb7f6bafa0494fac5717de1f1a973ccaa`). Marbles tracker project ID is 1:1 with that canonical project ID.\n\nTyped resource associations reuse existing project linkage/ACL artifacts: Loam Images (`mycelium.project_image_link.v1`), Repositories from the existing project artifact, Marbles, VFS, Records, Agents, and Hysteresis views. References never grant access; missing Spore/branch/commit associations are shown explicitly unavailable. No full project-model migration or duplicate registry was added.\n\nReal data is an authorized snapshot read 2026-12-18T19:28:13+00:00 (labelled Stale while cached). Synthetic sample tiles were removed: every tile is an authorized snapshot or explicitly marked unavailable; no synthetic data is presented as live telemetry.",
         "data": {
           "state": "ready",
-          "source": "Existing project model + docs/mu-gallery-coverage.md \u00b7 read 2026-12-18T19:28:13+00:00",
+          "source": "Existing project model + docs/mu-gallery-coverage.md · read 2026-12-18T19:28:13+00:00",
           "observed_at": "2026-12-18T19:28:13+00:00",
           "provenance": "snapshot"
         }
@@ -1702,44 +1287,45 @@
         "schema_version": 2,
         "id": "coverage-supported",
         "kind": "status_list",
-        "title": "Shared Mu gallery \u00b7 supported widget kinds",
+        "title": "Shared Mu gallery · supported widget kinds",
         "nodes": [
           {
             "label": "status_list",
             "state": "good",
-            "detail": "KPIs/status/table rows \u00b7 web Mu + Android native"
+            "detail": "KPIs/status/table rows · isolated Mu WebView tile"
           },
           {
             "label": "event_log",
             "state": "good",
-            "detail": "severity entries \u00b7 web Mu + Android status rows"
+            "detail": "severity entries · web Mu + Android status rows"
           },
           {
             "label": "rich_card",
             "state": "good",
-            "detail": "markdown/diff/summary \u00b7 web Mu + Android RichCardView"
+            "detail": "markdown/diff/summary · web Mu + Android RichCardView"
           },
           {
             "label": "time_series",
             "state": "good",
-            "detail": "sparkline/line series \u00b7 web Mu + Android TrendView"
+            "detail": "sparkline/line series · web Mu + Android TrendView"
           },
           {
             "label": "ranked_bar",
             "state": "good",
-            "detail": "bar rows + values \u00b7 web Mu + Android RankedBarView"
+            "detail": "bar rows + values · web Mu + Android RankedBarView"
           },
           {
-            "label": "Mu plot bars / line / scatter / function",
+            "label": "Mu plot bars / line",
             "state": "warning",
-            "detail": "FIXTURE previews via lib/mu.soil; scatter renders as bars on both shared renderers"
+            "detail": "real snapshot bars + derived net line; scatter/function tiles honest unavailable"
           }
         ],
         "data": {
           "state": "ready",
-          "source": "Coverage contract \u00b7 docs/mu-gallery-coverage.md \u00b7 fixtures labelled",
+          "source": "Coverage contract · docs/mu-gallery-coverage.md · authorized snapshot or honest unavailable",
           "detail": "Shared web/Android Mu project scope",
-          "provenance": "sample"
+          "observed_at": "2026-12-18T19:28:13+00:00",
+          "provenance": "snapshot"
         }
       }
     },
@@ -1748,7 +1334,7 @@
         "schema_version": 2,
         "id": "coverage-unavailable",
         "kind": "status_list",
-        "title": "Unavailable on shared Mu project \u00b7 explicit",
+        "title": "Unavailable on shared Mu project · explicit",
         "nodes": [
           {
             "label": "Charts",
@@ -1778,14 +1364,15 @@
           {
             "label": "Native-only Android renders",
             "state": "neutral",
-            "detail": "clock, boids, aquarium, conways, PDF asset, stream \u2014 not in shared Mu web project yet"
+            "detail": "clock, boids, aquarium, conways, PDF asset, stream — not in shared Mu web project yet"
           }
         ],
         "data": {
           "state": "ready",
-          "source": "Coverage contract \u00b7 docs/mu-gallery-coverage.md",
+          "source": "Coverage contract · docs/mu-gallery-coverage.md",
           "detail": "Explicit unavailable types; no fake placeholders",
-          "provenance": "sample"
+          "observed_at": "2026-12-18T19:28:13+00:00",
+          "provenance": "snapshot"
         }
       }
     },
@@ -1794,13 +1381,14 @@
         "schema_version": 2,
         "id": "coverage-policy",
         "kind": "rich_card",
-        "title": "Coverage policy \u00b7 fixtures & canonical project",
+        "title": "Coverage policy · real data & honest unavailable",
         "format": "markdown",
-        "body": "Canonical registry: crates/canvas-widgets (47 WidgetKind values). Shared views use only presentation kinds both renderers can present honestly.\nFixtures reuse existing config/widgets and lib/mu.soil Mu Gallery/Journals sources; every fixture title/source starts with FIXTURE.\nReal widgets reuse existing project metadata/task/agent/activity widgets for canonical project mycelium; no synthetic project identity or duplicate project record is created.\nGallery pages are views in the Mycelium Hysteresis composition. Kiosk rotation is an opt-in display preference for project mycelium only.\nUnavailable canonical kinds and resource associations remain explicit in docs/mu-gallery-coverage.md.",
+        "body": "Canonical registry: crates/canvas-widgets (47 WidgetKind values). Shared views use only presentation kinds both renderers can present honestly.\n\nKiosk policy: no synthetic sample data anywhere in the kiosk. Every tile is an authorized canonical-project snapshot or an explicit honest unavailable tile; no synthetic data is presented as live.\n\nReal widgets reuse existing project metadata/task/agent/activity widgets for canonical project mycelium; no synthetic project identity or duplicate project record is created.\n\nGallery pages are views in the Mycelium Hysteresis composition. Kiosk rotation is an opt-in display preference for project mycelium only. Unavailable canonical kinds remain explicit in docs/mu-gallery-coverage.md.",
         "data": {
           "state": "ready",
-          "source": "docs/mu-gallery-coverage.md \u00b7 canonical project mycelium",
+          "source": "docs/mu-gallery-coverage.md · canonical project mycelium",
           "detail": "Read 2026-12-18T19:28:13+00:00",
+          "observed_at": "2026-12-18T19:28:13+00:00",
           "provenance": "snapshot"
         }
       }
@@ -1812,11 +1400,13 @@
         "kind": "rich_card",
         "title": "Kiosk rotation & remote controls",
         "format": "markdown",
-        "body": "Opt-in display preference: page_rotation_ms for canonical project mycelium only (12s); gallery is not a new project type.\nPause/resume: remote Play/Pause.\nD-pad override: MENU/OK opens workspace menu; page buttons are D-pad focusable and select a view (defers rotation).\nPrevious/next override: remote Rewind/Fast-forward.\nVisible indicator: top bar shows page N / 6 and Paused when stopped.",
+        "body": "Opt-in display preference: page_rotation_ms for canonical project mycelium only (12s); gallery is not a new project type.\nPause/resume: remote Play/Pause or canvasctl rotation pause|resume|toggle; header shows Paused and resume restarts the dwell.\nD-pad override: MENU/OK opens workspace menu; page buttons are D-pad focusable and select a view (defers rotation).\nPrevious/next override: remote Rewind/Fast-forward or canvasctl page next|prev|N.\nVisible indicator: top bar shows page N / 9 and Paused when stopped; canvasctl tile hide/place and background change what shows.",
         "data": {
           "state": "ready",
-          "source": "config/deploy/firetv/menu.json \u00b7 PageRotation.java",
-          "provenance": "sample"
+          "source": "config/deploy/firetv/menu.json · PageRotation.java · canvas-tvctl rotation",
+          "detail": "Presentation controls · read 2026-12-18T19:28:13+00:00",
+          "observed_at": "2026-12-18T19:28:13+00:00",
+          "provenance": "snapshot"
         }
       }
     },
@@ -1825,53 +1415,53 @@
         "schema_version": 2,
         "id": "mycelium-tasks-list",
         "kind": "status_list",
-        "title": "Mycelium \u00b7 Marbles tasks \u00b7 snapshot",
+        "title": "Mycelium · Marbles tasks · snapshot",
         "nodes": [
           {
             "label": "mycelium-r8xj",
             "state": "good",
-            "detail": "open \u00b7 Task/project/Desktop/session/artifact associations and separate attention projection"
+            "detail": "open · Task/project/Desktop/session/artifact associations and separate attention projection"
           },
           {
             "label": "mycelium-3iy2",
             "state": "good",
-            "detail": "open \u00b7 Loam native resource admission and placement"
+            "detail": "open · Loam native resource admission and placement"
           },
           {
             "label": "mycelium-bgrp",
             "state": "good",
-            "detail": "open \u00b7 Route Studio durability P0 through existing Theseus Director root"
+            "detail": "open · Route Studio durability P0 through existing Theseus Director root"
           },
           {
             "label": "hysteresis-reactive-desktops-epic",
             "state": "good",
-            "detail": "open \u00b7 Hysteresis \u2014 agent-curated reactive Soil desktops and project workspaces"
+            "detail": "open · Hysteresis — agent-curated reactive Soil desktops and project workspaces"
           },
           {
             "label": "hysteresis-live-records-proof",
             "state": "warning",
-            "detail": "review \u00b7 Live Soil Desktop/Project/Marbles source qualification"
+            "detail": "review · Live Soil Desktop/Project/Marbles source qualification"
           },
           {
             "label": "hysteresis-widget-contract",
             "state": "warning",
-            "detail": "review \u00b7 Reusable Soil/Mu widget contract and attention policy"
+            "detail": "review · Reusable Soil/Mu widget contract and attention policy"
           },
           {
             "label": "hysteresis-spore-presentation",
             "state": "warning",
-            "detail": "review \u00b7 Promote reusable widgets to Hysteresis Spore and native/browser presentation"
+            "detail": "review · Promote reusable widgets to Hysteresis Spore and native/browser presentation"
           },
           {
             "label": "canvas-studio-workspace-chrome-mu",
             "state": "warning",
-            "detail": "review \u00b7 Studio Canvas eval: canonical workspace chrome and materialized Mu surfaces"
+            "detail": "review · Studio Canvas eval: canonical workspace chrome and materialized Mu surfaces"
           }
         ],
         "data": {
           "state": "ready",
-          "source": "marbles.issue@1 \u00b7 fpl/avery/marbles \u00b7 project mycelium \u00b7 read 2026-12-18T19:28:13+00:00",
-          "detail": "8 of 388 canonical project tasks shown \u00b7 read 2026-12-18T19:28:13+00:00",
+          "source": "marbles.issue@1 · fpl/avery/marbles · project mycelium · read 2026-12-18T19:28:13+00:00",
+          "detail": "8 of 388 canonical project tasks shown · read 2026-12-18T19:28:13+00:00",
           "provenance": "snapshot"
         }
       }
@@ -1881,53 +1471,54 @@
         "schema_version": 2,
         "id": "mycelium-resources",
         "kind": "status_list",
-        "title": "Mycelium \u00b7 typed resource associations",
+        "title": "Mycelium · typed resource associations",
         "nodes": [
           {
             "label": "Project identity",
             "state": "good",
-            "detail": "mycelium \u00b7 marbles.project@1 project/[\"mycelium\"] \u00b7 blake3:626ad64e892ec2e08d7fdca03d7faeccb7f6bafa0494fac5717de1f1a973ccaa"
+            "detail": "mycelium · marbles.project@1 project/[\"mycelium\"] · blake3:626ad64e892ec2e08d7fdca03d7faeccb7f6bafa0494fac5717de1f1a973ccaa"
           },
           {
             "label": "Records + Marbles tracker",
             "state": "good",
-            "detail": "fpl/avery/marbles \u00b7 388 issues \u00b7 canonical project ID is the tracker key"
+            "detail": "fpl/avery/marbles · 388 issues · canonical project ID is the tracker key"
           },
           {
             "label": "VFS association",
             "state": "good",
-            "detail": "vfs://fpl/projects/fpl/mycelium/image-links.json \u00b7 authorized FPL Desktop only \u00b7 paths infer no ownership"
+            "detail": "vfs://fpl/projects/fpl/mycelium/image-links.json · authorized FPL Desktop only · paths infer no ownership"
           },
           {
             "label": "Loam Images",
             "state": "good",
-            "detail": "dev (fpl-dev) linked \u00b7 2 fixture live-image artifacts \u00b7 link_grants_access=false"
+            "detail": "dev (fpl-dev) linked · 2 live-image artifacts · link_grants_access=false"
           },
           {
             "label": "Repositories",
             "state": "good",
-            "detail": "3 canonical repo refs from existing artifact \u00b7 branches/commits association unavailable"
+            "detail": "3 canonical repo refs from existing artifact · branches/commits association unavailable"
           },
           {
             "label": "Spores",
             "state": "warning",
-            "detail": "unavailable \u00b7 no authorized typed Spore package/install association in project linkage"
+            "detail": "unavailable · no authorized typed Spore package/install association in project linkage"
           },
           {
             "label": "Agents",
             "state": "neutral",
-            "detail": "reused existing FPL observed agents widget \u00b7 theseus:agents snapshot \u00b7 not project-owned"
+            "detail": "reused existing FPL observed agents widget · theseus:agents snapshot · not project-owned"
           },
           {
             "label": "Hysteresis views",
             "state": "good",
-            "detail": "project overview + gallery view collection on this project \u00b7 kiosk is display preference"
+            "detail": "project overview + gallery view collection on this project · kiosk is display preference"
           }
         ],
         "data": {
           "state": "ready",
-          "source": "Authorized FPL Desktop VFS vfs://fpl + Records fpl/avery/marbles \u00b7 read 2026-12-18T19:28:13+00:00",
-          "detail": "Existing project linkage/ACL only \u00b7 read 2026-12-18T19:28:13+00:00",
+          "source": "Authorized FPL Desktop VFS vfs://fpl + Records fpl/avery/marbles · read 2026-12-18T19:28:13+00:00",
+          "detail": "Existing project linkage/ACL only · read 2026-12-18T19:28:13+00:00",
+          "observed_at": "2026-12-18T19:28:13+00:00",
           "provenance": "snapshot"
         }
       }
@@ -1937,33 +1528,34 @@
         "schema_version": 2,
         "id": "mycelium-images",
         "kind": "status_list",
-        "title": "Loam Images \u00b7 linked and explicit",
+        "title": "Loam Images · linked and explicit",
         "nodes": [
           {
-            "label": "dev \u00b7 fpl-dev",
+            "label": "dev · fpl-dev",
             "state": "good",
-            "detail": "mycelium.project_image_link.v1 \u00b7 inspect/call/attach \u00b7 grants_access=false"
+            "detail": "mycelium.project_image_link.v1 · inspect/call/attach · grants_access=false"
           },
           {
             "label": "mycelium-3iy2 live-image",
             "state": "neutral",
-            "detail": "fixture artifact \u00b7 vfs://fpl/artifacts/projects/mycelium/mycelium-3iy2/live-image-session.json"
+            "detail": "live-image artifact · vfs://fpl/artifacts/projects/mycelium/mycelium-3iy2/live-image-session.json"
           },
           {
             "label": "mycelium-bgrp live-image",
             "state": "neutral",
-            "detail": "fixture artifact \u00b7 vfs://fpl/artifacts/projects/mycelium/mycelium-bgrp/live-image-session.json"
+            "detail": "live-image artifact · vfs://fpl/artifacts/projects/mycelium/mycelium-bgrp/live-image-session.json"
           },
           {
             "label": "prod / other desktop",
             "state": "warning",
-            "detail": "denied by existing image picker policy \u00b7 reference grants no access"
+            "detail": "denied by existing image picker policy · reference grants no access"
           }
         ],
         "data": {
           "state": "ready",
-          "source": "vfs://fpl/projects/fpl/mycelium/image-links.json \u00b7 live-image artifacts mycelium-3iy2 + mycelium-bgrp \u00b7 link_grants_access=false \u00b7 actual existing artifacts",
-          "detail": "Image link + fixture artifacts \u00b7 read 2026-12-18T19:28:13Z",
+          "source": "vfs://fpl/projects/fpl/mycelium/image-links.json · live-image artifacts mycelium-3iy2 + mycelium-bgrp · link_grants_access=false · actual existing artifacts",
+          "detail": "Image link + live-image artifacts · read 2026-12-18T19:28:13+00:00",
+          "observed_at": "2026-12-18T19:28:13+00:00",
           "provenance": "snapshot"
         }
       }
@@ -1973,33 +1565,34 @@
         "schema_version": 2,
         "id": "mycelium-repositories",
         "kind": "status_list",
-        "title": "Repositories \u00b7 source references",
+        "title": "Repositories · source references",
         "nodes": [
           {
             "label": "mycelium-linux/mycelium",
             "state": "good",
-            "detail": "primary repo ref \u00b7 PR 100 \u00b7 source vfs://fpl/artifacts/projects/mycelium/mycelium-3iy2/live-image-session.json"
+            "detail": "primary repo ref · PR 100 · source vfs://fpl/artifacts/projects/mycelium/mycelium-3iy2/live-image-session.json"
           },
           {
             "label": "mycelium-linux/canvas",
             "state": "good",
-            "detail": "repo ref \u00b7 PR 39 \u00b7 same existing association artifact"
+            "detail": "repo ref · PR 39 · same existing association artifact"
           },
           {
             "label": "mycelium-linux/loam",
             "state": "good",
-            "detail": "repo ref \u00b7 PR 265, 266 \u00b7 same existing association artifact"
+            "detail": "repo ref · PR 265, 266 · same existing association artifact"
           },
           {
             "label": "branches / commits",
             "state": "warning",
-            "detail": "unavailable in existing typed project linkage; fixture artifact commits are not promoted as project source identity"
+            "detail": "unavailable in existing typed project linkage; live-image artifact commits are not promoted as project source identity"
           }
         ],
         "data": {
           "state": "ready",
-          "source": "Existing live-image-session.json artifact repository_refs \u00b7 references grant no access",
-          "detail": "Read 2026-12-18T19:28:13+00:00 \u00b7 no path ownership inferred",
+          "source": "Existing live-image-session.json artifact repository_refs · references grant no access",
+          "detail": "Read 2026-12-18T19:28:13+00:00 · no path ownership inferred",
+          "observed_at": "2026-12-18T19:28:13+00:00",
           "provenance": "snapshot"
         }
       }
@@ -2034,7 +1627,7 @@
         ],
         "data": {
           "state": "ready",
-          "source": "Existing project linkage/ACL \u00b7 explicit unavailable where absent",
+          "source": "Existing project linkage/ACL · explicit unavailable where absent",
           "detail": "Read 2026-12-18T19:28:13+00:00",
           "provenance": "snapshot"
         }
@@ -2045,7 +1638,7 @@
         "schema_version": 2,
         "id": "kpi-board",
         "kind": "metric_board",
-        "title": "Mycelium \u00b7 KPI board \u00b7 snapshot",
+        "title": "Mycelium · KPI board · snapshot",
         "style": "radial",
         "unit": "%",
         "metrics": [
@@ -2080,8 +1673,8 @@
         ],
         "data": {
           "state": "ready",
-          "detail": "388 canonical project issues \u00b7 338 open / 39 review / 8 blocked / 1 in_progress / 2 deferred \u00b7 read 2026-12-18T19:28:13+00:00",
-          "source": "marbles.issue@1 \u00b7 fpl/avery/marbles \u00b7 project mycelium \u00b7 read 2026-12-18T19:28:13+00:00",
+          "detail": "388 canonical project issues · 338 open / 39 review / 8 blocked / 1 in_progress / 2 deferred · read 2026-12-18T19:28:13+00:00",
+          "source": "marbles.issue@1 · fpl/avery/marbles · project mycelium · read 2026-12-18T19:28:13+00:00",
           "provenance": "snapshot"
         }
       }
@@ -2091,61 +1684,53 @@
         "schema_version": 2,
         "id": "deploy-timeline",
         "kind": "span_timeline",
-        "title": "Canvas delivery timeline \u00b7 FIXTURE",
+        "title": "Canvas delivery commits · actual timestamps · snapshot",
         "style": "gantt",
-        "unit": "ms",
+        "unit": "epoch s",
         "spans": [
           {
-            "id": "overlay",
-            "label": "Overlay + mTLS",
-            "start": 0.0,
-            "end": 420.0,
-            "lane": "edge",
+            "id": "commit-21fe427:canvas:",
+            "label": "21fe427:canvas: · run live Mu surface on Fir",
+            "start": 1797645872.0,
+            "end": 1797645943.0,
+            "lane": "delivery",
             "state": "good",
-            "detail": "existing verified transport"
+            "detail": "run live Mu surface on FireTV overlay and freeze native fallback"
           },
           {
-            "id": "mu-contract",
-            "label": "Mu surface contract",
-            "start": 180.0,
-            "end": 720.0,
-            "lane": "render",
+            "id": "commit-738377a:docs(canvas):",
+            "label": "738377a:docs(canvas): · record physical FireTV liv",
+            "start": 1797645943.0,
+            "end": 1797649856.0,
+            "lane": "delivery",
             "state": "good",
-            "detail": "typed data-in"
+            "detail": "record physical FireTV live Mu surface receipt"
           },
           {
-            "id": "tiles",
-            "label": "Per-widget tiles",
-            "start": 520.0,
-            "end": 1180.0,
-            "lane": "render",
-            "state": "warning",
-            "detail": "compositor slice"
-          },
-          {
-            "id": "rotation",
-            "label": "Kiosk rotation + coverage",
-            "start": 900.0,
-            "end": 1460.0,
-            "lane": "render",
-            "state": "warning",
-            "detail": "multi-page acceptance"
-          },
-          {
-            "id": "native",
-            "label": "Preserved native widgets",
-            "start": 1040.0,
-            "end": 1580.0,
-            "lane": "edge",
+            "id": "commit-c39cc74:canvas:",
+            "label": "c39cc74:canvas: · composite per-widget Mu ti",
+            "start": 1797649856.0,
+            "end": 1797650037.0,
+            "lane": "delivery",
             "state": "good",
-            "detail": "clock / PDF / text retained"
+            "detail": "composite per-widget Mu tiles over GPU background on FireTV"
+          },
+          {
+            "id": "commit-7e4a1ac:docs(canvas):",
+            "label": "7e4a1ac:docs(canvas): · record dock-si44 update in",
+            "start": 1797650037.0,
+            "end": 1797651237.0,
+            "lane": "delivery",
+            "state": "good",
+            "detail": "record dock-si44 update in FireTV compositor receipt"
           }
         ],
         "data": {
           "state": "ready",
-          "detail": "FIXTURE \u00b7 deterministic delivery timeline; not live telemetry",
-          "source": "FIXTURE \u00b7 Canvas FireTV compositor follow-up timeline (bounded sample)",
-          "provenance": "sample"
+          "detail": "Actual branch commit timestamps (epoch seconds) from git log · read 2026-12-18T19:28:13+00:00",
+          "source": "git log feat/firetv-hysteresis-tv-1218 · commits 21fe427 738377a c39cc74 7e4a1ac · read 2026-12-18T19:28:13+00:00",
+          "observed_at": "2026-12-18T19:28:13+00:00",
+          "provenance": "snapshot"
         }
       }
     },
@@ -2154,7 +1739,7 @@
         "schema_version": 2,
         "id": "state-timeline",
         "kind": "state_timeline",
-        "title": "Project state timeline \u00b7 snapshot",
+        "title": "Project state timeline · snapshot",
         "lanes": [
           {
             "label": "Marbles",
@@ -2235,7 +1820,7 @@
         "data": {
           "state": "ready",
           "detail": "Snapshot-shaped state lanes from canonical project associations; not live telemetry",
-          "source": "marbles.issue@1 + VFS association snapshot \u00b7 fpl/avery/marbles \u00b7 read 2026-12-18T19:28:13+00:00",
+          "source": "marbles.issue@1 + VFS association snapshot · fpl/avery/marbles · read 2026-12-18T19:28:13+00:00",
           "provenance": "snapshot"
         }
       }
@@ -2245,7 +1830,7 @@
         "schema_version": 2,
         "id": "network-map",
         "kind": "network_topology",
-        "title": "Mycelium \u00b7 deployment map \u00b7 FIXTURE",
+        "title": "Mycelium · deployment topology · snapshot",
         "segments": [
           {
             "id": "lan",
@@ -2376,12 +1961,103 @@
         ],
         "conflicts": 0,
         "data": {
-          "state": "ready",
-          "detail": "FIXTURE \u00b7 topology preview from already verified deployment facts; not live probe",
-          "source": "FIXTURE \u00b7 deployment topology summary (bounded sample)",
-          "provenance": "sample"
+          "state": "stale",
+          "detail": "Deployment topology snapshot from verified overlay/anycast/mTLS receipts; not a live probe",
+          "source": "FireTV overlay+mTLS/anycast receipts + deployment config · read 2026-12-18T19:28:13+00:00",
+          "observed_at": "2026-12-18T19:28:13+00:00",
+          "provenance": "snapshot"
         }
       }
+    }
+  },
+  "default_layout": "grid-2x2",
+  "layouts": {
+    "grid-2x2": {
+      "name": "Equal 2x2 grid",
+      "slots": [
+        [
+          0.03,
+          0.08,
+          0.455,
+          0.42
+        ],
+        [
+          0.515,
+          0.08,
+          0.455,
+          0.42
+        ],
+        [
+          0.03,
+          0.53,
+          0.455,
+          0.4
+        ],
+        [
+          0.515,
+          0.53,
+          0.455,
+          0.4
+        ]
+      ]
+    },
+    "hero-left": {
+      "name": "Hero left, three stacked right",
+      "slots": [
+        [
+          0.03,
+          0.08,
+          0.47,
+          0.82
+        ],
+        [
+          0.52,
+          0.08,
+          0.45,
+          0.255
+        ],
+        [
+          0.52,
+          0.365,
+          0.45,
+          0.255
+        ],
+        [
+          0.52,
+          0.65,
+          0.45,
+          0.26
+        ]
+      ]
+    },
+    "hero-top": {
+      "name": "Hero top, three columns below",
+      "slots": [
+        [
+          0.03,
+          0.08,
+          0.94,
+          0.43
+        ],
+        [
+          0.03,
+          0.54,
+          0.3,
+          0.37
+        ],
+        [
+          0.35,
+          0.54,
+          0.3,
+          0.37
+        ],
+        [
+          0.67,
+          0.54,
+          0.3,
+          0.37
+        ]
+      ]
     }
   }
 }

@@ -6,6 +6,7 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -20,22 +21,30 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
  * One isolated per-widget tile/iframe for {@code canvas.mu_surface@1}.
  *
- * <p>Each widget is its own WebView loaded from its own live
- * {@code /mu-widget?project_id=...&page_id=...&widget_id=...} document/program
- * on {@code hysteresis.myc} over the host's verified overlay + anycast DNS +
- * mTLS device identity. The page has no network/file/shell access; the host
- * delivers only this widget's typed revision and logs its own per-widget
- * revision/delivery. The WebView background is transparent so the Canvas GPU
- * compositor background remains visible around and behind every tile.
+ * <p>Each widget is its own WebView whose HTML/program comes from the live
+ * {@code /mu-widget} document on {@code hysteresis.myc} over the host's
+ * verified overlay + anycast DNS + mTLS device identity. A per-tile last-good
+ * payload and the shared immutable page/program are cached in app-private
+ * storage so rotation renders immediately from cache, marked STALE, while a
+ * parallel live refresh runs in the background. The page has no network/file/
+ * shell access; the host delivers only this widget's typed revision.
  */
 @SuppressLint("SetJavaScriptEnabled")
 final class MuWidgetHost extends FrameLayout {
@@ -44,7 +53,15 @@ final class MuWidgetHost extends FrameLayout {
     }
 
     private static final String TAG = "CanvasMuWidget";
-    private static final java.util.Map<String, String> PROGRAM_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long HTML_TTL_MS = 30_000;
+    private static final Map<String, String> HTML_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, Long> HTML_FETCHED = new ConcurrentHashMap<>();
+    private static final Map<String, Object> HTML_LOCKS = new ConcurrentHashMap<>();
+    private static final ExecutorService CACHE_WRITER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "canvas-mu-cache-writer");
+        t.setDaemon(true);
+        return t;
+    });
     private final WebView web;
     private final TextView badge;
     private final Callback callback;
@@ -57,24 +74,30 @@ final class MuWidgetHost extends FrameLayout {
     private final String widgetKind;
     private final String tileUrl;
     private final File filesDir;
+    private final File cacheDir;
+    private final long createdAt;
     private long currentRevision;
     private boolean pageReady;
     private boolean disposed;
     private boolean loading;
+    private boolean cachedOnly;
+    private String loadedHtml = "";
     private JSONObject latestFreshness;
     private JSONObject latestPage;
+    private JSONObject cachedEnvelope;
     private String lastWidgetJson = "";
     private String receipt = "";
     private final Runnable loadRetry = new Runnable() {
         @Override public void run() {
             if (disposed || pageReady || loading) return;
-            loadLiveDocument();
+            refreshLiveHtml(true);
         }
     };
 
     MuWidgetHost(Context context, JSONObject content, JSONObject palette, Callback callback) throws Exception {
         super(context);
         this.callback = callback;
+        createdAt = SystemClock.elapsedRealtime();
         origin = content.getString("origin").replaceAll("/+$", "");
         projectId = content.getString("project_id");
         pageId = content.getString("page_id");
@@ -82,6 +105,7 @@ final class MuWidgetHost extends FrameLayout {
         widgetId = content.getString("widget_id");
         widgetKind = content.optString("widget_kind", "widget");
         filesDir = context.getFilesDir();
+        cacheDir = new File(filesDir, "mu-cache");
         Uri base = Uri.parse(origin);
         String scheme = base.getScheme(), host = base.getHost();
         if (scheme == null || host == null || base.getUserInfo() != null) {
@@ -127,8 +151,11 @@ final class MuWidgetHost extends FrameLayout {
             @Override public void onPageFinished(WebView view, String url) {
                 if (disposed) return;
                 pageReady = true;
-                Log.i(TAG, "page finished widget=" + widgetId + " latestPage=" + (latestPage != null));
+                Log.i(TAG, "page finished widget=" + widgetId + " page=" + pageId
+                    + " hasLive=" + (latestPage != null) + " hasCache=" + (cachedEnvelope != null)
+                    + " ms=" + (SystemClock.elapsedRealtime() - createdAt));
                 if (latestPage != null) deliverPageState(latestPage);
+                if (currentRevision == 0 && cachedEnvelope != null) deliverCached();
                 updateBadge();
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
@@ -139,20 +166,36 @@ final class MuWidgetHost extends FrameLayout {
         });
         addView(web, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         badge = new TextView(context);
-        badge.setTextSize(9);
+        badge.setTextSize(12);
         badge.setSingleLine(true);
         badge.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        badge.setTextColor(Color.parseColor(palette.optString("text_muted", "#8f9aa6")));
-        badge.setBackgroundColor(0xCC0b0d10);
-        badge.setPadding(8, 3, 8, 3);
+        badge.setTextColor(Color.parseColor("#c8d6e2"));
+        badge.setBackgroundColor(0xB30b1219);
+        badge.setPadding(12, 4, 12, 4);
         FrameLayout.LayoutParams badgeBounds = new FrameLayout.LayoutParams(
             LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.LEFT);
-        badgeBounds.leftMargin = 10;
-        badgeBounds.rightMargin = 10;
-        badgeBounds.bottomMargin = 8;
+        badgeBounds.leftMargin = 16;
+        badgeBounds.rightMargin = 16;
+        badgeBounds.bottomMargin = 6;
         addView(badge, badgeBounds);
         updateBadge();
-        loadLiveDocument();
+        loadCachedPayload();
+        startCachedAndRefresh();
+    }
+
+    /** Warm the shared page/program cache at app start so first rotation is local. */
+    static void prewarm(String origin, File filesDir, String pageKey) {
+        String base = origin.replaceAll("/+$", "");
+        new Thread(() -> {
+            try {
+                long started = SystemClock.elapsedRealtime();
+                String html = fetchSharedHtml(base, filesDir, pageKey, started);
+                Log.i(TAG, "prewarm origin=" + base + " bytes=" + html.length()
+                    + " ms=" + (SystemClock.elapsedRealtime() - started));
+            } catch (Exception error) {
+                Log.w(TAG, "prewarm failed origin=" + base, error);
+            }
+        }, "canvas-mu-prewarm").start();
     }
 
     private static WebResourceResponse blocked() {
@@ -161,54 +204,226 @@ final class MuWidgetHost extends FrameLayout {
             new ByteArrayInputStream("blocked by Mu widget origin policy".getBytes(StandardCharsets.UTF_8)));
     }
 
-    boolean owns(View view) {
-        return view == this || view == web;
+    private String cacheKey() {
+        return projectId + "-" + pageId + "-" + widgetId;
     }
 
-    private void loadLiveDocument() {
+    private String safeFile(String prefix, String key) {
+        return prefix + key.replaceAll("[^A-Za-z0-9._-]", "_");
+    }
+
+    private String originTag() {
+        return Integer.toHexString(origin.hashCode());
+    }
+
+    private File htmlFile() {
+        return new File(cacheDir, "page-" + originTag() + ".html");
+    }
+
+    private File payloadFile() {
+        return new File(cacheDir, safeFile("payload-", cacheKey()) + ".json");
+    }
+
+    private static String readText(File file) {
+        if (!file.isFile() || file.length() <= 0 || file.length() > 2 * 1024 * 1024) return null;
+        try (FileInputStream input = new FileInputStream(file);
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) > 0) output.write(buffer, 0, count);
+            return output.toString("UTF-8");
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private void writeCache(File file, String text) {
+        CACHE_WRITER.execute(() -> {
+            try {
+                if (!cacheDir.isDirectory() && !cacheDir.mkdirs()) return;
+                File temp = new File(cacheDir, file.getName() + ".tmp");
+                try (FileOutputStream output = new FileOutputStream(temp)) {
+                    output.write(text.getBytes(StandardCharsets.UTF_8));
+                }
+                if (file.exists()) file.delete();
+                if (!temp.renameTo(file)) {
+                    try (FileOutputStream output = new FileOutputStream(file)) {
+                        output.write(text.getBytes(StandardCharsets.UTF_8));
+                    }
+                    temp.delete();
+                }
+            } catch (Exception error) {
+                Log.w(TAG, "cache write failed file=" + file.getName(), error);
+            }
+        });
+    }
+
+    private void loadCachedPayload() {
+        String raw = readText(payloadFile());
+        if (raw == null) return;
+        try {
+            JSONObject env = new JSONObject(raw);
+            JSONObject fresh = env.optJSONObject("freshness");
+            if (fresh == null) { fresh = new JSONObject(); env.put("freshness", fresh); }
+            fresh.put("state", "stale");
+            fresh.put("stale", true);
+            fresh.put("reason", "cached last-good on TV; refreshing live");
+            env.put("delivery", "snapshot");
+            JSONArray widgets = env.optJSONArray("widgets");
+            if (widgets != null && widgets.length() > 0) cachedEnvelope = env;
+            Log.i(TAG, "cache payload found widget=" + widgetId + " page=" + pageId
+                + " rev=" + env.optLong("revision", 0) + " bytes=" + raw.length());
+        } catch (Exception error) {
+            Log.w(TAG, "cache payload invalid widget=" + widgetId, error);
+            payloadFile().delete();
+        }
+    }
+
+    private void deliverCached() {
+        if (cachedEnvelope == null || disposed) return;
+        try {
+            cachedOnly = true;
+            JSONObject target = new JSONObject(cachedEnvelope.toString());
+            JSONObject fresh = target.getJSONObject("freshness");
+            latestFreshness = fresh;
+            long revision = target.optLong("revision", 0);
+            if (revision > 0) currentRevision = revision;
+            evaluateTarget(target, "cache");
+            Log.i(TAG, "rendered cached widget=" + widgetId + " page=" + pageId
+                + " rev=" + revision + " ms=" + (SystemClock.elapsedRealtime() - createdAt));
+        } catch (Exception error) {
+            Log.e(TAG, "cache delivery failed widget=" + widgetId, error);
+        }
+    }
+
+    private void startCachedAndRefresh() {
+        new Thread(() -> {
+            long started = SystemClock.elapsedRealtime();
+            String disk = readText(htmlFile());
+            String mem = HTML_CACHE.get(origin);
+            String cached = mem != null ? mem : disk;
+            if (cached != null) {
+                boolean queued = main.post(() -> {
+                    if (disposed || !loadedHtml.isEmpty()) return;
+                    loadHtml("cache", cached, started);
+                });
+                if (!queued) return;
+            }
+            refreshLiveHtml(cached == null, cached);
+        }, "canvas-mu-widget-" + widgetId).start();
+    }
+
+    private void refreshLiveHtml(boolean needed) {
+        refreshLiveHtml(needed, readText(htmlFile()));
+    }
+
+    private void refreshLiveHtml(boolean needed, String cached) {
         if (disposed || loading) return;
         loading = true;
         new Thread(() -> {
+            long started = SystemClock.elapsedRealtime();
             try {
-                if (disposed) return;
-                String html = OverlayTls.fetch(tileUrl, filesDir);
-                if (disposed) return;
-                if (html.contains("<!--MU_WIDGET_PROGRAM-->")) {
-                    String program = PROGRAM_CACHE.get(origin);
-                    if (program == null) {
-                        program = OverlayTls.fetch(origin + "/mu-widget.js?widget_id="
-                            + Uri.encode(widgetId) + "&kind=" + Uri.encode(widgetKind), filesDir);
-                        PROGRAM_CACHE.put(origin, program);
-                    } else {
-                        Log.i(TAG, "reused live widget program widget=" + widgetId
-                            + " kind=" + widgetKind + " origin=" + origin + " bytes=" + program.length());
-                    }
-                    html = html.replace("<!--MU_WIDGET_PROGRAM-->",
-                        "<script>" + program.replace("</script", "<\\/script") + "</script>");
-                }
-                if (disposed) return;
-                final String document = html;
-                boolean queued = main.post(() -> {
+                String html = fetchSharedHtml(origin, filesDir, pageKey, createdAt);
+                final String live = html;
+                final boolean changed = cached == null || !live.equals(cached);
+                final boolean wasNeeded = needed || loadedHtml.isEmpty();
+                main.post(() -> {
                     if (disposed) return;
                     loading = false;
-                    pageReady = false;
-                    Log.i(TAG, "live widget document loaded widget=" + widgetId
-                        + " kind=" + widgetKind + " page=" + pageId + " url=" + tileUrl
-                        + " bytes=" + document.length());
-                    web.loadDataWithBaseURL(origin, document, "text/html", "utf-8", null);
+                    boolean missing = loadedHtml.isEmpty();
+                    if (changed || missing || wasNeeded && loadedHtml.isEmpty()) {
+                        pageReady = false;
+                        loadHtml("live", live, started);
+                    } else {
+                        Log.i(TAG, "live refresh matched cache widget=" + widgetId
+                            + " ms=" + (SystemClock.elapsedRealtime() - started));
+                    }
                 });
-                if (!queued) Log.w(TAG, "main post rejected widget=" + widgetId);
+                if (changed) writeCache(htmlFile(), live);
             } catch (Exception error) {
-                Log.e(TAG, "live widget fetch failed widget=" + widgetId + " url=" + tileUrl, error);
+                Log.e(TAG, "live widget refresh failed widget=" + widgetId + " url=" + tileUrl, error);
                 main.post(() -> {
                     loading = false;
                     if (disposed) return;
-                    setBadge("Mu tile unavailable · live widget fetch failed · " + error.getMessage());
-                    main.removeCallbacks(loadRetry);
-                    main.postDelayed(loadRetry, 2500);
+                    if (loadedHtml.isEmpty()) {
+                        setBadge("Mu tile unavailable · live fetch failed · " + error.getMessage());
+                        main.removeCallbacks(loadRetry);
+                        main.postDelayed(loadRetry, 2500);
+                    } else {
+                        Log.w(TAG, "live refresh failed; retaining cached tile widget=" + widgetId);
+                    }
                 });
             }
-        }, "canvas-mu-widget-" + widgetId).start();
+        }, "canvas-mu-widget-net-" + widgetId).start();
+    }
+
+    private void loadHtml(String mode, String html, long started) {
+        if (disposed) return;
+        loadedHtml = html;
+        pageReady = false;
+        Log.i(TAG, "document loaded mode=" + mode + " widget=" + widgetId
+            + " kind=" + widgetKind + " page=" + pageId + " url=" + tileUrl
+            + " bytes=" + html.length() + " ms=" + (SystemClock.elapsedRealtime() - started));
+        web.loadDataWithBaseURL(origin, html, "text/html", "utf-8", null);
+    }
+
+    /**
+     * Single-flight page/program refresh shared by every tile for an origin.
+     * Template and program HTTP GETs run in parallel; tiles render their local
+     * last-good HTML immediately while this runs.
+     */
+    private static String fetchSharedHtml(String origin, File filesDir, String pageKey, long since) throws Exception {
+        Object lock = HTML_LOCKS.computeIfAbsent(origin, key -> new Object());
+        synchronized (lock) {
+            Long fetched = HTML_FETCHED.get(origin);
+            String memory = HTML_CACHE.get(origin);
+            long now = SystemClock.elapsedRealtime();
+            if (memory != null && fetched != null && now - fetched < HTML_TTL_MS) return memory;
+            File dir = new File(filesDir, "mu-cache");
+            File pageFile = new File(dir, "page-" + Integer.toHexString(origin.hashCode()) + ".html");
+            String templateUrl = origin + "/mu-widget?project_id=mycelium&page_id=" + Uri.encode(pageKey) + "&widget_id=warm&kind=page";
+            String programUrl = origin + "/mu-widget.js";
+            final AtomicReference<String> template = new AtomicReference<>();
+            final AtomicReference<String> program = new AtomicReference<>();
+            final AtomicReference<Exception> failure = new AtomicReference<>();
+            long fetchStarted = SystemClock.elapsedRealtime();
+            Thread templateThread = new Thread(() -> {
+                try { template.set(OverlayTls.fetch(templateUrl, filesDir)); }
+                catch (Exception error) { failure.compareAndSet(null, error); }
+            }, "canvas-mu-template");
+            Thread programThread = new Thread(() -> {
+                try { program.set(OverlayTls.fetch(programUrl, filesDir)); }
+                catch (Exception error) { failure.compareAndSet(null, error); }
+            }, "canvas-mu-program");
+            templateThread.start();
+            programThread.start();
+            templateThread.join();
+            programThread.join();
+            if (failure.get() != null) throw failure.get();
+            String html = template.get();
+            String js = program.get();
+            if (html == null || js == null) throw new IllegalStateException("empty Mu widget template/program");
+            if (html.contains("<!--MU_WIDGET_PROGRAM-->")) {
+                html = html.replace("<!--MU_WIDGET_PROGRAM-->",
+                    "<script>" + js.replace("</script", "<\\/script") + "</script>");
+            }
+            HTML_CACHE.put(origin, html);
+            HTML_FETCHED.put(origin, SystemClock.elapsedRealtime());
+            Log.i(TAG, "parallel HTTP refresh origin=" + origin + " template_bytes="
+                + template.get().length() + " program_bytes=" + js.length()
+                + " fetch_ms=" + (SystemClock.elapsedRealtime() - fetchStarted)
+                + " total_ms=" + (SystemClock.elapsedRealtime() - since));
+            try {
+                if (!dir.isDirectory()) dir.mkdirs();
+                File tmp = new File(dir, pageFile.getName() + ".tmp");
+                try (FileOutputStream out = new FileOutputStream(tmp)) {
+                    out.write(html.getBytes(StandardCharsets.UTF_8));
+                }
+                if (pageFile.exists()) pageFile.delete();
+                if (!tmp.renameTo(pageFile)) tmp.delete();
+            } catch (Exception ignored) {}
+            return html;
+        }
     }
 
     private final class Bridge {
@@ -249,7 +464,7 @@ final class MuWidgetHost extends FrameLayout {
             if (snapshot != null && !matches(snapshot)) snapshot = null;
             if (envelope != null && !matches(envelope)) envelope = null;
             long pageRevision = page.optLong("revision", 0);
-            if (pageRevision <= currentRevision && currentRevision > 0) return;
+            if (pageRevision <= currentRevision && currentRevision > 0 && !cachedOnly) return;
 
             JSONObject target = null;
             JSONObject onlyWidget = null;
@@ -273,8 +488,6 @@ final class MuWidgetHost extends FrameLayout {
                 if (gone != null) for (int i = 0; i < gone.length(); i++) {
                     if (widgetId.equals(gone.optString(i))) removed = true;
                 }
-                // A typed delta that does not touch this widget leaves the
-                // tile's own revision untouched: no shared page broadcast.
                 if (onlyWidget == null && !removed) return;
                 target = new JSONObject(envelope.toString());
                 JSONArray filtered = new JSONArray();
@@ -303,31 +516,41 @@ final class MuWidgetHost extends FrameLayout {
                 target.put("page_key", snapshot.optString("page_key", pageKey));
                 target.put("revision", snapshot.optLong("revision", pageRevision));
                 target.put("source", snapshot.optString("source", "hysteresis.myc"));
-                target.put("freshness", snapshot.optJSONObject("freshness"));
+                JSONObject fresh = snapshot.optJSONObject("freshness");
+                if (fresh != null) target.put("freshness", fresh);
                 target.put("widgets", new JSONArray().put(onlyWidget));
                 target.put("removed", new JSONArray());
             }
             if (target == null) return;
             if (removed) return;
             String candidateJson = onlyWidget == null ? "" : onlyWidget.toString();
-            if (candidateJson.equals(lastWidgetJson) && currentRevision > 0) return;
+            if (candidateJson.equals(lastWidgetJson) && currentRevision > 0 && !cachedOnly) return;
             long revision = target.optLong("revision", 0);
             if (revision <= 0) return;
             lastWidgetJson = candidateJson;
             currentRevision = revision;
-            final String expression = "(function(){try{var e=JSON.parse(" + JSONObject.quote(target.toString())
-                + ");if(typeof window.__canvasMuRecv==='function'){window.__canvasMuRecv(e);}"
-                + "else{window.__canvasMuQueue=window.__canvasMuQueue||[];window.__canvasMuQueue.push(e);}}"
-                + "catch(err){window.__canvasMuError=String(err);}})()";
-            web.evaluateJavascript(expression, null);
+            cachedOnly = false;
+            latestFreshness = target.optJSONObject("freshness");
+            cachedEnvelope = new JSONObject(target.toString());
+            writeCache(payloadFile(), target.toString());
+            evaluateTarget(target, "live");
             Log.i(TAG, "delivered " + target.optString("delivery")
                 + " revision=" + revision + " widget=" + widgetId + " kind=" + widgetKind
                 + " page=" + pageId + " origin=" + origin
-                + " source=" + target.optString("source") + " owned_revision=true");
+                + " source=" + target.optString("source") + " owned_revision=true"
+                + " ms=" + (SystemClock.elapsedRealtime() - createdAt));
         } catch (Exception error) {
             Log.e(TAG, "delivery failed widget=" + widgetId, error);
             setBadge("Mu tile delivery failed: " + error.getMessage());
         }
+    }
+
+    private void evaluateTarget(JSONObject target, String mode) {
+        final String expression = "(function(){try{var e=JSON.parse(" + JSONObject.quote(target.toString())
+            + ");if(typeof window.__canvasMuRecv==='function'){window.__canvasMuRecv(e);}"
+            + "else{window.__canvasMuQueue=window.__canvasMuQueue||[];window.__canvasMuQueue.push(e);}}"
+            + "catch(err){window.__canvasMuError=String(err);}})()";
+        web.evaluateJavascript(expression, null);
     }
 
     private boolean matches(JSONObject envelope) {
@@ -389,13 +612,15 @@ final class MuWidgetHost extends FrameLayout {
 
     private void updateBadge() {
         if (badge == null) return;
-        String freshness = "unavailable";
+        String freshness = "loading";
         if (latestFreshness != null && latestFreshness.optString("state", "").length() > 0) {
             freshness = latestFreshness.optString("state");
+        } else if (cachedEnvelope != null) {
+            freshness = "stale";
         }
         String text = String.format(Locale.ROOT,
-            "Mu tile · direct WebView fallback (Wry unavailable FireOS API28 armv7) · overlay+mTLS · https://hysteresis.myc/mu-widget · %s/%s · rev %d · %s%s",
-            pageId, widgetId, currentRevision, freshness, receipt);
+            "Mu tile · direct WebView fallback · Wry unavailable FireOS API28 armv7 · overlay+mTLS · rev %d · %s%s",
+            currentRevision, freshness.toUpperCase(Locale.ROOT), receipt);
         badge.setText(text);
     }
 }
