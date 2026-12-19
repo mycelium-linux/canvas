@@ -283,8 +283,8 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
         "/mu-surface.js" => respond(&mut stream, 200, "application/javascript; charset=utf-8", MU_SURFACE_JS.as_bytes(), &[]),
         "/mu-widget" => respond_html(&mut stream, 200, MU_WIDGET_HTML.to_string()),
         "/mu-widget.js" => respond(&mut stream, 200, "application/javascript; charset=utf-8", MU_WIDGET_JS.as_bytes(), &[]),
-        "/briefing" | "/briefing/page" => respond_html(&mut stream, 200, BRIEFING_HTML.to_string()),
-        "/briefing/manifest" => {
+        "/briefing" | "/briefing/page" | "/briefing.html" => respond_html(&mut stream, 200, BRIEFING_HTML.to_string()),
+        "/briefing-manifest" | "/briefing/manifest" => {
             let path = state.briefing_dir.join("manifest.json");
             match fs::read(&path) {
                 Ok(bytes) => respond(&mut stream, 200, "application/json; charset=utf-8", &bytes, &[]),
@@ -297,8 +297,8 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
             respond_json(&mut stream, 200, &body)
         }
         "/mobile-live.js" => respond(&mut stream, 200, "application/javascript; charset=utf-8", LIVE_JS.as_bytes(), &[]),
-        p if p.starts_with("/briefing/audio/") => {
-            let name = &p["/briefing/audio/".len()..];
+        p if p.starts_with("/briefing/audio/") || p.starts_with("/briefing-audio/") => {
+            let name = if let Some(name) = p.strip_prefix("/briefing-audio/") { name } else { &p["/briefing/audio/".len()..] };
             if name.is_empty() || name.len() > 128 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-') {
                 return respond(&mut stream, 400, "text/plain", b"invalid audio name", &[]);
             }

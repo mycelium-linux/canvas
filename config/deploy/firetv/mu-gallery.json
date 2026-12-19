@@ -5,7 +5,7 @@
   "scope": "project",
   "desktop": "Studio Desktop",
   "space": "project",
-  "revision": 1797622093,
+  "revision": 1797683100,
   "selected_project": "mycelium",
   "selector": [
     {
@@ -16,7 +16,7 @@
     }
   ],
   "freshness": {
-    "read_at": "2026-12-18T19:28:13+00:00",
+    "read_at": "2026-12-19T12:23:00+00:00",
     "source_revision_ms": 1797622093,
     "stale_after_ms": 15000,
     "note": "authorized canonical project mycelium; continuous parallel refresh; no synthetic sample data"
@@ -41,9 +41,9 @@
       "title": "Resources",
       "widgets": [
         "mycelium-resources",
-        "mycelium-images",
+        "vfs-images",
         "mycelium-repositories",
-        "mycelium-unavailable"
+        "vfs-files"
       ],
       "layout": "binary-hero"
     },
@@ -94,12 +94,12 @@
       "id": "coverage",
       "title": "Coverage",
       "widgets": [
+        "gallery-controls",
         "coverage-supported",
         "coverage-unavailable",
-        "coverage-policy",
-        "gallery-controls"
+        "coverage-policy"
       ],
-      "layout": "binary-top-small"
+      "layout": "binary-kpi-side"
     }
   ],
   "widgets": {
@@ -111,32 +111,37 @@
         "title": "Fleet status",
         "nodes": [
           {
-            "label": "Fleet telemetry",
+            "label": "Agora One",
+            "state": "good",
+            "detail": "Loam + canary active · load 42.5 · 157G free"
+          },
+          {
+            "label": "Pris",
+            "state": "good",
+            "detail": "Loam + VFS + Bifrost · load 2.3 · 112G free"
+          },
+          {
+            "label": "Batty",
             "state": "warning",
-            "detail": "Unavailable"
+            "detail": "tailnet/SSH timeout at read · last lease 03:53Z"
           },
           {
             "label": "Theseus agents",
-            "state": "neutral",
+            "state": "good",
             "detail": "546 agents across 24 directors"
           },
           {
-            "label": "Agora One",
+            "label": "Fleet coverage",
             "state": "neutral",
-            "detail": "overlay gateway"
-          },
-          {
-            "label": "Mac Studio",
-            "state": "neutral",
-            "detail": "local compositor host"
+            "detail": "2/3 hosts live · 19 workspaces · 9 pages · 36 surfaces"
           }
         ],
         "data": {
-          "state": "no_data",
-          "source": "Existing receipt/deployment facts + theseus:agents snapshot · no live probe source",
-          "detail": "Honest unavailable live telemetry",
-          "observed_at": "2026-12-18T19:28:13+00:00",
-          "provenance": "snapshot"
+          "state": "ready",
+          "source": "Live SSH host probes agora-one + pris and Tailscale status · read 2026-12-19T12:22:27Z",
+          "detail": "Real fleet snapshot; Batty unreachable at read",
+          "observed_at": "2026-12-19T12:22:27Z",
+          "provenance": "live"
         }
       }
     },
@@ -778,28 +783,59 @@
           {
             "label": "Canonical project",
             "state": "good",
-            "detail": "mycelium · marbles.project@1"
+            "detail": "mycelium · marbles.project@1 · 1:1 canonical project ID"
           },
           {
             "label": "Marbles tracker",
             "state": "good",
-            "detail": "fpl/avery/marbles · 388 issues · 1:1 canonical project ID"
+            "detail": "fpl/avery/marbles · 388 issues · 338 open · 39 in review"
+          },
+          {
+            "label": "Work state",
+            "state": "warning",
+            "detail": "8 blocked · 1 in progress · 2 deferred · 0 closed"
           },
           {
             "label": "Records / VFS",
             "state": "good",
-            "detail": "fpl/avery/marbles · vfs://fpl/projects/fpl/mycelium/image-links.json"
+            "detail": "fpl/projects + fpl/artifacts · 59 images · 224 files indexed"
+          },
+          {
+            "label": "Repositories",
+            "state": "good",
+            "detail": "mycelium-linux/mycelium · canvas · loam · no inferred branches"
+          },
+          {
+            "label": "Loam images",
+            "state": "good",
+            "detail": "dev (fpl-dev) · 2 live-image artifacts · link_grants_access=false"
           },
           {
             "label": "Hysteresis views",
+            "state": "good",
+            "detail": "9 pages · 36 surfaces · shared binary split layouts"
+          },
+          {
+            "label": "Kiosk cadence",
             "state": "neutral",
-            "detail": "project overview + gallery views · kiosk display preference"
+            "detail": "12s rotation · explicit pause/resume · project jump menu"
+          },
+          {
+            "label": "VFS inventory",
+            "state": "good",
+            "detail": "59 images · 224 files · 59.9 MB indexed on Pris"
+          },
+          {
+            "label": "Fleet placement",
+            "state": "good",
+            "detail": "Agora One + Pris Loam serving · Batty standby"
           }
         ],
         "data": {
           "state": "ready",
-          "source": "Records book fpl/avery/marbles · project/[\"mycelium\"] · revision blake3:626ad64e892ec2e08d7fdca03d7faeccb7f6bafa0494fac5717de1f1a973ccaa · read 2026-12-18T19:28:13+00:00",
+          "source": "Records fpl/avery/marbles + Pris VFS index · read 2026-12-19T12:23:00Z",
           "detail": "Canonical project mycelium",
+          "observed_at": "2026-12-19T12:23:00Z",
           "provenance": "snapshot"
         }
       }
@@ -1442,7 +1478,7 @@
           {
             "label": "status_list",
             "state": "good",
-            "detail": "KPIs/status/table rows · isolated Mu WebView tile"
+            "detail": "KPIs / status / table rows · isolated Mu WebView tile"
           },
           {
             "label": "event_log",
@@ -1452,12 +1488,17 @@
           {
             "label": "rich_card",
             "state": "good",
-            "detail": "markdown/diff/summary · web Mu + Android RichCardView"
+            "detail": "markdown / code fences / diff · web Mu + RichCardView"
           },
           {
-            "label": "time_series",
+            "label": "time_series + bars",
             "state": "good",
-            "detail": "sparkline/line series · web Mu + Android TrendView"
+            "detail": "line / scatter / ranked bars · web Mu + Android TrendView"
+          },
+          {
+            "label": "metric_board + timelines",
+            "state": "good",
+            "detail": "KPI scoring tiles · spans · states · topology map"
           }
         ],
         "data": {
@@ -1479,22 +1520,17 @@
           {
             "label": "Charts",
             "state": "warning",
-            "detail": "pie_chart, stacked_bar, sankey, hierarchy, metric_board, distribution, histogram, heatmap"
+            "detail": "pie, stacked, sankey, hierarchy, heatmap"
           },
           {
-            "label": "Tables / trees / Gantt",
+            "label": "Tables / Gantt",
             "state": "warning",
-            "detail": "table, span_timeline/Gantt, state_timeline, rate_bars, dag_graph"
+            "detail": "table, rate_bars, dag, neural_graph"
           },
           {
-            "label": "Controls / inputs",
+            "label": "Controls / media",
             "state": "warning",
-            "detail": "approval_card, command_palette, launcher, module, quant, wiki_race hud/trace"
-          },
-          {
-            "label": "Media / sensors",
-            "state": "warning",
-            "detail": "media_card, media_transport, model_telemetry, lyrics_display, cdg_viewer, signal_view, spectral_waterfall"
+            "detail": "approval, command, media, telemetry, signal"
           }
         ],
         "data": {
@@ -1513,12 +1549,12 @@
         "kind": "rich_card",
         "title": "Data policy",
         "format": "markdown",
-        "body": "# Coverage policy\n\nCanonical registry: `crates/canvas-widgets` (47 WidgetKind values). Shared views use presentation kinds both renderers can present.\n\n```text\nreal canonical-project data  |  explicit minimal unavailable\n```\n\n- **No synthetic sample data** in the kiosk.\n- **No duplicate project record**; `mycelium` is the existing canonical project.\n- Kiosk rotation is an opt-in display preference for `mycelium` only.\n",
+        "body": "Canonical registry: `crates/canvas-widgets` (47 kinds). Shared presentation across web Mu + Android.\n\n```text\nreal canonical-project data | explicit unavailable\n```\n\n- No synthetic sample data.\n- No duplicate project record.",
         "data": {
           "state": "ready",
           "source": "docs/mu-gallery-coverage.md · canonical project mycelium",
-          "detail": "Read 2026-12-18T19:28:13+00:00",
-          "observed_at": "2026-12-18T19:28:13+00:00",
+          "detail": "Read 2026-12-19T12:23:00Z",
+          "observed_at": "2026-12-19T12:23:00Z",
           "provenance": "snapshot"
         }
       }
@@ -1530,12 +1566,12 @@
         "kind": "rich_card",
         "title": "Controls",
         "format": "markdown",
-        "body": "Display preference: page_rotation_ms for canonical project mycelium only (12s); gallery is not a new project type.\nPause/resume: remote Play/Pause or canvasctl rotation pause|resume|toggle; top bar shows Paused and resume restarts the dwell.\nD-pad override: MENU/OK opens workspace menu; page buttons are D-pad focusable and select a view (defers rotation).\nPrevious/next override: remote Rewind/Fast-forward or canvasctl page next|prev|N.\nVisible indicator: top bar shows page N / 9 and Paused when stopped; canvasctl tile hide/place and background change what shows.",
+        "body": "**Rotation** — 12s dwell. Play/Pause or `canvasctl rotation pause|resume`.\n\n**Project jump** — MENU opens projects; Back returns.\n\n**Page override** — D-pad page buttons or Rewind/Fast-forward; `canvasctl page next|prev|N`.\n\n**Layouts** — shared `binary-kpi-strip`, `binary-hero`, `binary-kpi-side`, `binary-top-small`.\n\n**Scoring** — Project KPIs and KPI board use real Marbles counts; labels wrap unclipped.\n\n**VFS tiles** — VFS images/files read the real Pris index: 59 images, 224 files.\n\n**State** — top bar shows Desktop, Project, page N / 9, Paused; tile place/hide and background stay operator controls.",
         "data": {
           "state": "ready",
-          "source": "config/deploy/firetv/menu.json · PageRotation.java · canvas-tvctl rotation",
+          "source": "config/deploy/firetv/menu.json · PageRotation.java · canvas-tvctl · read 2026-12-19T12:23:00Z",
           "detail": "Presentation controls",
-          "observed_at": "2026-12-18T19:28:13+00:00",
+          "observed_at": "2026-12-19T12:23:00Z",
           "provenance": "snapshot"
         }
       }
@@ -1601,7 +1637,7 @@
           {
             "label": "Loam Images",
             "state": "good",
-            "detail": "dev (fpl-dev) linked · 2 image artifacts · link_grants_access=false"
+            "detail": "dev (fpl-dev) linked · 2 image artifacts · 59 VFS images / 224 files"
           },
           {
             "label": "Repositories",
@@ -1626,46 +1662,9 @@
         ],
         "data": {
           "state": "ready",
-          "source": "Authorized FPL Desktop VFS vfs://fpl + Records fpl/avery/marbles · read 2026-12-18T19:28:13+00:00",
+          "source": "Authorized FPL Desktop VFS + Pris VFS index + Records fpl/avery/marbles · read 2026-12-19T12:23:00Z",
           "detail": "Existing project linkage/ACL only",
-          "observed_at": "2026-12-18T19:28:13+00:00",
-          "provenance": "snapshot"
-        }
-      }
-    },
-    "mycelium-images": {
-      "spec": {
-        "schema_version": 2,
-        "id": "mycelium-images",
-        "kind": "status_list",
-        "title": "Loam images",
-        "nodes": [
-          {
-            "label": "dev · fpl-dev",
-            "state": "good",
-            "detail": "mycelium.project_image_link.v1 · inspect/call/attach · grants_access=false"
-          },
-          {
-            "label": "mycelium-3iy2 live-image",
-            "state": "neutral",
-            "detail": "live-image artifact · vfs://fpl/artifacts/projects/mycelium/mycelium-3iy2/live-image-session.json"
-          },
-          {
-            "label": "mycelium-bgrp live-image",
-            "state": "neutral",
-            "detail": "live-image artifact · vfs://fpl/artifacts/projects/mycelium/mycelium-bgrp/live-image-session.json"
-          },
-          {
-            "label": "prod / other desktop",
-            "state": "warning",
-            "detail": "denied by existing image picker policy · reference grants no access"
-          }
-        ],
-        "data": {
-          "state": "ready",
-          "source": "vfs://fpl/projects/fpl/mycelium/image-links.json · live-image artifacts mycelium-3iy2 + mycelium-bgrp · link_grants_access=false · actual existing artifacts",
-          "detail": "Image link + live-image artifacts",
-          "observed_at": "2026-12-18T19:28:13+00:00",
+          "observed_at": "2026-12-19T12:23:00Z",
           "provenance": "snapshot"
         }
       }
@@ -1678,24 +1677,24 @@
         "title": "Repositories",
         "nodes": [
           {
-            "label": "mycelium-linux/mycelium",
+            "label": "mycelium",
             "state": "good",
-            "detail": "primary repo ref · PR 100 · vfs://fpl/artifacts/projects/mycelium/mycelium-3iy2/live-image-session.json"
+            "detail": "PR 100 · primary repo"
           },
           {
-            "label": "mycelium-linux/canvas",
+            "label": "canvas",
             "state": "good",
-            "detail": "repo ref · PR 39 · same existing association artifact"
+            "detail": "PR 39 · repo ref"
           },
           {
-            "label": "mycelium-linux/loam",
+            "label": "loam",
             "state": "good",
-            "detail": "repo ref · PR 265, 266 · same existing association artifact"
+            "detail": "PR 265/266 · repo ref"
           },
           {
-            "label": "branches / commits",
+            "label": "branch links",
             "state": "warning",
-            "detail": "branches/commits not present in existing project linkage"
+            "detail": "not in project linkage"
           }
         ],
         "data": {
@@ -1703,42 +1702,6 @@
           "source": "Existing live-image-session.json artifact repository_refs · references grant no access",
           "detail": "Read 2026-12-18T19:28:13+00:00 · no path ownership inferred",
           "observed_at": "2026-12-18T19:28:13+00:00",
-          "provenance": "snapshot"
-        }
-      }
-    },
-    "mycelium-unavailable": {
-      "spec": {
-        "schema_version": 2,
-        "id": "mycelium-unavailable",
-        "kind": "status_list",
-        "title": "Unavailable associations",
-        "nodes": [
-          {
-            "label": "Spores",
-            "state": "warning",
-            "detail": "no authorized typed Spore package identity/version/install association for project mycelium"
-          },
-          {
-            "label": "Repository branches / commits",
-            "state": "warning",
-            "detail": "repo refs exist; typed branch/commit association not present in project linkage"
-          },
-          {
-            "label": "Loam runtime ownership",
-            "state": "neutral",
-            "detail": "image reference does not imply runtime ownership or grant access"
-          },
-          {
-            "label": "Unlisted project/agent ownership",
-            "state": "neutral",
-            "detail": "not inferred from paths, labels or local checkouts"
-          }
-        ],
-        "data": {
-          "state": "ready",
-          "source": "Existing project linkage/ACL · explicit unavailable where absent",
-          "detail": "Read 2026-12-18T19:28:13+00:00",
           "provenance": "snapshot"
         }
       }
@@ -2119,6 +2082,95 @@
           "provenance": "live"
         },
         "style": "radial"
+      }
+    },
+    "vfs-images": {
+      "spec": {
+        "schema_version": 2,
+        "id": "vfs-images",
+        "kind": "status_list",
+        "title": "VFS images",
+        "nodes": [
+          {
+            "label": "Inventory",
+            "state": "good",
+            "detail": "59 PNGs · 36.5 MB · fpl/artifacts/canvas"
+          },
+          {
+            "label": "firetv-polish",
+            "state": "good",
+            "detail": "9 final pages + contact sheets"
+          },
+          {
+            "label": "briefing-contact",
+            "state": "neutral",
+            "detail": "1.89 MB · 21 transition frames"
+          },
+          {
+            "label": "bg-swap",
+            "state": "neutral",
+            "detail": "10 page PNGs + rotation contact"
+          },
+          {
+            "label": "firetv-bg-swap",
+            "state": "neutral",
+            "detail": "extra UI transition snapshots"
+          },
+          {
+            "label": "verification",
+            "state": "good",
+            "detail": "sha256 manifest + inspect-final"
+          },
+          {
+            "label": "deploy snapshot",
+            "state": "neutral",
+            "detail": "hysteresis TV deploy overview PNG"
+          }
+        ],
+        "data": {
+          "state": "ready",
+          "source": "Pris VFS SQLite index ~/Desktop/fpl/artifacts/canvas · read 2026-12-19T12:23:00Z",
+          "detail": "Real VFS image artifacts",
+          "observed_at": "2026-12-19T12:23:00Z",
+          "provenance": "snapshot"
+        }
+      }
+    },
+    "vfs-files": {
+      "spec": {
+        "schema_version": 2,
+        "id": "vfs-files",
+        "kind": "status_list",
+        "title": "VFS files",
+        "nodes": [
+          {
+            "label": "Inventory",
+            "state": "good",
+            "detail": "224 files · 59.9 MB"
+          },
+          {
+            "label": "polish manifests",
+            "state": "good",
+            "detail": "manifest · inspect · receipt"
+          },
+          {
+            "label": "briefing audio",
+            "state": "good",
+            "detail": "6 MP3 · sha256 CAS"
+          },
+          {
+            "label": "recent docs",
+            "state": "neutral",
+            "detail": "receipt5 · install logs"
+          }
+        ],
+        "data": {
+          "state": "ready",
+          "source": "Pris VFS SQLite index ~/Desktop/fpl + .vfs-state/vfs.sqlite3 · read 2026-12-19T12:23:00Z",
+          "detail": "Real VFS file artifacts",
+          "observed_at": "2026-12-19T12:23:00Z",
+          "provenance": "snapshot"
+        }
       }
     }
   },

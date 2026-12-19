@@ -79,24 +79,93 @@ LINKS = [
     {"from": "agora", "to": "canvas"}, {"from": "pris", "to": "vfs"},
 ]
 
-def tts_via_bifrost(text, endpoint, key, cache_dir, out_dir, name, force=False):
-    """Call Bifrost /v1/audio/speech (fpl/tts-jarvis) and cache by sha256."""
+def _ffmpeg_measure(ffmpeg, path):
+    import re, subprocess
+    proc = subprocess.run([ffmpeg, "-hide_banner", "-nostats", "-i", str(path),
+                           "-filter_complex", "ebur128=peak=true", "-f", "null", "-"],
+                          capture_output=True, text=True)
+    text = proc.stderr
+    def grab(pattern, default=None):
+        found = re.findall(pattern, text)
+        return float(found[-1]) if found else default
+    return {
+        "integrated_lufs": grab(r"I:\s*(-?[0-9.]+)\s*LUFS"),
+        "true_peak_dbfs": grab(r"Peak:\s*(-?[0-9.]+)\s*dBFS"),
+        "lra_lu": grab(r"LRA:\s*(-?[0-9.]+)\s*LU"),
+    }
+
+def _normalize_mp3(wav_path, out_dir, target_lufs, bitrate="128k"):
+    import subprocess, re, shutil, hashlib, os
+    ffmpeg = "/opt/homebrew/bin/ffmpeg"
+    if not os.path.exists(ffmpeg):
+        ffmpeg = shutil.which("ffmpeg") or ffmpeg
+    source = _ffmpeg_measure(ffmpeg, wav_path)
+    # Two-pass EBU R128 loudness normalization into the same MP3 pipeline.
+    probe = subprocess.run([ffmpeg, "-hide_banner", "-nostats", "-i", str(wav_path),
+                            "-af", f"loudnorm=I={target_lufs}:TP=-1.5:LRA=7:print_format=json",
+                            "-f", "null", "-"], capture_output=True, text=True)
+    measured = {}
+    m = re.search(r"\{\s*\"input_i\".*?\}", probe.stderr, re.S)
+    if m:
+        try:
+            measured = json.loads(m.group(0))
+        except Exception:
+            measured = {}
+    filt = f"loudnorm=I={target_lufs}:TP=-1.5:LRA=7"
+    if measured.get("input_i") not in (None, "-inf"):
+        filt = (f"loudnorm=I={target_lufs}:TP=-1.5:LRA=7:"
+                f"measured_I={measured['input_i']}:measured_TP={measured['input_tp']}:"
+                f"measured_LRA={measured['input_lra']}:measured_thresh={measured['input_thresh']}:"
+                f"offset={measured.get('target_offset','0')}:linear=true")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tmp_mp3 = out_dir / f".normalize-{os.getpid()}-{hashlib.sha1(str(wav_path).encode()).hexdigest()[:8]}.mp3"
+    subprocess.run([ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(wav_path),
+                    "-af", filt, "-codec:a", "libmp3lame", "-b:a", bitrate, "-ac", "1",
+                    str(tmp_mp3)], check=True)
+    media = tmp_mp3.read_bytes()
+    media_sha = hashlib.sha256(media).hexdigest()
+    final_path = out_dir / f"{media_sha}.mp3"
+    if tmp_mp3 != final_path:
+        tmp_mp3.replace(final_path)
+    final = _ffmpeg_measure(ffmpeg, final_path)
+    return {
+        "url": f"https://hysteresis.myc/briefing-audio/{media_sha}.mp3",
+        "sha256": media_sha,
+        "bytes": len(media),
+        "format": "mp3",
+        "loudness": {
+            "target_lufs": target_lufs,
+            "source_integrated_lufs": source["integrated_lufs"],
+            "source_true_peak_dbfs": source["true_peak_dbfs"],
+            "integrated_lufs": final["integrated_lufs"],
+            "true_peak_dbfs": final["true_peak_dbfs"],
+            "lra_lu": final["lra_lu"],
+            "gain_db_applied": (None if source["integrated_lufs"] is None or final["integrated_lufs"] is None
+                                else round(final["integrated_lufs"] - source["integrated_lufs"], 2)),
+        },
+    }
+
+def tts_via_bifrost(text, endpoint, key, cache_dir, out_dir, name, force=False,
+                    model="fpl/tts-jarvis", voice="clone", bifrost_port=4041,
+                    target_lufs=-16.0):
+    """Call Bifrost /v1/audio/speech and cache normalized MP3 by sha256."""
     cache_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
     text_hash = hashlib.sha256(text.encode()).hexdigest()
-    text_cache = cache_dir / f"text-{text_hash}.json"
+    text_cache = cache_dir / f"text-{text_hash}-{model.replace('/','_')}.json"
     if not force and text_cache.exists():
         meta = json.loads(text_cache.read_text())
-        audio_file = out_dir / (f"{meta['sha256']}.{meta.get('format','wav')}")
-        if audio_file.exists() and audio_file.stat().st_size == meta['bytes']:
-            print(f"cache hit {name} sha256={meta['sha256'][:12]} bytes={meta['bytes']}", file=sys.stderr)
+        audio_file = out_dir / f"{meta['sha256']}.{meta.get('format','mp3')}"
+        if audio_file.exists() and audio_file.stat().st_size == meta['bytes'] and 'loudness' in meta:
+            print(f"cache hit {name} model={model} sha256={meta['sha256'][:12]} bytes={meta['bytes']}", file=sys.stderr)
             return meta
     body = json.dumps({
-        "model": "fpl/tts-jarvis", "input": text, "voice": "clone",
+        "model": model, "input": text, "voice": voice,
         "response_format": "wav", "postprocess_preset": "forward", "tempo": 0.94,
     })
-    cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", endpoint,
-           f"curl -sS -m 600 -X POST -H 'Authorization: Bearer {key}' -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:4041/v1/audio/speech"]
     started = time.time()
+    cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", endpoint,
+           f"curl -sS -m 600 -X POST -H 'Authorization: Bearer {key}' -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:{bifrost_port}/v1/audio/speech"]
     proc = subprocess.run(cmd, input=body.encode(), capture_output=True)
     if proc.returncode != 0:
         raise RuntimeError(f"bifrost ssh failed: {proc.stderr.decode(errors='replace')[:500]}")
@@ -104,29 +173,24 @@ def tts_via_bifrost(text, endpoint, key, cache_dir, out_dir, name, force=False):
     if not data.startswith(b"RIFF"):
         raise RuntimeError(f"bifrost TTS failed: {data[:400]!r}")
     sha = hashlib.sha256(data).hexdigest()
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / f"{sha}.wav").write_bytes(data)
-    # Compress the camera-ready segment to compact MP3 for instant TV preload.
     wav_path = out_dir / f"{sha}.wav"
-    mp3_path = out_dir / f"{sha}.mp3"
-    ffmpeg = "/opt/homebrew/bin/ffmpeg"
-    if os.path.exists(ffmpeg):
-        subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-i", str(wav_path), "-codec:a", "libmp3lame",
-                        "-b:a", "96k", "-ac", "1", str(mp3_path)], check=True)
-        media = mp3_path.read_bytes(); media_sha = hashlib.sha256(media).hexdigest()
-        final_path = out_dir / f"{media_sha}.mp3"
-        if mp3_path != final_path: mp3_path.rename(final_path)
-        media_url = f"https://hysteresis.myc/briefing/audio/{media_sha}.mp3"
-        media_ext, media_bytes, wav_sha = "mp3", len(media), sha
-    else:
-        media_sha, media_url, media_ext, media_bytes, wav_sha = sha, f"https://hysteresis.myc/briefing/audio/{sha}.wav", "wav", len(data), sha
+    wav_path.write_bytes(data)
+    duration_ms = wav_duration_ms(wav_path) if data[:4] == b"RIFF" else 0
+    media = _normalize_mp3(wav_path, out_dir, target_lufs)
+    try:
+        wav_path.unlink()
+    except Exception:
+        pass
     meta = {
-        "url": media_url, "sha256": media_sha, "bytes": media_bytes, "format": media_ext,
-        "wav_sha256": wav_sha, "text_sha256": text_hash,
-        "model": "fpl/tts-jarvis", "provider": "bifrost", "generated_ms": int((time.time()-started)*1000),
+        "url": media["url"], "sha256": media["sha256"], "bytes": media["bytes"],
+        "format": media["format"], "wav_sha256": sha, "text_sha256": text_hash,
+        "model": model, "provider": "bifrost", "voice": voice,
+        "generated_ms": int((time.time() - started) * 1000),
+        "duration_ms": duration_ms,
+        "loudness": media["loudness"],
     }
     text_cache.write_text(json.dumps(meta, indent=2))
-    print(f"generated {name} sha256={sha[:12]} bytes={len(data)} ms={meta['generated_ms']}", file=sys.stderr)
+    print(f"generated {name} model={model} sha256={meta['sha256'][:12]} bytes={meta['bytes']} lufs={meta['loudness']['integrated_lufs']}", file=sys.stderr)
     return meta
 
 def wav_duration_ms(path):
@@ -143,25 +207,33 @@ def main():
     ap.add_argument("--key", default="sk-local-54439984397f7ac8fec4f687caafbdba0725fcbbe5edd248")
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--manifest-only", action="store_true")
+    ap.add_argument("--model", default="fpl/tts-jarvis")
+    ap.add_argument("--voice", default="clone")
+    ap.add_argument("--bifrost-port", type=int, default=4041)
+    ap.add_argument("--target-lufs", type=float, default=-16.0)
+    ap.add_argument("--id-suffix", default="")
     args = ap.parse_args()
     out = pathlib.Path(args.out); audio = out / "audio"; cache = pathlib.Path(args.cache_dir)
     beats = []
     for i, raw in enumerate(BEATS):
         beat = dict(raw)
         if not args.manifest_only:
-            meta = tts_via_bifrost(raw["narration"], args.ssh_host, args.key, cache, audio, raw["id"], args.force)
-            meta["duration_ms"] = wav_duration_ms(audio / f"{meta.get('wav_sha256', meta['sha256'])}.wav") if (audio / f"{meta.get('wav_sha256', meta['sha256'])}.wav").exists() else 0
+            meta = tts_via_bifrost(raw["narration"], args.ssh_host, args.key, cache, audio, raw["id"], args.force,
+                                   model=args.model, voice=args.voice, bifrost_port=args.bifrost_port,
+                                   target_lufs=args.target_lufs)
             beat["audio"] = meta
         beats.append(beat)
     manifest = {
         "schema": "canvas.briefing.timeline@1",
-        "id": "mycelium-exec-20261219",
+        "id": "mycelium-exec-20261219" + args.id_suffix,
         "title": "Mycelium", "subtitle": "Executive update · live cutscene",
         "project": "mycelium", "project_title": "Mycelium",
         "source_label": "388 canonical issues · 9 pages · 36 surfaces",
         "summary": "A live cutscene update on the canonical Mycelium project, JARVIS narration synced to animated diagram build-up, camera moves, highlights and reveals.",
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "tts": {"provider": "bifrost", "model": "fpl/tts-jarvis", "cache": "sha256 CAS + local TV cache", "voice": "clone"},
+        "tts": {"provider": "bifrost", "model": args.model, "cache": "sha256 CAS + local TV cache",
+                "voice": args.voice, "target_lufs": args.target_lufs,
+                "loudness_normalization": "ITU-R BS.1770 two-pass loudnorm + MP3"},
         "data": {"issues_total": 388, "open": 338, "review": 39, "blocked": 8, "in_progress": 1, "deferred": 2, "pages": 9, "surfaces": 36},
         "nodes": NODES, "links": LINKS, "beats": beats,
     }

@@ -48,12 +48,22 @@
   .dot.good { background: #4be3b8; }
   .dot.warning { background: #ffd166; }
   .dot.critical { background: #ff7c7c; }
-  .node-label { font-weight: 700; font-size: 13px; line-height: 1.14; color: #f0f5f9; overflow-wrap: anywhere; }
-  .node-detail { grid-column: 2; color: #b2c2d0; font-size: 10.5px; line-height: 1.15; overflow-wrap: anywhere;
+  .node-label { font-weight: 700; font-size: 13px; line-height: 1.16; color: #f0f5f9; overflow-wrap: anywhere; }
+  .node-detail { grid-column: 2; color: #b2c2d0; font-size: 10.5px; line-height: 1.18; overflow-wrap: anywhere;
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .node.dense { padding: 1px 0; }
   .node.dense .node-detail { white-space: nowrap; text-overflow: ellipsis; display: block; }
   .node.dense .node-label { font-size: 12px; }
+  .tile-short .node, .tile-small .node { padding: 1px 0; column-gap: 5px; }
+  .tile-short .node-detail { white-space: nowrap; text-overflow: ellipsis; display: block; }
+  .tile-small .node-detail { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; text-overflow: clip; }
+  .tile-short .node-label, .tile-small .node-label { font-size: 12px; }
+  #tile.tile-large .node { padding: 7px 0; column-gap: 9px; grid-template-columns: 10px minmax(0, 1fr); }
+  #tile.tile-large .node .dot { width: 9px; height: 9px; margin-top: 5px; }
+  #tile.tile-large .node-label { font-size: 19px; line-height: 1.18; }
+  #tile.tile-large .node-detail { font-size: 13px; line-height: 1.22; -webkit-line-clamp: 2; }
+  #tile.tile-large .node.dense .node-label { font-size: 17px; }
+  #tile.tile-large .node.dense .node-detail { font-size: 12.5px; }
   .bars { display: flex; flex-direction: column; gap: 2px; height: 100%; justify-content: center; }
   .bar-row { display: grid; grid-template-columns: minmax(54px, 0.85fr) minmax(0, 2fr) 44px; gap: 6px; align-items: center; font-size: 11px; line-height: 1.12; }
   .bar-label { color: #e6eef5; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -81,13 +91,13 @@
   .diff-del { color: #ff9e9e; background: rgba(90,25,25,.25); }
   .event { display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: 6px; padding: 2px 0; border-bottom: 1px solid rgba(52,72,90,.45); font-size: 11.5px; }
   .event-time { color: #93a9bb; font-variant-numeric: tabular-nums; }
-  .kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; height: 100%; }
+  .kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 5px; height: 100%; }
   #tile.tile-wide.tile-short .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .kpi { background: rgba(18,27,37,.80); border: 1px solid rgba(54,76,94,.85); border-radius: 8px; padding: 5px 8px; overflow: hidden; display: flex; flex-direction: column; justify-content: center; }
-  .kpi-label { font-size: 10.5px; color: #a8bccc; white-space: normal; overflow-wrap: anywhere; line-height: 1.12; }
-  .kpi-value { font-size: 25px; font-weight: 750; color: #f7fafc; font-variant-numeric: tabular-nums; line-height: 1.05; margin-top: 2px; }
-  #tile.tile-wide.tile-short .kpi-value { font-size: 23px; }
-  .kpi-track { height: 5px; background: #1a2631; border-radius: 4px; overflow: hidden; margin-top: 4px; }
+  .kpi { background: rgba(18,27,37,.80); border: 1px solid rgba(54,76,94,.85); border-radius: 8px; padding: 3px 7px 4px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-start; min-height: 0; }
+  .kpi-label { font-size: 11px; color: #b9ccdc; white-space: normal; overflow-wrap: anywhere; line-height: 1.16; padding: 0; margin: 0; flex: 0 0 auto; }
+  .kpi-value { font-size: 22px; font-weight: 750; color: #f7fafc; font-variant-numeric: tabular-nums; line-height: 1.06; margin-top: 1px; flex: 0 0 auto; }
+  #tile.tile-wide.tile-short .kpi-value { font-size: 21px; }
+  .kpi-track { height: 4px; background: #1a2631; border-radius: 4px; overflow: hidden; margin-top: 2px; flex: 0 0 auto; }
   .kpi-fill { height: 100%; background: #5ce1c2; }
   .kpi-fill.warning { background: #ffd166; }
   .kpi-fill.critical { background: #ff7c7c; }

@@ -221,6 +221,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--gallery", default=str(ROOT / "config/deploy/firetv/mu-gallery.json"))
     ap.add_argument("--layout", default=None, help="shared layout variant from mu-gallery.json layouts")
+    ap.add_argument("--revision", type=int, default=70, help="base Mu envelope revision")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -240,7 +241,7 @@ def main():
         "reason": "canonical project data generated live for the per-widget compositor stack",
     }
     allowed = ["page.overview", "project.open", "widget.focus"]
-    base_rev = 70
+    base_rev = args.revision
     for page in pages:
         env = make_envelope(gallery, page, base_rev, freshness)
         (out / f"mu-page-{page['id']}-r{base_rev}.json").write_text(

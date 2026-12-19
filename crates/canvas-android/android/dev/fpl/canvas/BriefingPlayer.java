@@ -39,7 +39,11 @@ import org.json.JSONObject;
 /** Cached, interruptible JARVIS briefing cutscene with ducking and Hysteresis page cues. */
 final class BriefingPlayer {
     private static final String TAG = "CanvasBriefing";
-    private static final String DEFAULT_MANIFEST = "https://hysteresis.myc/briefing/manifest";
+    private static final String DEFAULT_MANIFEST = "https://hysteresis.myc/briefing-manifest";
+    // Source-local speech gain/duck contract (matches soil:audio/isochrone semantics;
+    // FireOS has no Isochrone endpoint, so the platform speech sink is used).
+    private static final float FULL_GAIN = 1.0f;
+    private static final float DUCK_GAIN = 0.25f;
     private final TvActivity activity;
     private final FrameLayout parent;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -72,6 +76,8 @@ final class BriefingPlayer {
     private String pageHtml = "";
     private MediaPlayer player;
     private boolean focusHeld;
+    private boolean duckedByOther;
+    private float playbackGain = FULL_GAIN;
     private int pageCues;
     private long startMs;
 
@@ -90,7 +96,13 @@ final class BriefingPlayer {
             .setAcceptsDelayedFocusGain(false)
             .setOnAudioFocusChangeListener(change -> {
                 Log.i(TAG, "audio focus change=" + change + " duck=" + (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK || focusHeld));
-                if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                    duckedByOther = true;
+                    applyGain(DUCK_GAIN, "focus_can_duck");
+                } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
+                    duckedByOther = false;
+                    applyGain(FULL_GAIN, "focus_gain");
+                } else if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
                     pause();
                 }
             })
@@ -252,6 +264,16 @@ final class BriefingPlayer {
             + " ms=" + (android.os.SystemClock.elapsedRealtime() - started));
     }
 
+    private void applyGain(float gain, String reason) {
+        playbackGain = gain;
+        if (player != null) {
+            try { player.setVolume(gain, gain); }
+            catch (Exception error) { Log.w(TAG, "audio gain apply failed gain=" + gain, error); }
+        }
+        Log.i(TAG, "audio gain=" + gain + " reason=" + reason + " ducked=" + duckedByOther
+            + " contract=soil:audio/isochrone-source-local");
+    }
+
     private void requestDuckFocus() {
         if (audioManager == null || focusHeld) return;
         int result = audioManager.requestAudioFocus(focusRequest);
@@ -298,10 +320,17 @@ final class BriefingPlayer {
             final int beatIndex = i;
             player.setOnPreparedListener(mp -> {
                 if (!active || paused || index != beatIndex) return;
+                playbackGain = duckedByOther ? DUCK_GAIN : FULL_GAIN;
+                try { mp.setVolume(playbackGain, playbackGain); } catch (Exception ignored) {}
                 mp.start();
+                int streamVolume = audioManager == null ? -1 : audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                int streamMax = audioManager == null ? -1 : audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
                 Log.i(TAG, "audio start beat=" + beatIndex + " sha=" + sha.substring(0, Math.min(12, sha.length()))
                     + " bytes=" + file.length() + " duration_ms=" + mp.getDuration()
-                    + " cached=true duck=" + focusHeld + " audio_session=" + mp.getAudioSessionId());
+                    + " cached=true duck=" + focusHeld + " audio_session=" + mp.getAudioSessionId()
+                    + " sink=android-media(soil:audio/isochrone unavailable on FireOS)"
+                    + " gain=" + playbackGain + " duck_gain=" + DUCK_GAIN + " ducked=" + duckedByOther
+                    + " stream_volume=" + streamVolume + "/" + streamMax);
                 main.removeCallbacks(progressTick);
                 main.post(progressTick);
             });
@@ -364,7 +393,7 @@ final class BriefingPlayer {
 
     private void stopAndRestore() {
         main.removeCallbacks(progressTick);
-        active = false; paused = false;
+        active = false; paused = false; duckedByOther = false; playbackGain = FULL_GAIN;
         if (player != null) { try { player.stop(); } catch (Exception ignored) {} try { player.release(); } catch (Exception ignored) {} player = null; }
         releaseDuckFocus();
         if (priorPage >= 0) {
