@@ -163,10 +163,11 @@ VFS root: `/home/ajmwagar/.local/share/fungos/vfs` on Pris. Published under
   Mu; canvasctl page/background/visibility/placement commands accepted;
   kiosk rotation advancing between pages/screenshots; D-pad focus intents
   accepted/logged; screenshots published to VFS with SHA-256 + BLAKE3 and
-  readback match; commit/push on PR #61 branch.
+  readback match; commit `c39cc74` on PR #61 branch
+  `feat/firetv-hysteresis-tv-1218` pushed; Marbles task `dock-si44` updated via
+  `mb update dock-si44 --append-notes` in records book `fpl/avery/marbles`
+  (status review, receipt note appended, history event recorded).
 - **Not claimed:** Wry-on-FireOS runtime (still blocked by Kotlin/AndroidX/Tao;
   labelled direct WebView fallback remains); every canonical widget kind
   rendered (explicit unavailable list stays explicit); durable offline cache on
-  TV; `dock-si44` bead sync update if remote Dolt pull unavailable during this
-  slice (local Beads worktree/remote Dolt copy did not expose that record;
-  status recorded in this receipt and branch).
+  TV; PR merge (task remains review).
