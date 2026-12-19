@@ -113,6 +113,10 @@ pub enum Provenance {
     Demo,
     /// Representative values shipped as documentation of the payload shape.
     Sample,
+    /// Real values from one completed owner read, not a live heartbeat source.
+    /// Renderers retain the observed value/state instead of downgrading it to
+    /// `no_data` just because no transient frame has arrived yet.
+    Snapshot,
 }
 
 impl Provenance {
@@ -122,6 +126,7 @@ impl Provenance {
             Self::Live => None,
             Self::Demo => Some("DEMO"),
             Self::Sample => Some("SAMPLE"),
+            Self::Snapshot => None,
         }
     }
 }

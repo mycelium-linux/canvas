@@ -79,8 +79,21 @@ pub enum Command {
     WorkspacePage {
         index: usize,
     },
+    /// Explicit kiosk rotation pause/resume, applied to presentation timing by
+    /// the host (canvasctl/D-pad both reach the same state).
+    SetKioskRotation {
+        paused: bool,
+    },
     ApplyPatch {
         patch: WorkspacePatch,
+    },
+    /// Publish one validated `canvas.mu_surface@1` data-in revision to the
+    /// TV's Mu surface host. The host owns delivery, freshness and the ACL;
+    /// pages never fetch records or choose their own origin.
+    MuSurfacePublish {
+        envelope: Box<crate::mu_surface::MuSurfaceEnvelope>,
+        #[serde(default)]
+        allowed_actions: Vec<String>,
     },
     /// Admit a session resource and return a controller-friendly launch plan.
     /// This does not execute ADB or start a platform decoder.
@@ -119,6 +132,12 @@ pub enum Command {
     },
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct KioskRotationState {
+    pub paused: bool,
+    pub revision: u64,
+}
+
 #[derive(Clone)]
 pub struct Endpoint {
     task_selection: std::collections::BTreeMap<(String, String), (Option<String>, bool)>,
@@ -135,6 +154,12 @@ pub struct Endpoint {
             std::time::Instant,
         ),
     >,
+    mu_surface_states: std::collections::BTreeMap<(String, String), crate::mu_surface::MuSurfaceState>,
+    mu_surface_last: std::collections::BTreeMap<(String, String), crate::mu_surface::MuSurfaceEnvelope>,
+    mu_surface_allowed: std::collections::BTreeMap<(String, String), std::collections::BTreeSet<String>>,
+    mu_surface_intent: std::collections::BTreeMap<(String, String), serde_json::Value>,
+    mu_surface_last_key: Option<(String, String)>,
+    kiosk_rotation: Option<KioskRotationState>,
 }
 
 impl Endpoint {
@@ -147,6 +172,12 @@ impl Endpoint {
             session: None,
             sessions: SessionRegistry::default(),
             frames: Default::default(),
+            mu_surface_states: Default::default(),
+            mu_surface_last: Default::default(),
+            mu_surface_allowed: Default::default(),
+            mu_surface_intent: Default::default(),
+            mu_surface_last_key: None,
+            kiosk_rotation: None,
         }
     }
 
@@ -165,6 +196,35 @@ impl Endpoint {
                 .unwrap_or(serde_json::Value::Null);
         snapshot["header"] = self
             .surface_snapshot(HEADER_SURFACE_ID)
+            .unwrap_or(serde_json::Value::Null);
+        let page_surface = |key: &(String, String)| -> Option<serde_json::Value> {
+            let envelope = self.mu_surface_last.get(key)?;
+            let state = self.mu_surface_states.get(key)?;
+            Some(serde_json::json!({
+                "project_id": key.0,
+                "page_id": key.1,
+                "page_key": envelope.page_key,
+                "envelope": envelope,
+                "snapshot": state.snapshot_envelope(),
+                "revision": state.revision(),
+                "freshness": state.freshness(),
+                "allowed_actions": self.mu_surface_allowed.get(key),
+                "intent": self.mu_surface_intent.get(key),
+            }))
+        };
+        snapshot["mu_surface"] = self
+            .mu_surface_last_key
+            .as_ref()
+            .and_then(page_surface)
+            .unwrap_or(serde_json::Value::Null);
+        let mut pages = serde_json::Map::new();
+        for key in self.mu_surface_states.keys() {
+            if let Some(value) = page_surface(key) {
+                pages.insert(key.1.clone(), value);
+            }
+        }
+        snapshot["mu_surface_pages"] = serde_json::Value::Object(pages);
+        snapshot["kiosk_rotation"] = serde_json::to_value(&self.kiosk_rotation)
             .unwrap_or(serde_json::Value::Null);
         if let Some(surfaces) = snapshot["document"]["surfaces"].as_array_mut() {
             for surface in surfaces {
@@ -188,6 +248,45 @@ impl Endpoint {
         serde_json::json!({"schema_version":1,"owner":self.owner,"revision":self.revision,
             "projection":self.session.as_ref().map(Workspaces::retained_projection),
             "session_resources":self.sessions.projection(now_ms())})
+    }
+
+    /// Validate a page-originated typed intent against the published surface
+    /// state and the host ACL. Rejections are recorded for inspect but never
+    /// executed by the host.
+    pub fn mu_surface_intent(&mut self, raw: &str) -> Result<serde_json::Value, String> {
+        let intent: crate::mu_surface::MuSurfaceIntent =
+            serde_json::from_str(raw).map_err(|error| format!("Invalid Mu intent JSON: {error}"))?;
+        let key = (intent.project_id.clone(), intent.page_id.clone());
+        let receipt = match (
+            self.mu_surface_states.get(&key),
+            self.mu_surface_allowed.get(&key),
+        ) {
+            (Some(state), Some(allowed)) => match state.authorize_intent(&intent, allowed) {
+                Ok(()) => serde_json::json!({
+                    "accepted": true,
+                    "action": intent.action,
+                    "target": intent.target,
+                    "request_id": intent.request_id,
+                    "revision": state.revision(),
+                }),
+                Err(error) => serde_json::json!({
+                    "accepted": false,
+                    "error": error,
+                    "action": intent.action,
+                    "target": intent.target,
+                    "request_id": intent.request_id,
+                }),
+            },
+            _ => serde_json::json!({
+                "accepted": false,
+                "error": "No Mu surface revision published for this page",
+                "action": intent.action,
+                "target": intent.target,
+                "request_id": intent.request_id,
+            }),
+        };
+        self.mu_surface_intent.insert(key, receipt.clone());
+        Ok(receipt)
     }
 
     pub fn observer_frame(&self) -> Option<&crate::observer::Frame> {
@@ -293,6 +392,11 @@ impl Endpoint {
             owner: String,
             revision: u64,
             projection: Option<Projection>,
+            /// 0.1.71 FireTV checkpoints carried the retired ambient room
+            /// selection. Accept and ignore it so an in-place upgrade keeps
+            /// the existing catalog and workspaces instead of refusing boot.
+            #[serde(default, rename = "ambient_room")]
+            _ambient_room: Option<String>,
             #[serde(default)]
             session_resources: Option<SessionProjection>,
         }
@@ -458,6 +562,40 @@ impl Endpoint {
                 self.frames
                     .insert(key, (frame, data, std::time::Instant::now()));
                 return Ok(serde_json::json!({"accepted":true}));
+            }
+            Command::MuSurfacePublish {
+                envelope,
+                allowed_actions,
+            } => {
+                let envelope = *envelope;
+                crate::mu_surface::validate_envelope(&envelope)?;
+                for action in &allowed_actions {
+                    crate::mu_surface::validate_allowed_action(action)?;
+                }
+                if allowed_actions.len() > 64 {
+                    return Err("Mu surface ACL has too many actions".into());
+                }
+                let key = (envelope.project_id.clone(), envelope.page_id.clone());
+                if let Some(state) = self.mu_surface_states.get_mut(&key) {
+                    let _outcome = state.apply(envelope.clone())?;
+                } else {
+                    if envelope.delivery != crate::mu_surface::MuDelivery::Snapshot {
+                        return Err("Mu delta requires a resync snapshot first".into());
+                    }
+                    let mut state = crate::mu_surface::MuSurfaceState::new(
+                        &envelope.project_id,
+                        &envelope.page_id,
+                        &envelope.page_key,
+                    )?;
+                    let _outcome = state.apply(envelope.clone())?;
+                    self.mu_surface_states.insert(key.clone(), state);
+                }
+                self.mu_surface_last.insert(key.clone(), envelope);
+                self.mu_surface_allowed
+                    .insert(key.clone(), allowed_actions.into_iter().collect());
+                self.mu_surface_intent.remove(&key);
+                self.mu_surface_last_key = Some(key);
+                return Ok(serde_json::json!({"accepted": true}));
             }
             Command::SessionLaunch { request } => {
                 let receipt = self
@@ -629,6 +767,12 @@ impl Endpoint {
                     .as_mut()
                     .ok_or("Endpoint has no catalog")?
                     .select_page(index)?;
+            }
+            Command::SetKioskRotation { paused } => {
+                self.kiosk_rotation = Some(KioskRotationState {
+                    paused,
+                    revision: next_revision,
+                });
             }
             Command::ApplyPatch { patch } => {
                 let previous = self
@@ -1348,6 +1492,16 @@ mod tests {
         assert_eq!(endpoint.checkpoint(), before);
     }
     #[test]
+    fn restore_accepts_legacy_ambient_room_checkpoint() {
+        let endpoint = Endpoint::restore(
+            "firetv-omni",
+            r#"{"schema_version":1,"owner":"firetv-omni","revision":18550,"projection":null,"ambient_room":"main_room"}"#,
+        )
+        .expect("legacy checkpoint should restore");
+        assert_eq!(endpoint.snapshot()["revision"], 18550);
+    }
+
+    #[test]
     fn real_tv_install_switch_patch_and_restart_use_one_session() {
         let mut endpoint = Endpoint::new("firetv-omni");
         let raw = include_str!("../../../config/deploy/firetv/workspaces.json");
@@ -1579,6 +1733,125 @@ mod tests {
         assert_eq!(reply["resolution"]["content_kind"], "proton");
         assert_eq!(reply["resolution"]["gpu_lease"]["kind"], "nvenc-session");
         assert_eq!(reply["resolution"]["backend"], "moonlight");
-        assert_eq!(reply["session"]["launch_plan"]["package"], "dev.fpl.canvas.tv");
+        assert_eq!(
+            reply["session"]["launch_plan"]["package"],
+            "dev.fpl.canvas.tv"
+        );
     }
+    #[test]
+    fn mu_surface_publish_snapshot_delta_and_intent_acl() {
+        use crate::mu_surface::{
+            CONTRACT_VERSION, ENVELOPE_SCHEMA, MuDelivery, MuFreshness, MuFreshnessState,
+            MuSurfaceEnvelope, MuWidget,
+        };
+        let mut endpoint = super::Endpoint::new("firetv-omni");
+        let widget = MuWidget {
+            id: "summary".into(),
+            key: "fpl/mycelium/project/overview/summary".into(),
+            contract: "soil.mu.status_list.v1".into(),
+            spec: serde_json::json!({
+                "schema": "soil.mu.status_list.v1",
+                "kind": "status_list",
+                "title": "Summary",
+                "nodes": [{"label": "Open", "state": "good", "detail": "338"}]
+            }),
+        };
+        let snapshot = MuSurfaceEnvelope {
+            schema: ENVELOPE_SCHEMA.into(),
+            contract_version: CONTRACT_VERSION,
+            delivery: MuDelivery::Snapshot,
+            base_revision: None,
+            project_id: "mycelium".into(),
+            page_id: "overview".into(),
+            page_key: "fpl/mycelium/project/overview".into(),
+            revision: 1,
+            source: "dev-origin".into(),
+            freshness: MuFreshness::live("2026-12-18T21:00:00Z"),
+            widgets: vec![widget.clone()],
+            removed: vec![],
+        };
+        endpoint
+            .execute(super::Request {
+                schema_version: 1,
+                request_id: "mu-snapshot".into(),
+                expected_revision: Some(endpoint.revision),
+                command: super::Command::MuSurfacePublish {
+                    envelope: Box::new(snapshot),
+                    allowed_actions: vec!["page.overview".into()],
+                },
+            })
+            .unwrap();
+        assert_eq!(endpoint.snapshot()["mu_surface"]["revision"], 1);
+        assert_eq!(
+            endpoint.snapshot()["mu_surface"]["snapshot"]["delivery"],
+            "snapshot"
+        );
+
+        let delta = MuSurfaceEnvelope {
+            schema: ENVELOPE_SCHEMA.into(),
+            contract_version: CONTRACT_VERSION,
+            delivery: MuDelivery::Delta,
+            base_revision: Some(1),
+            project_id: "mycelium".into(),
+            page_id: "overview".into(),
+            page_key: "fpl/mycelium/project/overview".into(),
+            revision: 2,
+            source: "dev-origin".into(),
+            freshness: MuFreshness {
+                state: MuFreshnessState::Live,
+                observed_at: Some("2026-12-18T21:00:01Z".into()),
+                read_at: Some("2026-12-18T21:00:02Z".into()),
+                stale: false,
+                reason: None,
+            },
+            widgets: vec![MuWidget {
+                id: "summary".into(),
+                key: "fpl/mycelium/project/overview/summary".into(),
+                contract: "soil.mu.status_list.v1".into(),
+                spec: serde_json::json!({
+                    "schema": "soil.mu.status_list.v1",
+                    "kind": "status_list",
+                    "title": "Summary",
+                    "nodes": [{"label": "Open", "state": "good", "detail": "339"}]
+                }),
+            }],
+            removed: vec![],
+        };
+        endpoint
+            .execute(super::Request {
+                schema_version: 1,
+                request_id: "mu-delta".into(),
+                expected_revision: Some(endpoint.revision),
+                command: super::Command::MuSurfacePublish {
+                    envelope: Box::new(delta),
+                    allowed_actions: vec!["page.overview".into()],
+                },
+            })
+            .unwrap();
+        let projection = endpoint.snapshot();
+        assert_eq!(projection["mu_surface"]["revision"], 2);
+        assert_eq!(projection["mu_surface"]["envelope"]["delivery"], "delta");
+        assert_eq!(
+            projection["mu_surface"]["snapshot"]["widgets"][0]["spec"]["nodes"][0]["detail"],
+            "339"
+        );
+
+        let allowed = endpoint
+            .mu_surface_intent(
+                r#"{"schema":"canvas.mu_surface.intent@1","contract_version":1,"project_id":"mycelium","page_id":"overview","page_key":"fpl/mycelium/project/overview","action":"action","target":"page.overview","params":{"key":"ArrowRight"},"request_id":"dpad-1"}"#,
+            )
+            .unwrap();
+        assert_eq!(allowed["accepted"], true);
+        let denied = endpoint
+            .mu_surface_intent(
+                r#"{"schema":"canvas.mu_surface.intent@1","contract_version":1,"project_id":"mycelium","page_id":"overview","page_key":"fpl/mycelium/project/overview","action":"action","target":"shell.exec","params":{},"request_id":"bad-1"}"#,
+            )
+            .unwrap();
+        assert_eq!(denied["accepted"], false);
+        assert_eq!(
+            endpoint.snapshot()["mu_surface"]["intent"]["accepted"],
+            false
+        );
+    }
+
 }

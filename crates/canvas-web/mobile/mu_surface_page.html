@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Canvas Mu Gallery</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #0b0d10; color: #eef2f5; }
+  body { font: 20px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  #app { height: 100vh; display: flex; flex-direction: column; }
+  .mu-head { flex: 0 0 auto; padding: 10px 24px 8px; border-bottom: 1px solid #222b34; background: #0f1318; }
+  .mu-title-row { display: flex; align-items: baseline; justify-content: space-between; gap: 20px; }
+  .mu-title { font-size: 26px; font-weight: 700; letter-spacing: 0.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mu-rev { font-size: 19px; color: #9fb0bf; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .mu-meta { margin-top: 5px; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 14px; line-height: 1.25; color: #9fb0bf; }
+  .mu-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; border: 1px solid #2a3742; background: #121a21; font-size: 13px; }
+  .mu-chip.live { color: #7af0cf; border-color: #1d6d5a; background: #0e2621; }
+  .mu-chip.stale { color: #ffd28a; border-color: #7a5a1f; background: #2a2111; }
+  .mu-chip.unavailable { color: #ff9e9e; border-color: #7a2d2d; background: #2a1414; }
+  .mu-grid { flex: 1 1 auto; min-height: 0; padding: 12px 20px 48px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 12px; overflow: hidden; }
+  .widget { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; background: #12171d; border: 2px solid #22303b; border-radius: 12px; padding: 10px 14px; outline: none; }
+  .widget.focused { border-color: #5ce1c2; box-shadow: 0 0 0 2px rgba(92, 225, 194, 0.25) inset; }
+  .widget-head { flex: 0 0 auto; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+  .widget-title { font-size: 20px; font-weight: 650; color: #f4f7fa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .widget-tag { font-size: 14px; color: #7f93a5; white-space: nowrap; }
+  .widget-source { flex: 0 0 auto; font-size: 13px; color: #8aa0b2; margin-bottom: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .widget-body { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+  .node { display: grid; grid-template-columns: 8px minmax(0, 0.85fr) minmax(0, 1.4fr); gap: 8px; align-items: baseline; padding: 4px 0; border-bottom: 1px solid #1e2831; }
+  .node:last-child { border-bottom: 0; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #71808f; margin-top: 5px; }
+  .dot.good { background: #4be3b8; }
+  .dot.warning { background: #ffd166; }
+  .dot.critical { background: #ff7c7c; }
+  .node-label { font-weight: 600; font-size: 15px; color: #e8eef4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .node-detail { color: #aab9c7; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .plot { width: 100%; height: 100%; min-height: 90px; display: block; }
+  .bars { display: flex; flex-direction: column; gap: 5px; }
+  .bar-row { display: grid; grid-template-columns: minmax(80px, 0.8fr) minmax(0, 2fr) 60px; gap: 8px; align-items: center; font-size: 15px; }
+  .bar-label { color: #dce6ee; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar-track { display: block; height: 14px; background: #1a232c; border-radius: 4px; overflow: hidden; }
+  .bar-fill { display: block; height: 100%; background: #2f6fed; border-radius: 4px; }
+  .bar-value { text-align: right; color: #9fb0bf; font-variant-numeric: tabular-nums; }
+  .card-body { white-space: pre-wrap; color: #c5d2dd; font-size: 15px; line-height: 1.35; overflow: hidden; }
+  .event { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 8px; padding: 3px 0; border-bottom: 1px solid #1e2831; font-size: 14px; }
+  .event-time { color: #7f93a5; font-variant-numeric: tabular-nums; }
+  .empty { color: #8aa0b2; font-size: 18px; }
+  .mu-foot { display: none; }
+</style>
+</head>
+<body>
+<div id="app"><div class="mu-head"><div class="mu-title">Mu Gallery · waiting for typed data-in revision…</div></div></div>
+<!--MU_SURFACE_PROGRAM-->
+</body>
+</html>

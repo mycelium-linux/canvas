@@ -1,4 +1,5 @@
 //! Immutable, app-private PDF assets. No URL fetching or arbitrary file paths.
+//! LEGACY native fallback (frozen, bugfix-only): FireTV legacy native PDF asset helper (Mu asset viewer gap). Frozen: bugfix-only.
 use canvas_workspace::AssetRef;
 use sha2::{Digest, Sha256};
 use std::{

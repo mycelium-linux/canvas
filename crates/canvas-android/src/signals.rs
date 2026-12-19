@@ -1,4 +1,5 @@
 //! Thin Android paint adapter for the canonical gfx signal geometry.
+//! LEGACY native fallback (frozen, bugfix-only): FireTV legacy native signal_view map/deck helper (Mu signal page gap). Frozen: bugfix-only.
 use fpl_gfx::{PrimitiveKind, Rect, Scene, signals::SignalFrame};
 
 pub fn label_records(width: u32, height: u32, raw: &str) -> Result<String, String> {

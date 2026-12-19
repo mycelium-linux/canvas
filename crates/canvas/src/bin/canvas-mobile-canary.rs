@@ -22,6 +22,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MU_TEMPLATE: &str = include_str!("../../../canvas-web/mobile/mu_mobile.soil");
 const LIVE_JS: &str = include_str!("../../../canvas-web/mobile/live.js");
+const MU_SURFACE_HTML: &str = include_str!("../../../canvas-web/mobile/mu_surface_page.html");
+const MU_SURFACE_JS: &str = include_str!("../../../canvas-web/mobile/mu_surface_page.js");
+const MU_WIDGET_HTML: &str = include_str!("../../../canvas-web/mobile/mu_widget_page.html");
+const MU_WIDGET_JS: &str = include_str!("../../../canvas-web/mobile/mu_widget_page.js");
+const BRIEFING_HTML: &str = include_str!("../../../canvas-web/mobile/briefing_page.html");
 const VIEW_FILES: &[(&str, &str)] = &[
     ("mission_control", "mission-control.json"),
     ("desktop", "desktop.json"),
@@ -152,6 +157,7 @@ struct State {
     soil_root: PathBuf,
     render: RenderConfig,
     bundle_cmd: Option<PathBuf>,
+    briefing_dir: PathBuf,
     cache: Mutex<HashMap<String, CacheEntry>>,
     cache_path: PathBuf,
     inflight: Mutex<HashSet<String>>,
@@ -175,6 +181,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut render = RenderConfig::from_env();
     let mut allow_test_session = false;
     let mut bundle_cmd: Option<PathBuf> = std::env::var_os("HYSTERESIS_BUNDLE_CMD").map(PathBuf::from);
+    let mut briefing_dir = std::env::var_os("CANVAS_BRIEFING_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".local/share/canvas-briefing"));
 
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let mut index = 0;
@@ -225,6 +234,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 index += 1;
                 bundle_cmd = Some(PathBuf::from(args.get(index).ok_or("--bundle-cmd requires a path")?));
             }
+            "--briefing-dir" => {
+                index += 1;
+                briefing_dir = PathBuf::from(args.get(index).ok_or("--briefing-dir requires a path")?);
+            }
             "--allow-test-session" => allow_test_session = true,
             other => return Err(format!("unknown argument {other}").into()),
         }
@@ -270,6 +283,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         soil_root,
         render,
         bundle_cmd,
+        briefing_dir,
         cache: Mutex::new(initial_cache),
         cache_path,
         inflight: Mutex::new(HashSet::new()),
@@ -339,12 +353,38 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
     let now = now_secs();
 
     match path.as_str() {
+        "/mu-surface" => respond_html(&mut stream, 200, MU_SURFACE_HTML.to_string()),
+        "/mu-surface.js" => respond(&mut stream, 200, "application/javascript; charset=utf-8", MU_SURFACE_JS.as_bytes(), &[]),
+        "/mu-widget" => respond_html(&mut stream, 200, MU_WIDGET_HTML.to_string()),
+        "/mu-widget.js" => respond(&mut stream, 200, "application/javascript; charset=utf-8", MU_WIDGET_JS.as_bytes(), &[]),
+        "/briefing" | "/briefing/page" => respond_html(&mut stream, 200, BRIEFING_HTML.to_string()),
+        "/briefing/manifest" => {
+            let path = state.briefing_dir.join("manifest.json");
+            match fs::read(&path) {
+                Ok(bytes) => respond(&mut stream, 200, "application/json; charset=utf-8", &bytes, &[]),
+                Err(error) => respond(&mut stream, 404, "text/plain", format!("briefing manifest unavailable: {error}").as_bytes(), &[]),
+            }
+        }
         "/favicon.ico" => respond(&mut stream, 204, "image/x-icon", b"", &[]),
         "/health" => {
             let body = json!({"ok": true, "auth": "FPL SSO", "issuer": state.config.issuer});
             respond_json(&mut stream, 200, &body)
         }
         "/mobile-live.js" => respond(&mut stream, 200, "application/javascript; charset=utf-8", LIVE_JS.as_bytes(), &[]),
+        p if p.starts_with("/briefing/audio/") => {
+            let name = &p["/briefing/audio/".len()..];
+            if name.is_empty() || name.len() > 128 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-') {
+                return respond(&mut stream, 400, "text/plain", b"invalid audio name", &[]);
+            }
+            let path = state.briefing_dir.join("audio").join(name);
+            match fs::read(&path) {
+                Ok(bytes) => {
+                    let mime = if name.ends_with(".mp3") { "audio/mpeg" } else { "audio/wav" };
+                    respond(&mut stream, 200, mime, &bytes, &[])
+                }
+                Err(error) => respond(&mut stream, 404, "text/plain", format!("briefing audio unavailable: {error}").as_bytes(), &[]),
+            }
+        }
         "/auth/login" => {
             let scope = query
                 .get("scope")

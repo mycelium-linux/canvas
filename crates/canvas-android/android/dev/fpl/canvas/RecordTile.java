@@ -9,6 +9,8 @@ import android.widget.*;
 import org.json.JSONObject;
 
 /** Platform vector fallback; GFX owns crate/disc geometry and the GPU material. */
+@Deprecated
+/** LEGACY native fallback for retained library/records workspace (Mu media gap). Frozen: bugfix-only. */
 final class RecordTile extends FrameLayout {
     private static native float[] vinylRadii(int diameter);
     private final FrameLayout sleeve;
