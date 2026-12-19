@@ -69,7 +69,7 @@ public final class OverlayVpnService extends VpnService {
     private final Runnable poll = new Runnable() {
         @Override public void run() {
             if (tun == null) return;
-            String status = OverlayBridge.nativeStatus();
+            String status = OverlayBridge.status();
             if (!status.equals(lastStatus)) {
                 lastStatus = status;
                 Log.i(TAG, "STATUS " + status);
@@ -97,7 +97,7 @@ public final class OverlayVpnService extends VpnService {
             if (tun == null) return;
             if (!probing) {
                 probing = true;
-                final String status = OverlayBridge.nativeStatus();
+                final String status = OverlayBridge.status();
                 new Thread(() -> {
                     try {
                         runProbe(status);
@@ -166,7 +166,7 @@ public final class OverlayVpnService extends VpnService {
             String secret = readFile(new File(files, "overlay.key")).trim().replaceAll("\\s+", "");
             JSONObject config = new JSONObject(readFile(new File(files, "overlay.json")));
             config.put("secret", secret);
-            String infoJson = OverlayBridge.nativeInfo(secret);
+            String infoJson = OverlayBridge.info(secret);
             Log.i(TAG, "IDENTITY " + infoJson);
             JSONObject info = new JSONObject(infoJson);
             if (!info.optBoolean("ok")) throw new IllegalStateException("identity: " + infoJson);
@@ -183,7 +183,7 @@ public final class OverlayVpnService extends VpnService {
             builder.addDnsServer(InetAddress.getByName(DNS_SERVER));
             tun = builder.establish();
             if (tun == null) throw new IllegalStateException("VpnService establish returned null");
-            String started = OverlayBridge.nativeStart(tun.getFd(), config.toString());
+            String started = OverlayBridge.start(tun.getFd(), config.toString());
             Log.i(TAG, "START overlay_address=" + overlayAddress + " dns_server=" + DNS_SERVER
                 + " route=" + OVERLAY_PREFIX + "/48" + " result=" + started);
             handler.postDelayed(poll, 500);
@@ -404,7 +404,7 @@ public final class OverlayVpnService extends VpnService {
 
     private void stopOverlay() {
         handler.removeCallbacksAndMessages(null);
-        try { OverlayBridge.nativeStop(); } catch (Throwable ignored) {}
+        try { OverlayBridge.stop(); } catch (Throwable ignored) {}
         if (tun != null) {
             try { tun.close(); } catch (Exception ignored) {}
             tun = null;

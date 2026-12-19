@@ -74,11 +74,14 @@ final class OverlayTls {
     }
 
     private static void waitUntilOverlayReady(long timeoutMs) throws Exception {
+        if (!OverlayBridge.available()) {
+            throw new IllegalStateException("native overlay library unavailable");
+        }
         long deadline = System.currentTimeMillis() + timeoutMs;
         Exception last = null;
         while (System.currentTimeMillis() < deadline) {
             try {
-                String raw = OverlayBridge.nativeStatus();
+                String raw = OverlayBridge.status();
                 JSONObject status = new JSONObject(raw == null || raw.isEmpty() ? "{}" : raw);
                 String gateway = status.optString("gateway", "");
                 if (status.optBoolean("ok", false) && !gateway.isEmpty()) return;

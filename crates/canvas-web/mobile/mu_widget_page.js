@@ -22,6 +22,27 @@
     var c = stateClass(s);
     return c === 'good' ? '#4be3b8' : c === 'warning' ? '#ffd166' : c === 'critical' ? '#ff7c7c' : '#71808f';
   }
+  function formatTick(value, span) {
+    if (!isFinite(value)) return '';
+    if (Math.abs(value) >= 1000) return String(Math.round(value));
+    if (span > 0 && span < 5) return String(Math.round(value * 10) / 10);
+    return String(Math.round(value));
+  }
+  function labelForX(spec, series, x) {
+    if (Array.isArray(spec.table)) {
+      for (var i = 0; i < spec.table.length; i++) {
+        var row = spec.table[i];
+        if (row && Number(row.x) === x && row.label != null) return String(row.label);
+      }
+    }
+    for (var s = 0; s < series.length; s++) {
+      var pts = Array.isArray(series[s].points) ? series[s].points : [];
+      for (var p = 0; p < pts.length; p++) {
+        if (Number(pts[p].x) === x && pts[p].label != null) return String(pts[p].label);
+      }
+    }
+    return '';
+  }
   function plotSvg(kind, spec) {
     var series = Array.isArray(spec.series) ? spec.series : [];
     var points = [];
@@ -39,6 +60,23 @@
     });
     if (minX === maxX) maxX = minX + 1;
     if (minY === maxY) maxY = minY + 1;
+    var xLabel = String(spec['x-label'] || '');
+    var yLabel = String(spec['y-label'] || spec.unit || '');
+    if (kind === 'bars') {
+      var first = series[0] || { points: [] };
+      var raw = Array.isArray(first.points) ? first.points : [];
+      var max = 0;
+      raw.forEach(function (p) { max = Math.max(max, Number(p.y) || 0); });
+      if (max <= 0) max = 1;
+      var caption = (xLabel || yLabel) ? '<div class="bars-axis"><span>' + esc(xLabel) + '</span><span>' + esc(yLabel) + '</span></div>' : '';
+      return '<div class="bars">' + caption + raw.map(function (p) {
+        var value = Number(p.y) || 0;
+        var label = p.label != null ? p.label : (p.id != null ? p.id : p.x);
+        return '<div class="bar-row"><span class="bar-label">' + esc(label) + '</span>'
+          + '<span class="bar-track"><span class="bar-fill" style="width:' + Math.min(100, value / max * 100).toFixed(1) + '%"></span></span>'
+          + '<span class="bar-value">' + esc(value) + '</span></div>';
+      }).join('') + '</div>';
+    }
     var W = 800, H = 300, pad = 28;
     function sx(x) { return pad + (x - minX) / (maxX - minX) * (W - pad * 2); }
     function sy(y) { return H - pad - (y - minY) / (maxY - minY) * (H - pad * 2); }
@@ -47,6 +85,7 @@
       var gy = pad + (H - pad * 2) * g / 4;
       grid += '<line x1="' + pad + '" y1="' + gy.toFixed(1) + '" x2="' + (W - pad) + '" y2="' + gy.toFixed(1) + '" stroke="rgba(120,150,175,.18)" stroke-width="1"/>';
     }
+    var showLegend = series.length > 1;
     var legend = '';
     var paths = series.map(function (s, idx) {
       var pts = (Array.isArray(s.points) ? s.points : []).filter(function (p) {
@@ -54,7 +93,7 @@
       }).map(function (p) { return sx(Number(p.x)).toFixed(1) + ',' + sy(Number(p.y)).toFixed(1); });
       if (!pts.length) return '';
       var color = esc(s.color || ['#5ce1c2', '#ffd166', '#7aa7ff', '#ff8fab'][idx % 4]);
-      if (series.length > 1 || s.name) legend += '<span class="legend-item"><span class="legend-swatch" style="background:' + color + '"></span>' + esc(s.name || s.label || ('series ' + (idx + 1))) + '</span>';
+      if (showLegend) legend += '<span class="legend-item"><span class="legend-swatch" style="background:' + color + '"></span>' + esc(s.name || s.label || ('series ' + (idx + 1))) + '</span>';
       if (kind === 'scatter') {
         return pts.map(function (pair) {
           var xy = pair.split(',');
@@ -63,22 +102,23 @@
       }
       return '<polyline fill="none" stroke="' + color + '" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" points="' + pts.join(' ') + '"/>';
     }).join('');
-    if (kind === 'bars') {
-      var first = series[0] || { points: [] };
-      var raw = Array.isArray(first.points) ? first.points : [];
-      var max = 0;
-      raw.forEach(function (p) { max = Math.max(max, Number(p.y) || 0); });
-      if (max <= 0) max = 1;
-      return '<div class="bars">' + raw.map(function (p) {
-        var value = Number(p.y) || 0;
-        var label = p.label != null ? p.label : (p.id != null ? p.id : p.x);
-        return '<div class="bar-row"><span class="bar-label">' + esc(label) + '</span>'
-          + '<span class="bar-track"><span class="bar-fill" style="width:' + Math.min(100, value / max * 100).toFixed(1) + '%"></span></span>'
-          + '<span class="bar-value">' + esc(value) + '</span></div>';
-      }).join('') + '</div>';
+    var spanY = maxY - minY;
+    var yTicks = [formatTick(maxY, spanY), formatTick((maxY + minY) / 2, spanY), formatTick(minY, spanY)];
+    var firstLabel = labelForX(spec, series, minX);
+    var lastLabel = labelForX(spec, series, maxX);
+    var top = '';
+    if (legend || yLabel) {
+      top = '<div class="chart-top">' + (legend ? '<div class="legend">' + legend + '</div>' : '<span></span>')
+        + (yLabel ? '<span class="axis-name">' + esc(yLabel) + '</span>' : '') + '</div>';
     }
-    return (legend ? '<div class="legend">' + legend + '</div>' : '')
-      + '<svg class="plot" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' + grid + paths + '</svg>';
+    return '<div class="chart">' + top
+      + '<div class="chart-plot">'
+      + '<div class="chart-y-ticks">' + yTicks.map(function (t) { return '<span>' + esc(t) + '</span>'; }).join('') + '</div>'
+      + '<svg class="plot" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' + grid + paths + '</svg>'
+      + '<div class="chart-x-ticks"><span>' + esc(firstLabel) + '</span>'
+      + '<span class="axis-name">' + esc(xLabel) + '</span>'
+      + '<span>' + esc(lastLabel) + '</span></div>'
+      + '</div></div>';
   }
   function statusList(nodes) {
     if (!Array.isArray(nodes) || !nodes.length) return '<div class="empty">no nodes</div>';

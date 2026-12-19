@@ -180,7 +180,7 @@ def make_doc(gallery, layout_name=None):
         "schema_version": 1, "id": "mycelium", "project_id": "mycelium",
         "revision": max(2, revision),
         "theme": {"source": "project"},
-        "background": {"kind": "shader", "shader_id": "aurora-drift", "speed": 0.45},
+        "background": {"kind": "theme"},  # restore pre-aurora bundled Undergrowth image behind tiles
         "chrome": {"title": "hidden", "canvas_padding": 0, "surface_gap": 0},
         "surfaces": surfaces,
         "layout": layouts[0]["layout"],
