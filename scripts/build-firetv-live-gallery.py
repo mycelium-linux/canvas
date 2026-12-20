@@ -160,7 +160,16 @@ for a in agents:
     if not conv.startswith("director-worker"):
         continue
     tr = pk_rows("theseus:turns:" + conv + "-%", 120)
-    if tr:
+    substantive = False
+    for t in tr:
+        phase = str(t.get("phase") or "")
+        if "delta" in phase or phase.startswith("reasoning"):
+            continue
+        body = str(t.get("content") or t.get("reply") or t.get("error") or t.get("code") or t.get("result") or "").strip()
+        if len(body) > 30:
+            substantive = True
+            break
+    if tr and substantive:
         selected = a
         transcript = tr
         break
@@ -678,6 +687,7 @@ def project_gallery(pid, project_rec, issues, vfs_rows, vfs_root, agents_data, f
         "data": data(detail="Actual branch commit timestamps from git log")}}
 
     event_pairs = []
+    now_iso_epoch = dt.datetime.now(dt.timezone.utc).timestamp()
     for i in recent_issues[:3]:
         event_pairs.append((_secs(i.get("updated_at")), {
             "timestamp": hms(i.get("updated_at")),
@@ -688,15 +698,17 @@ def project_gallery(pid, project_rec, issues, vfs_rows, vfs_root, agents_data, f
             "timestamp": hms(r["updated"]),
             "message": f"VFS · {r['path'].rsplit('/', 1)[-1][:58]}",
             "level": "good"}))
-    for a in [a for a in sorted(theseus_agents_raw, key=lambda a: int(a.get("updated") or a.get("_updated") or 0), reverse=True)
-              if str(a.get("status")) != "rejected"][:2]:
-        task = str(a.get("task") or a.get("name") or "")
-        issue = issue_by_id.get(task)
-        title = str(issue.get("title")) if issue and issue.get("title") else human_id(task)
-        event_pairs.append((_secs(a.get("updated") or a.get("_updated")), {
-            "timestamp": pt(a.get("updated") or a.get("_updated")),
-            "message": f"Theseus · {title[:48]} · {a.get('status')}",
-            "level": "good" if a.get("status") in ("done", "running") else "warning"}))
+    for c in (commit_events or [])[-3:]:
+        event_pairs.append((_secs(c.get("end")), {
+            "timestamp": pt(c.get("end")),
+            "message": f"Commit {str(c.get('id','')).removeprefix('commit-')} · {str(c.get('detail') or '')[:54]}",
+            "level": "good"}))
+    for d in director_rows[:2]:
+        # director detail carries the real last-progress timestamp text
+        event_pairs.append((float(now_iso_epoch), {
+            "timestamp": pt(now_iso_epoch),
+            "message": f"Director · {d['label']} · {d['detail'].split(' · ')[0]}",
+            "level": d["state"]}))
     event_pairs.sort(key=lambda pair: pair[0], reverse=True)
     event_entries = [e for _, e in event_pairs[:6]]
     w["recent-events"] = {"spec": {
