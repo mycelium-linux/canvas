@@ -87,6 +87,32 @@ def size_mb(total: int) -> str:
     return f"{total / (1024 * 1024):.1f} MB" if total >= 1024 * 1024 else f"{total / 1024:.1f} KB"
 
 
+def clip_text(value, limit=124):
+    if not isinstance(value, str):
+        return value
+    raw = value.encode("utf-8")
+    if len(raw) <= limit:
+        return value
+    return raw[:limit].decode("utf-8", "ignore").rstrip() or "-"
+
+
+def sanitize_widget_specs(widgets):
+    def walk(node):
+        if isinstance(node, dict):
+            out = {}
+            for key, value in node.items():
+                if key in ("label", "detail") and isinstance(value, str):
+                    out[key] = clip_text(value, 124)
+                else:
+                    out[key] = walk(value)
+            return out
+        if isinstance(node, list):
+            return [walk(v) for v in node]
+        return node
+    for entry in widgets.values():
+        entry["spec"] = walk(entry["spec"])
+
+
 def load_marbles(path: Path):
     db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     issues = []
@@ -184,7 +210,7 @@ print(json.dumps({"agents": agents, "lanes": lanes, "selected_conversation": con
         out = subprocess.run(
             ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", ssh_host,
              "python3", "-", records_path],
-            input=remote_script, capture_output=True, text=True, timeout=45, check=True)
+            input=remote_script, capture_output=True, text=True, timeout=120, check=True)
         return json.loads(out.stdout)
     db = sqlite3.connect(f"file:{records_path}?mode=ro", uri=True)
     data = {"agents": [], "lanes": [], "selected_conversation": "", "transcript": []}
@@ -777,6 +803,7 @@ def project_gallery(pid, project_rec, issues, vfs_rows, vfs_root, agents_data, f
         "preserved_reader": {"title": reader_title, "body": reader_body,
                              "source": reader_source, "observed_at": read_at},
     }
+    sanitize_widget_specs(w)
     return gallery
 
 
