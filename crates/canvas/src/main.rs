@@ -11,6 +11,7 @@ use ::canvas::display::{
     DisplayInfo, DisplayRegion, DisplayTarget, DisplayTopology, ResolvedDisplayTarget,
     cover_desk_crop, project_to_viewport,
 };
+use ::canvas::display_layout::{DisplayViewport, SurfaceDemand, ViewportState, plan_displays};
 use ::canvas::hud;
 use ::canvas::interaction::{
     HitRegion, InteractionConfig, InteractionEngine, InteractionIntent, LogicalPoint, LogicalRect,
@@ -133,6 +134,10 @@ const FOCUSED_HELP_KEYS: &str = "?";
 /// keep the borderless fullscreen desktop; every other launch gets a normal
 /// decorated window that the compositor maximizes.
 const KIOSK_ENV: &str = "CANVAS_KIOSK";
+/// Opt-in normal macOS window chrome. Canvas desktop windows are frameless so
+/// the in-app shell bar and dock are the single chrome; this exists for
+/// windowed debugging on a host where a native title bar is wanted.
+const NATIVE_CHROME_ENV: &str = "CANVAS_NATIVE_CHROME";
 /// Two presses of the desktop background inside this window count as a zoom
 /// gesture on the host window (native title-bar double-click semantics).
 const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(400);
@@ -1182,6 +1187,22 @@ impl<Message> canvas::Program<Message> for FocusAccent {
     }
 }
 
+/// The bounding rectangle of a set of display rectangles. Empty for no frames.
+fn occupied_frame_of(frames: impl IntoIterator<Item = Rect>) -> Option<Rect> {
+    let mut iter = frames.into_iter();
+    let first = iter.next()?;
+    Some(iter.fold(first, |acc, frame| Rect {
+        x: acc.x.min(frame.x),
+        y: acc.y.min(frame.y),
+        width: (acc.x + acc.width as i32)
+            .max(frame.x + frame.width as i32)
+            .saturating_sub(acc.x.min(frame.x)) as u32,
+        height: (acc.y + acc.height as i32)
+            .max(frame.y + frame.height as i32)
+            .saturating_sub(acc.y.min(frame.y)) as u32,
+    }))
+}
+
 struct App {
     catalog: Catalog,
     /// How a terminal behaves in this Spore: cursor blink, and what a bell does.
@@ -1382,6 +1403,7 @@ struct App {
     primary_pointer_down: bool,
     desktop_press: Option<(Instant, LogicalPoint)>,
     kiosk: bool,
+    native_chrome: bool,
     minimized_surfaces: BTreeSet<String>,
     /// Reader threads hand terminal output here; a subscription turns it into
     /// messages, so a program's output wakes the app instead of being polled for.
@@ -1437,6 +1459,7 @@ impl App {
         frame: Rect,
         workspace_store_path: PathBuf,
         kiosk: bool,
+        native_chrome: bool,
     ) -> Result<Self, String> {
         let base_catalog = Catalog::bundled().expect("bundled project catalog must remain valid");
         // An unusable store must not boot the wall blank in silence
@@ -1529,33 +1552,40 @@ impl App {
         let displays = display_watch.displays().to_vec();
         let display_frames = displays.iter().map(|display| display.frame).collect();
         let display_ids: Vec<String> = displays.iter().map(|d| d.id.clone()).collect();
-        let desktop_frame = match DisplayTopology::new(displays.clone())
+        let selected_display_ids = match DisplayTopology::new(displays.clone())
             .and_then(|topology| topology.resolve(&saved_target))
         {
             Ok(resolved) => {
                 if let Err(error) = saved_policy.validate(&display_ids) {
                     shortcut_errors.push(format!("Display policy rejected: {error}"));
                 }
-                resolved.frame
+                resolved.display_ids
             }
             Err(error) => {
                 shortcut_errors.push(format!("Display target unresolved: {error}"));
                 DisplayTopology::new(displays.clone())
                     .and_then(|topology| topology.resolve(&DisplayTarget::All))
-                    .map(|resolved| resolved.frame)
-                    .unwrap_or(frame)
+                    .map(|resolved| resolved.display_ids)
+                    .unwrap_or_else(|_| {
+                        displays
+                            .iter()
+                            .find(|display| display.frame == frame)
+                            .map(|display| vec![display.id.clone()])
+                            .unwrap_or_default()
+                    })
             }
         };
-        let selected_display_ids = match DisplayTopology::new(displays.clone())
-            .and_then(|topology| topology.resolve(&saved_target))
-        {
-            Ok(resolved) => resolved.display_ids,
-            Err(_) => displays
+        // The shared frame is the union of the host windows' usable frames,
+        // not the union of the full display frames. Windows open in the usable
+        // area (below the macOS menu bar), so normalized layout coordinates and
+        // projection share one origin with the windows they draw into.
+        let desktop_frame = occupied_frame_of(
+            selected_display_ids
                 .iter()
-                .find(|display| display.frame == frame)
-                .map(|display| vec![display.id.clone()])
-                .unwrap_or_default(),
-        };
+                .filter_map(|id| displays.iter().find(|display| display.id == *id))
+                .map(|display| if kiosk { display.frame } else { display.usable_frame() }),
+        )
+        .unwrap_or(frame);
         #[cfg(feature = "lua-scenes")]
         let (stream_inbox, stream_socket) = if cfg!(test) {
             (::canvas::stream_binding::StreamInbox::default(), None)
@@ -1913,6 +1943,7 @@ impl App {
             primary_pointer_down: false,
             desktop_press: None,
             kiosk,
+            native_chrome,
             minimized_surfaces: BTreeSet::new(),
             terminal_chunks: terminal_sender,
             maximized_surfaces: BTreeSet::new(),
@@ -2047,47 +2078,225 @@ impl App {
     /// Each display window is a viewport into this rectangle, so making it the
     /// selected displays rather than the whole desktop is what causes a layout
     /// to fill one monitor instead of showing a slice of a wider arrangement.
-    fn occupied_frame(&self) -> Rect {
-        let frames = self.selected_display_frames();
-        let Some((first, rest)) = frames.split_first() else {
-            return self.frame;
+    /// Retile the active Canvas layout so each surface is wholly on one
+    /// selected display, using `display_layout::plan_displays`.
+    ///
+    /// Returns `(surfaces, displays_used, undersized, changed)`. A workspace
+    /// without a Canvas layout only updates the shared frame; the display plan
+    /// is for the free-form placements Canvas actually draws.
+    fn tile_across_displays(&mut self) -> Result<(usize, usize, usize, bool), String> {
+        let selected: Vec<DisplayInfo> = if self.selected_display_ids.is_empty() {
+            self.displays.clone()
+        } else {
+            self.selected_display_ids
+                .iter()
+                .filter_map(|id| self.displays.iter().find(|display| display.id == *id).cloned())
+                .collect()
         };
-        rest.iter().fold(*first, |acc, frame| {
-            let x = acc.x.min(frame.x);
-            let y = acc.y.min(frame.y);
-            Rect {
-                x,
-                y,
-                width: (acc.x + acc.width as i32)
-                    .max(frame.x + frame.width as i32)
-                    .saturating_sub(x) as u32,
-                height: (acc.y + acc.height as i32)
-                    .max(frame.y + frame.height as i32)
-                    .saturating_sub(y) as u32,
+        if selected.is_empty() {
+            return Err("no connected display is available to tile across".into());
+        }
+        let base_frame = occupied_frame_of(
+            selected
+                .iter()
+                .map(|display| if self.kiosk { display.frame } else { display.usable_frame() }),
+        )
+        .ok_or_else(|| "selected displays have no usable area".to_string())?;
+        let shell_top = self.shell_bar_height_for(base_frame);
+        let padding = u32::from(self.document.chrome.canvas_padding);
+        let gap = self.document.chrome.surface_gap;
+        let metrics = self.presented_visual_theme().metrics;
+        let mut viewports = Vec::new();
+        for display in &selected {
+            let usable = if self.kiosk {
+                display.frame
+            } else {
+                display.usable_frame()
+            };
+            let dock = self.shell_dock_height_for(display.frame);
+            let left = usable.x.saturating_add(i32::try_from(padding).unwrap_or(i32::MAX));
+            let top = usable
+                .y
+                .saturating_add(i32::try_from(shell_top.saturating_add(padding)).unwrap_or(i32::MAX));
+            let right = usable
+                .x
+                .saturating_add(i32::try_from(usable.width).unwrap_or(i32::MAX))
+                .saturating_sub(i32::try_from(padding).unwrap_or(i32::MAX));
+            let bottom = usable
+                .y
+                .saturating_add(i32::try_from(usable.height).unwrap_or(i32::MAX))
+                .saturating_sub(i32::try_from(dock.saturating_add(padding)).unwrap_or(i32::MAX));
+            if right <= left || bottom <= top {
+                continue;
             }
-        })
+            viewports.push(DisplayViewport {
+                id: display.id.clone(),
+                frame: display.frame,
+                work_area: Rect {
+                    x: left,
+                    y: top,
+                    width: (right - left) as u32,
+                    height: (bottom - top) as u32,
+                },
+                scale_factor: if self.scale_factor > 0.0 {
+                    self.scale_factor
+                } else {
+                    1.0
+                },
+                state: if self.kiosk {
+                    ViewportState::Fullscreen
+                } else {
+                    ViewportState::Active
+                },
+            });
+        }
+        if viewports.is_empty() {
+            return Err("no selected display has room for tiled surfaces".into());
+        }
+        let placements = match self.document.active_layout() {
+            Layout::Canvas { placements } if !placements.is_empty() => placements.clone(),
+            _ => {
+                let changed = self.frame != base_frame;
+                if changed {
+                    self.start_transition();
+                    self.frame = base_frame;
+                    self.bump();
+                }
+                return Ok((0, selected.len(), 0, changed));
+            }
+        };
+        let demands: Vec<SurfaceDemand> = placements
+            .iter()
+            .filter(|placement| {
+                self.document
+                    .surfaces
+                    .iter()
+                    .any(|surface| surface.id == placement.surface_id)
+            })
+            .map(|placement| {
+                let mut demand = SurfaceDemand::new(placement.surface_id.clone());
+                if let Some(bounds) = self
+                    .surface_screen_bounds_for_target(&placement.surface_id, placement.bounds)
+                {
+                    demand = demand.with_natural(bounds.width as f64, bounds.height as f64);
+                }
+                if let Some(Surface {
+                    content: SurfaceContent::Widget { spec },
+                    ..
+                }) = self
+                    .document
+                    .surfaces
+                    .iter()
+                    .find(|surface| surface.id == placement.surface_id)
+                {
+                    let hint = canvas_widgets::size_hint(&spec.kind, &metrics);
+                    demand = demand.with_minimum(hint.min_width as f64, hint.min_height as f64);
+                }
+                demand
+            })
+            .collect();
+        if demands.is_empty() {
+            return Err("this workspace has no surfaces to tile".into());
+        }
+        let plan = plan_displays(&viewports, &demands, u32::from(gap));
+        let mut bounds_by_id = BTreeMap::new();
+        let mut undersized = BTreeSet::new();
+        for tile in &plan.tiles {
+            if tile.below_minimum {
+                undersized.insert(tile.surface_id.clone());
+            }
+            if !demands.iter().any(|demand| demand.id == tile.surface_id) {
+                continue;
+            }
+            let local = LogicalRect {
+                x: f64::from(tile.frame.x - base_frame.x),
+                y: f64::from(tile.frame.y - base_frame.y),
+                width: f64::from(tile.frame.width),
+                height: f64::from(tile.frame.height),
+            };
+            let bounds = normalize_visible_surface_bounds_with_shell_insets(
+                local,
+                base_frame,
+                self.document.chrome,
+                shell_top,
+                0,
+            );
+            bounds_by_id.insert(tile.surface_id.clone(), bounds);
+        }
+        let next_placements = placements
+            .iter()
+            .map(|placement| Placement {
+                surface_id: placement.surface_id.clone(),
+                bounds: bounds_by_id
+                    .get(&placement.surface_id)
+                    .copied()
+                    .unwrap_or(placement.bounds),
+                layer: placement.layer,
+            })
+            .collect::<Vec<_>>();
+        let layout = Layout::Canvas {
+            placements: next_placements,
+        };
+        let changed = self.frame != base_frame || self.document.active_layout() != &layout;
+        if changed {
+            self.start_transition();
+            self.frame = base_frame;
+            *self.document.active_layout_mut() = layout;
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.interaction = interaction_engine_with_shell(
+                self.frame,
+                self.document.chrome,
+                self.window_chrome().titlebar_height,
+                shell_top,
+            );
+            self.bump();
+        }
+        let displays_used = plan
+            .displays
+            .iter()
+            .filter(|id| plan.tiles.iter().any(|tile| &tile.display_id == *id))
+            .count()
+            .max(1);
+        Ok((
+            demands.len(),
+            displays_used,
+            undersized.len(),
+            changed,
+        ))
     }
 
-    /// Remaps the layout onto the displays Canvas is on, right now.
+    /// Remaps the layout onto the displays Canvas is on, right now, and
+    /// distributes surfaces across those displays without crossing a seam.
     ///
-    /// This is the manual escape hatch for a view that declares `fixed`, and a
-    /// no-op for one already filling its displays.
+    /// This is the manual escape hatch for a view that declares `fixed`.
     fn fit_layout_to_displays(&mut self) {
-        let target = self.occupied_frame();
-        if target == self.frame {
-            self.status = "Layout already fits the current displays.".into();
-            return;
+        match self.tile_across_displays() {
+            Ok((surfaces, displays, undersized, changed)) => {
+                if !changed {
+                    self.status = "Layout already fits the current displays.".into();
+                    return;
+                }
+                if surfaces == 0 {
+                    self.status = format!(
+                        "Fitted layout to {}x{} across {} display(s).",
+                        self.frame.width, self.frame.height, displays
+                    );
+                } else {
+                    let note = if undersized == 0 {
+                        String::new()
+                    } else {
+                        format!(" {undersized} below readable minimum.")
+                    };
+                    self.status = format!(
+                        "Tiled {surfaces} surface(s) across {displays} display(s).{note}"
+                    );
+                }
+                self.emit_event("layout_tiled_across_displays".to_owned());
+            }
+            Err(error) => {
+                self.status = format!("Layout could not be tiled across displays: {error}");
+            }
         }
-        self.start_transition();
-        self.frame = target;
-        self.bump();
-        self.status = format!(
-            "Fitted layout to {}x{} across {} display(s).",
-            target.width,
-            target.height,
-            self.selected_display_ids.len().max(1)
-        );
-        self.emit_event("layout_fitted".to_owned());
     }
 
     /// Snaps the layout back to the active view's saved arrangement, or
@@ -2842,13 +3051,31 @@ impl App {
                         ))
                         .chain(scale);
                 }
-                // A decorated window keeps the compositor's zoom semantics: the
-                // title-bar double-click maximizes and restores, while
-                // fullscreen stays reserved for kiosk launches. Place the window
-                // on its display first, then request the maximize state; a
-                // resize here would fight the compositor's zoomed frame.
-                iced::window::move_to(window, Point::new(frame.x as f32, frame.y as f32))
+                if self.native_chrome {
+                    // Opt-in native titlebar: place first, then let the
+                    // compositor zoom that exact window. Opening already
+                    // maximized let AppKit choose its own screen and put
+                    // windows on the wrong monitor.
+                    return iced::window::move_to(
+                        window,
+                        Point::new(frame.x as f32, frame.y as f32),
+                    )
+                    .chain(iced::window::resize(
+                        window,
+                        Size::new(frame.width as f32, frame.height as f32),
+                    ))
                     .chain(iced::window::maximize(window, true))
+                    .chain(scale);
+                }
+                // Default DockCanvas hosts are frameless per-display windows:
+                // the in-app shell bar/dock is the chrome. Place the window at
+                // the display's exact usable frame and never ask AppKit to
+                // maximize it onto a screen of its own choosing.
+                iced::window::move_to(window, Point::new(frame.x as f32, frame.y as f32))
+                    .chain(iced::window::resize(
+                        window,
+                        Size::new(frame.width as f32, frame.height as f32),
+                    ))
                     .chain(scale)
             }
             Message::WindowEvent(window, event) => {
@@ -4046,10 +4273,16 @@ impl App {
             .collect::<Vec<Task<Message>>>();
         self.windows.clear();
         for frame in frames {
-            let (window, open) = iced::window::open(canvas_window_settings(frame, self.kiosk));
+            let (window, open) = iced::window::open(canvas_window_settings(
+                frame,
+                self.kiosk,
+                self.native_chrome,
+            ));
             self.windows.insert(window, frame);
             tasks.push(open.map(Message::WindowReady));
         }
+        #[cfg(feature = "lua-scenes")]
+        self.refresh_desktop_bar(false);
         Task::batch(tasks)
     }
 
@@ -4082,12 +4315,8 @@ impl App {
     ) -> Result<(ResolvedDisplayTarget, Task<Message>), Failure> {
         let topology = DisplayTopology::new(self.displays.clone()).map_err(Failure::platform)?;
         let resolved = topology.resolve(target).map_err(Failure::invalid)?;
-        let frames = resolved
-            .display_ids
-            .iter()
-            .filter_map(|id| topology.get(id).map(|display| display.frame))
-            .collect::<Vec<_>>();
         self.selected_display_ids = resolved.display_ids.clone();
+        let frames = self.selected_display_frames();
         // Persist the resolved display policy so it survives restart.
         self.workspaces
             .set_display_policy(workspace_store::DisplayPolicy {
@@ -4100,7 +4329,7 @@ impl App {
         // it. Without this the frame stays the full desktop and selecting one
         // display shows a slice of a wider arrangement rather than fitting it.
         if self.layout_policy == ::canvas::view::LayoutPolicy::Reflow {
-            self.frame = resolved.frame;
+            self.frame = occupied_frame_of(frames.iter().copied()).unwrap_or(resolved.frame);
         }
         self.bump();
         self.status = format!(
@@ -6363,6 +6592,37 @@ impl App {
                     },
                 );
                 task
+            }
+            Command::TileDisplays => {
+                match self.tile_across_displays() {
+                    Ok((surfaces, displays, undersized, changed)) => {
+                        if !changed {
+                            self.status = "Layout already fits the current displays.".into();
+                        } else {
+                            let note = if undersized == 0 {
+                                String::new()
+                            } else {
+                                format!(" {undersized} below readable minimum.")
+                            };
+                            self.status = format!(
+                                "Tiled {surfaces} surface(s) across {displays} display(s).{note}"
+                            );
+                            self.emit_event("layout_tiled_across_displays".to_owned());
+                        }
+                        self.answer(
+                            pending,
+                            Outcome::Ok {
+                                receipt: Receipt::DisplaysTiled {
+                                    surfaces,
+                                    displays,
+                                    changed,
+                                },
+                            },
+                        );
+                    }
+                    Err(error) => self.fail(pending, Failure::invalid(error)),
+                }
+                Task::none()
             }
             Command::PlaceSurface {
                 surface_id,
@@ -9510,10 +9770,10 @@ impl App {
                 content_frame,
                 shell_height,
             );
-            // Drawing places every surface below the desktop bar; hit-testing
-            // has to add the same offset or the traffic lights are 44px above
-            // where they appear.
-            let top = bounds.y + f64::from(shell_height);
+            // `presented_surface_geometry` already places the surface below
+            // the desktop bar. Adding shell_height again shifted every hit
+            // target down by 44 px whenever the in-app chrome was visible.
+            let top = bounds.y;
             let bottom = top + titlebar_height;
             let left = bounds.x;
             let right_edge = bounds.x + bounds.width;
@@ -13792,9 +14052,17 @@ impl App {
                             )
                         };
                         // One tested projection decides both the window-local
-                        // transform and the monitor scissor. A surface wholly on
-                        // another display never enters this window.
-                        let bounds = project_to_viewport(bounds, viewport)?.local;
+                        // transform and the monitor scissor. Bounds are local
+                        // to the shared frame; add its origin before matching
+                        // them against absolute display windows. A surface
+                        // wholly on another display never enters this window.
+                        let absolute = LogicalRect {
+                            x: bounds.x + f64::from(self.frame.x),
+                            y: bounds.y + f64::from(self.frame.y),
+                            width: bounds.width,
+                            height: bounds.height,
+                        };
+                        let bounds = project_to_viewport(absolute, viewport)?.local;
                         let widget_chrome = self.widget_chrome(&placement.surface_id);
                         let presentation = self.surface_presentation(&placement.surface_id);
                         let frameless = matches!(
@@ -17341,13 +17609,21 @@ fn daemon_theme(app: &App, _window: iced::window::Id) -> Theme {
 /// maximizes, so window management stays native: drag, resize, and title-bar
 /// double-click zoom all behave like any other app. Only an explicit kiosk
 /// launch (`CANVAS_KIOSK=1`) drops the chrome and takes the whole output.
-fn canvas_window_settings(frame: Rect, kiosk: bool) -> iced::window::Settings {
+fn canvas_window_settings(
+    frame: Rect,
+    kiosk: bool,
+    native_chrome: bool,
+) -> iced::window::Settings {
     iced::window::Settings {
         size: Size::new(frame.width as f32, frame.height as f32),
         position: iced::window::Position::Specific(Point::new(frame.x as f32, frame.y as f32)),
-        maximized: !kiosk,
+        // Never open maximized: AppKit picks the active screen for a window
+        // created already maximized, ignoring the display we just targeted.
+        // Placement happens first; native-chrome mode maximizes afterwards in
+        // WindowReady, while the default shell window stays frameless.
+        maximized: false,
         fullscreen: kiosk,
-        decorations: !kiosk,
+        decorations: native_chrome && !kiosk,
         exit_on_close_request: false,
         ..iced::window::Settings::default()
     }
@@ -17359,7 +17635,7 @@ fn switcher_window_settings(frame: Rect) -> iced::window::Settings {
     iced::window::Settings {
         decorations: false,
         maximized: false,
-        ..canvas_window_settings(frame, false)
+        ..canvas_window_settings(frame, false, false)
     }
 }
 
@@ -17368,6 +17644,14 @@ fn canvas_kiosk_requested() -> bool {
 }
 
 fn kiosk_from_env(value: Option<&str>) -> bool {
+    value.is_some_and(|value| value.trim() == "1")
+}
+
+fn native_chrome_requested() -> bool {
+    native_chrome_from_env(std::env::var(NATIVE_CHROME_ENV).ok().as_deref())
+}
+
+fn native_chrome_from_env(value: Option<&str>) -> bool {
     value.is_some_and(|value| value.trim() == "1")
 }
 
@@ -17846,6 +18130,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         *slot = Some(control_wake);
     }
     let kiosk = canvas_kiosk_requested();
+    let native_chrome = native_chrome_requested();
     let initial_frame = std::env::var("CANVAS_CAPTURE_FRAME")
         .ok()
         .and_then(|value| {
@@ -17879,6 +18164,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 initial_frame,
                 workspace_store_path.clone(),
                 kiosk,
+                native_chrome,
             )
             .expect("Canvas project workspace store must remain valid");
             // One native host window per selected display. A single stretched
@@ -17887,7 +18173,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let frames = app.selected_display_frames();
             let mut tasks = Vec::with_capacity(frames.len());
             for frame in frames {
-                let (window, open) = iced::window::open(canvas_window_settings(frame, kiosk));
+                let (window, open) = iced::window::open(canvas_window_settings(
+                    frame,
+                    kiosk,
+                    native_chrome,
+                ));
                 app.windows.insert(window, frame);
                 tasks.push(open.map(Message::WindowReady));
             }
@@ -18359,9 +18649,16 @@ mod tests {
                 ))
                 .join("workspaces.json"),
             false,
+            false,
         )
         .unwrap();
         app.frame = INITIAL_FRAME;
+        // Tests must not inherit whatever physical monitors happen to be
+        // attached to the machine running them: every geometry test that needs
+        // a topology installs one explicitly.
+        app.displays.clear();
+        app.display_frames.clear();
+        app.selected_display_ids.clear();
         // Geometry tests assert exact pixel<->normalized mapping; pin chrome
         // to zero so the humane edge-padding default (covered separately in
         // the lib tests) does not shift every expected coordinate by 24px.
@@ -18441,6 +18738,7 @@ mod tests {
             },
             INITIAL_FRAME,
             store_path,
+            false,
             false,
         )
         .unwrap();
@@ -20235,6 +20533,158 @@ mod tests {
     }
 
     #[test]
+    fn tiling_across_displays_keeps_each_surface_inside_one_monitor() {
+        let mut app = test_app();
+        app.displays = vec![
+            DisplayInfo {
+                id: "left".into(),
+                name: "Left".into(),
+                frame: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 1_920,
+                    height: 1_200,
+                },
+                visible_frame: Some(Rect {
+                    x: 0,
+                    y: 25,
+                    width: 1_920,
+                    height: 1_175,
+                }),
+                primary: true,
+            },
+            DisplayInfo {
+                id: "right".into(),
+                name: "Right".into(),
+                frame: Rect {
+                    x: 1_920,
+                    y: 0,
+                    width: 1_200,
+                    height: 1_920,
+                },
+                visible_frame: Some(Rect {
+                    x: 1_920,
+                    y: 25,
+                    width: 1_200,
+                    height: 1_895,
+                }),
+                primary: false,
+            },
+        ];
+        app.display_frames = app.displays.iter().map(|display| display.frame).collect();
+        app.selected_display_ids = vec!["left".into(), "right".into()];
+        app.frame = Rect {
+            x: 0,
+            y: 25,
+            width: 3_120,
+            height: 1_895,
+        };
+        app.document.chrome = SurfaceChrome {
+            canvas_padding: 12,
+            surface_gap: 8,
+            ..SurfaceChrome::default()
+        };
+        app.document.surfaces = (0..6)
+            .map(|index| Surface {
+                id: format!("s{index}"),
+                title: format!("Surface {index}"),
+                content: SurfaceContent::Scene {
+                    scene: Scene { nodes: Vec::new() },
+                },
+                presentation: SurfacePresentation::Standard,
+                inputs: Vec::new(),
+            })
+            .collect();
+        app.document.layout = Layout::Canvas {
+            placements: (0..6)
+                .map(|index| Placement {
+                    surface_id: format!("s{index}"),
+                    bounds: NormalizedRect {
+                        x: index as f32 / 6.0,
+                        y: 0.0,
+                        width: 1.0 / 6.0,
+                        height: 1.0,
+                    },
+                    layer: index as i32,
+                })
+                .collect(),
+        };
+
+        let (surfaces, displays, _, changed) =
+            app.tile_across_displays().expect("tile across displays");
+        assert_eq!(surfaces, 6);
+        assert_eq!(displays, 2);
+        assert!(changed);
+
+        let mut per_display = BTreeMap::new();
+        let Layout::Canvas { placements } = &app.document.layout else {
+            panic!("tiling keeps the Canvas layout");
+        };
+        for placement in placements {
+            let bounds = app
+                .surface_screen_bounds_for_target(&placement.surface_id, placement.bounds)
+                .expect("placed surface has screen bounds");
+            let containing = app
+                .displays
+                .iter()
+                .filter(|display| {
+                    let usable = display.usable_frame();
+                    bounds.x >= usable.x
+                        && bounds.y >= usable.y
+                        && bounds.x + bounds.width as i32
+                            <= usable.x + usable.width as i32
+                        && bounds.y + bounds.height as i32
+                            <= usable.y + usable.height as i32
+                })
+                .map(|display| display.id.clone())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                containing.len(),
+                1,
+                "{} must live inside exactly one monitor, got {containing:?} from {bounds:?}",
+                placement.surface_id
+            );
+            *per_display.entry(containing[0].clone()).or_insert(0usize) += 1;
+        }
+        assert_eq!(per_display.len(), 2, "both selected displays get work");
+        assert_eq!(per_display.values().sum::<usize>(), 6);
+
+        let (_, _, _, changed) = app.tile_across_displays().unwrap();
+        assert!(!changed, "tiling the same displays must be stable");
+    }
+
+    #[test]
+    fn display_target_opens_windows_in_the_usable_frames() {
+        let mut app = test_app();
+        app.displays = studio_three_displays();
+        app.display_frames = app.displays.iter().map(|display| display.frame).collect();
+        app.layout_policy = ::canvas::view::LayoutPolicy::Reflow;
+        app.apply_display_target(&DisplayTarget::Exact {
+            display_ids: vec!["left".into(), "middle".into()],
+        })
+        .expect("display target resolves");
+
+        let mut expected = app.selected_display_frames();
+        expected.sort_by_key(|frame| (frame.x, frame.y, frame.width, frame.height));
+        let mut actual = app.windows.values().copied().collect::<Vec<_>>();
+        actual.sort_by_key(|frame| (frame.x, frame.y, frame.width, frame.height));
+        assert_eq!(
+            actual, expected,
+            "host windows must open on the usable frames of the selected displays"
+        );
+        assert_eq!(
+            app.frame,
+            Rect {
+                x: 67,
+                y: 0,
+                width: 3_773,
+                height: 1_200,
+            },
+            "the shared frame is the union of the selected usable frames"
+        );
+    }
+
+    #[test]
     fn views_reflow_unless_they_say_otherwise() {
         // A view written before this existed, and every operational view, should
         // fill the displays it is given without declaring anything.
@@ -21239,7 +21689,7 @@ mod tests {
     fn overlay_fails_closed_without_selected_displays() {
         let mut app = test_app();
         app.selected_display_ids.clear();
-        let any_frame = app.displays[0].frame;
+        let any_frame = app.displays.first().map(|display| display.frame).unwrap_or(app.frame);
         assert!(!app.overlay_on_viewport(OverlayTarget::Center, any_frame));
         assert!(!app.overlay_on_viewport(OverlayTarget::Leftmost, any_frame));
         assert!(!app.overlay_on_viewport(OverlayTarget::Rightmost, any_frame));
@@ -21637,6 +22087,7 @@ mod tests {
             content: SurfaceContent::Scene {
                 scene: Scene { nodes: Vec::new() },
             },
+            presentation: SurfacePresentation::Standard,
             inputs: Vec::new(),
         });
         app.document.layout = Layout::Canvas {
@@ -22666,6 +23117,7 @@ mod tests {
             INITIAL_FRAME,
             path,
             false,
+            false,
         )
         .unwrap();
 
@@ -22679,24 +23131,41 @@ mod tests {
     }
 
     #[test]
-    fn canvas_window_opens_maximized_with_native_chrome() {
+    fn canvas_window_opens_frameless_at_the_selected_display_frame() {
         let frame = Rect {
             x: 3840,
             y: 0,
             width: 1920,
             height: 1200,
         };
-        let settings = canvas_window_settings(frame, false);
+        let settings = canvas_window_settings(frame, false, false);
         assert_eq!(settings.size, Size::new(1920.0, 1200.0));
         assert!(matches!(
             settings.position,
             iced::window::Position::Specific(Point { x: 3840.0, y: 0.0 })
         ));
-        assert!(settings.decorations);
-        assert!(settings.maximized);
+        assert!(!settings.decorations, "the in-app shell is the chrome");
+        assert!(!settings.maximized, "never let AppKit choose the screen");
         assert!(!settings.fullscreen);
         assert!(!settings.exit_on_close_request);
         assert!(settings.visible);
+    }
+
+    #[test]
+    fn canvas_native_chrome_is_an_explicit_opt_in() {
+        let frame = Rect {
+            x: 0,
+            y: 25,
+            width: 1920,
+            height: 1175,
+        };
+        let settings = canvas_window_settings(frame, false, true);
+        assert!(settings.decorations);
+        assert!(!settings.maximized);
+        assert!(!settings.fullscreen);
+        assert!(native_chrome_from_env(Some("1")));
+        assert!(!native_chrome_from_env(None));
+        assert!(!native_chrome_from_env(Some("true")));
     }
 
     #[test]
@@ -22707,7 +23176,7 @@ mod tests {
             width: 1920,
             height: 1200,
         };
-        let settings = canvas_window_settings(frame, true);
+        let settings = canvas_window_settings(frame, true, false);
         assert!(!settings.decorations);
         assert!(settings.fullscreen);
         assert!(!settings.maximized);

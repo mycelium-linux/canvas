@@ -602,7 +602,22 @@ fn handle_doc(tokens: &[String]) -> Result<(), String> {
 
 fn handle_tile(tokens: &[String]) -> Result<(), String> {
     if tokens.len() < 2 {
-        return Err("usage: tile grid <rows> <cols> | tile golden | tile monocle | tile next | tile split <horizontal|vertical> <surface_id> [before|after] [ratio] | tile resize <delta> | tile rotate | tile balance | tile normalize".into());
+        return Err("usage: tile displays | tile grid <rows> <cols> | tile golden | tile monocle | tile next | tile split <horizontal|vertical> <surface_id> [before|after] [ratio] | tile resize <delta> | tile rotate | tile balance | tile normalize".into());
+    }
+    if tokens[1] == "displays" {
+        if tokens.len() != 2 {
+            return Err("usage: tile displays".into());
+        }
+        let request = ControlRequest {
+            schema_version: control::CONTROL_VERSION,
+            request_id: format!("tile-displays-{}", id()),
+            expected_revision: None,
+            actor: None,
+            command: Command::TileDisplays,
+        };
+        let reply = send_with_retry(&request)?;
+        println!("{}", text::format_reply(&reply));
+        return Ok(());
     }
     let state = read_document_state()?;
     let doc_rev = state.doc_revision;
