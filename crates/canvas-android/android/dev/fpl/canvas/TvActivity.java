@@ -127,17 +127,156 @@ public final class TvActivity extends Activity {
     private String preloadedWorkspace = "";
     private String preloadedSignature = "";
 
+    private static final class ProjectPreload {
+        String signature = "";
+        final java.util.LinkedHashMap<String, MuWidgetHost> mu = new java.util.LinkedHashMap<>();
+        final java.util.LinkedHashMap<String, View> nativeViews = new java.util.LinkedHashMap<>();
+    }
+    private final java.util.LinkedHashMap<String, ProjectPreload> projectPreloads = new java.util.LinkedHashMap<>();
+    private final Runnable projectWarmRunnable = new Runnable() {
+        @Override public void run() {
+            if (!resumed || libraryScreen != null || warmingProjects || frame.getWidth() <= 0) return;
+            try {
+                String target = null;
+                java.util.List<String> ids = warmProjectIds();
+                for (String id : ids) {
+                    if (id.equals(currentWorkspaceId) || projectPreloads.containsKey(id)) continue;
+                    target = id; break;
+                }
+                if (target == null) return;
+                warmingProjects = true;
+                String original = currentWorkspaceId;
+                String error = nativeSelectWorkspace(target);
+                if (error == null || error.isEmpty()) {
+                    String raw = nativeProjection(frame.getWidth(), frame.getHeight(), barHeight());
+                    if (raw != null) {
+                        JSONObject p = new JSONObject(raw);
+                        if (!p.has("error") && !p.isNull("document")) storeProjectPreload(target, p);
+                    }
+                }
+                String restored = nativeSelectWorkspace(original);
+                if (restored != null && !restored.isEmpty()) android.util.Log.w("CanvasRetained", "project cache restore failed: " + restored);
+                lastProjection = ""; lastStructure = "";
+                refreshWorkspace();
+                android.util.Log.i("CanvasRetained", "project cache warm target=" + target + " cached=" + projectPreloads.size());
+            } catch (Exception error) {
+                android.util.Log.w("CanvasRetained", "project cache warm failed", error);
+            } finally {
+                warmingProjects = false;
+                if (resumed && libraryScreen == null) updates.postDelayed(this, 250);
+            }
+        }
+    };
+    private boolean warmingProjects;
+
+    private java.util.List<String> warmProjectIds() {
+        java.util.ArrayList<String> ids = new java.util.ArrayList<>();
+        try {
+            JSONArray items = menuDescriptor().getJSONArray("items");
+            for (int i = 0; i < items.length() && ids.size() < 4; i++) {
+                JSONObject item = items.getJSONObject(i);
+                JSONArray children = item.optJSONArray("children");
+                if (children == null) {
+                    String pid = item.optString("project_id", "");
+                    if (!pid.isEmpty()) ids.add(pid);
+                } else {
+                    for (int j = 0; j < children.length() && ids.size() < 4; j++) {
+                        String pid = children.getJSONObject(j).optString("project_id", "");
+                        if (!pid.isEmpty()) ids.add(pid);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return ids;
+    }
+
+    private void disposeProjectPreload(ProjectPreload preload) {
+        if (preload == null) return;
+        for (MuWidgetHost host : preload.mu.values()) {
+            if (host.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup)host.getParent()).removeView(host);
+            host.dispose();
+        }
+        preload.mu.clear();
+        for (View view : preload.nativeViews.values()) {
+            if (view.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup)view.getParent()).removeView(view);
+            if (view instanceof PdfSurface) ((PdfSurface)view).dispose();
+        }
+        preload.nativeViews.clear();
+    }
+
+    private void clearProjectPreloads() {
+        for (ProjectPreload preload : projectPreloads.values()) disposeProjectPreload(preload);
+        projectPreloads.clear();
+    }
+
+    private String projectPreloadSignature(String workspace, JSONObject document, int page, int width, int height, int contentTop) throws Exception {
+        JSONArray placements = pagePlacements(document, page);
+        if (placements == null) return "";
+        return workspace + "|" + page + "|" + width + "x" + height + "@" + contentTop + "|" + placements.toString();
+    }
+
+    private void storeProjectPreload(String workspace, JSONObject projection) throws Exception {
+        if (frame.getWidth() <= 0 || frame.getHeight() <= 0) return;
+        JSONObject document = projection.getJSONObject("document");
+        int page = 0;
+        int width = frame.getWidth(), height = frame.getHeight();
+        int contentTop = projection.optInt("content_top", barHeight());
+        String signature = projectPreloadSignature(workspace, document, page, width, height, contentTop);
+        if (signature.isEmpty()) return;
+        ProjectPreload old = projectPreloads.remove(workspace);
+        if (old != null) disposeProjectPreload(old);
+        JSONArray placements = pagePlacements(document, page);
+        JSONObject palette = projection.getJSONObject("palette");
+        JSONArray surfaces = document.getJSONArray("surfaces");
+        java.util.Map<String, JSONObject> surfaceById = new java.util.HashMap<>();
+        for (int i = 0; i < surfaces.length(); i++) {
+            JSONObject surface = surfaces.getJSONObject(i);
+            surfaceById.put(surface.getString("id"), surface);
+        }
+        ProjectPreload built = new ProjectPreload();
+        built.signature = signature;
+        for (int i = 0; i < placements.length(); i++) {
+            JSONObject placement = placements.getJSONObject(i);
+            JSONObject surface = surfaceById.get(placement.getString("surface_id"));
+            if (surface == null) continue;
+            JSONObject content = surface.optJSONObject("content");
+            if (content == null || !"mu_surface".equals(content.optString("kind"))
+                || content.optString("widget_id", "").isEmpty()) continue;
+            int[] bounds = normalizedPlacementBounds(placement, width, height, contentTop);
+            FrameLayout.LayoutParams geometry = new FrameLayout.LayoutParams(bounds[2], bounds[3], Gravity.TOP | Gravity.LEFT);
+            geometry.leftMargin = bounds[0]; geometry.topMargin = bounds[1];
+            final MuWidgetHost[] holder = new MuWidgetHost[1];
+            holder[0] = new MuWidgetHost(this, content, palette, muIntentCallback(holder));
+            holder[0].update(projection);
+            preloadContainer.addView(holder[0], geometry);
+            built.mu.put(content.optString("page_id") + "|" + content.optString("widget_id"), holder[0]);
+        }
+        if (built.mu.isEmpty()) {
+            disposeProjectPreload(built);
+            return;
+        }
+        projectPreloads.put(workspace, built);
+    }
+
+    private void scheduleProjectWarm() {
+        updates.removeCallbacks(projectWarmRunnable);
+        updates.postDelayed(projectWarmRunnable, 600);
+    }
+
     private void clearPreloadedMu() {
-        for (MuWidgetHost host : preloadedMuHosts.values()) host.dispose();
+        for (MuWidgetHost host : preloadedMuHosts.values()) {
+            if (host.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup)host.getParent()).removeView(host);
+            host.dispose();
+        }
         preloadedMuHosts.clear();
         for (View view : preloadedNativeViews.values()) {
+            if (view.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup)view.getParent()).removeView(view);
             if (view instanceof PdfSurface) ((PdfSurface)view).dispose();
         }
         preloadedNativeViews.clear();
         preloadedPageIndex = -1;
         preloadedWorkspace = "";
         preloadedSignature = "";
-        if (preloadContainer != null) preloadContainer.removeAllViews();
     }
     private MuWidgetHost.Callback muIntentCallback(final MuWidgetHost[] holder) {
         return intentRaw -> {
@@ -1807,6 +1946,7 @@ public final class TvActivity extends Activity {
         if (muHost != null) muHost.resume();
         for (MuWidgetHost host : muWidgetHosts) host.resume();
         for (MuWidgetHost host : preloadedMuHosts.values()) host.resume();
+        for (ProjectPreload preload : projectPreloads.values()) for (MuWidgetHost host : preload.mu.values()) host.resume();
         lastProjection = "";
         lastStructure = "";
         if (workspaceMode) currentUrl = "";
@@ -1825,6 +1965,7 @@ public final class TvActivity extends Activity {
         if (muHost != null) muHost.pause();
         for (MuWidgetHost host : muWidgetHosts) host.pause();
         for (MuWidgetHost host : preloadedMuHosts.values()) host.pause();
+        for (ProjectPreload preload : projectPreloads.values()) for (MuWidgetHost host : preload.mu.values()) host.pause();
         updates.removeCallbacks(refresh);
         preparedPlayer = null; audioAvailability=DecoderAudio.UNKNOWN;
         ShellChrome.audioState(muteButton,surfaceTitle,nativeIsMuted(),audioAvailability);
@@ -2289,6 +2430,23 @@ public final class TvActivity extends Activity {
             int page = projection.getJSONObject("document").optInt("active_page", 0);
             boolean crossfade = retainPanels && currentWorkspaceId.equals(renderedWorkspace) && page != renderedPage;
             long rebuildStarted = android.os.SystemClock.elapsedRealtime();
+            if (page == 0 && !currentWorkspaceId.equals(renderedWorkspace)) {
+                ProjectPreload projectPre = projectPreloads.remove(currentWorkspaceId);
+                if (projectPre != null) {
+                    String expected = projectPreloadSignature(currentWorkspaceId, document, page, frame.getWidth(), frame.getHeight(), projection.optInt("content_top", barHeight()));
+                    if (projectPre.signature.equals(expected) && !projectPre.mu.isEmpty()) {
+                        clearPreloadedMu();
+                        preloadedMuHosts.putAll(projectPre.mu);
+                        preloadedNativeViews.putAll(projectPre.nativeViews);
+                        preloadedWorkspace = currentWorkspaceId;
+                        preloadedPageIndex = page;
+                        preloadedSignature = expected;
+                        android.util.Log.i("CanvasRetained", "project cache hit workspace=" + currentWorkspaceId + " tiles=" + projectPre.mu.size());
+                    } else {
+                        disposeProjectPreload(projectPre);
+                    }
+                }
+            }
             boolean usePreloadedMu = preloadedPageIndex == page
                 && currentWorkspaceId.equals(preloadedWorkspace) && !preloadedMuHosts.isEmpty();
             if (muHost != null) { muHost.dispose(); muHost = null; }
@@ -2531,6 +2689,7 @@ public final class TvActivity extends Activity {
             frame.postDelayed(() -> {
                 if (resumed && libraryScreen == null && preloadWorkspace.equals(currentWorkspaceId)) {
                     ensureNextPagePreloaded(preloadProjection);
+                    scheduleProjectWarm();
                 }
             }, 140);
             legacyBadge.setVisibility(muHost == null && muWidgetHosts.isEmpty() && projectionUsesLegacyNativeWidget(projection) ? View.VISIBLE : View.GONE);

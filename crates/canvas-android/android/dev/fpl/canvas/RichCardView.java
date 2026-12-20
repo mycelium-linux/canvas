@@ -49,7 +49,7 @@ final class RichCardView extends LinearLayout {
 
         heading = new TextView(context);
         heading.setTextColor(foreground);
-        heading.setTextSize(22);
+        heading.setTextSize(27);
         heading.setMaxLines(2);
         heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -57,8 +57,8 @@ final class RichCardView extends LinearLayout {
         addView(heading, new LayoutParams(-1, -2));
 
         body = new TextView(context);
-        body.setTextSize(15);
-        body.setPadding(0, dp(6), 0, dp(6));
+        body.setTextSize(20);
+        body.setPadding(0, dp(8), 0, dp(8));
         body.setLineSpacing(dp(1), 1.0f);
         body.setGravity(Gravity.TOP | Gravity.LEFT);
         ScrollView scroll = new ScrollView(context);
@@ -202,7 +202,7 @@ final class RichCardView extends LinearLayout {
         out.setSpan(new TypefaceSpan("monospace"), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         out.setSpan(new BackgroundColorSpan(Color.parseColor("#E00E1720")), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         out.setSpan(new ForegroundColorSpan(Color.parseColor("#d6f3ea")), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        out.setSpan(new RelativeSizeSpan(0.88f), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        out.setSpan(new RelativeSizeSpan(0.86f), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         out.append("\n");
     }
 
