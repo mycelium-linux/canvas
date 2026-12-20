@@ -217,8 +217,16 @@ impl Endpoint {
             .as_ref()
             .and_then(page_surface)
             .unwrap_or(serde_json::Value::Null);
+        // Mu page keys are scoped to the selected canonical project: two
+        // projects may both have an `overview` page, so exposing every state
+        // under the bare page id would let the last pushed project overwrite
+        // the active project's tiles.
+        let active_project = self.session.as_ref().map(Workspaces::selected);
         let mut pages = serde_json::Map::new();
         for key in self.mu_surface_states.keys() {
+            if active_project != Some(key.0.as_str()) {
+                continue;
+            }
             if let Some(value) = page_surface(key) {
                 pages.insert(key.1.clone(), value);
             }
