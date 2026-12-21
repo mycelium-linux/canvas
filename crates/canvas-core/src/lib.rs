@@ -35,6 +35,7 @@ pub mod notification;
 pub mod part_inspector;
 pub mod session_resource;
 pub mod project_browser;
+pub mod pill_os;
 pub mod screen_profile;
 pub mod switcher;
 pub mod stream_lease;
