@@ -24,6 +24,13 @@ public final class DesktopIdentityTest {
             .equals("desktop-backgrounds/ohm.png"));
         expect(DesktopIdentity.backgroundDrawable("mycelium")
             .equals("desktop_mycelium"));
+        // Backgrounds are pulled from VFS, not bundled (Avery 2026-12-20).
+        expect(DesktopIdentity.backgroundVfsPath("fpl")
+            .equals("canvas/backgrounds/fpl.png"));
+        expect(DesktopIdentity.backgroundVfsPath("puget-audio")
+            .equals("canvas/backgrounds/puget.png"));
+        expect(DesktopIdentity.backgroundVfsUrl("ohm")
+            .equals("https://hysteresis.myc/vfs/fpl/canvas/backgrounds/ohm.png"));
         System.out.println("DesktopIdentityTest ok");
     }
 }

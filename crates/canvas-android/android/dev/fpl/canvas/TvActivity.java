@@ -1279,13 +1279,49 @@ public final class TvActivity extends Activity {
     }
 
     /**
-     * Background follows desktop id: packaged asset
-     * assets/desktop-backgrounds/<id>.png|.jpg first, then drawable
-     * desktop_<id>, then the bundled Undergrowth theme wallpaper.
+     * Background follows desktop id and is pulled from VFS
+     * (vfs://fpl/canvas/backgrounds/<id>.png via hysteresis.myc overlay,
+     * cached on device). Packaged asset, drawable, and the bundled
+     * Undergrowth wallpaper are offline fallbacks only; canonical brand
+     * assets live in VFS (vfs://fpl/brand/), never derived in the APK.
      */
     private void applyDesktopBackground() {
         if (themeWallpaper == null || desktopId.equals(desktopBackgroundApplied)) return;
         desktopBackgroundApplied = desktopId;
+        final String wanted = desktopId;
+        // Cached VFS background first (instant), then refresh from VFS.
+        java.io.File cache = new java.io.File(getFilesDir(),
+            "desktop-backgrounds/" + wanted + ".png");
+        if (cache.isFile()) {
+            Bitmap cached = android.graphics.BitmapFactory.decodeFile(cache.getPath());
+            if (cached != null) {
+                themeWallpaper.setImageBitmap(cached);
+                android.util.Log.i("CanvasDesktop", "background vfs-cache=" + cache.getPath());
+            }
+        }
+        new Thread(() -> {
+            try {
+                byte[] bytes = OverlayTls.fetchBytes(
+                    DesktopIdentity.backgroundVfsUrl(wanted), getFilesDir());
+                Bitmap bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                if (bitmap == null) throw new IllegalStateException("VFS background did not decode");
+                cache.getParentFile().mkdirs();
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(cache)) {
+                    out.write(bytes);
+                }
+                runOnUiThread(() -> {
+                    if (wanted.equals(desktopId) && themeWallpaper != null) {
+                        themeWallpaper.setImageBitmap(bitmap);
+                        android.util.Log.i("CanvasDesktop", "background vfs="
+                            + DesktopIdentity.backgroundVfsPath(wanted) + " bytes=" + bytes.length);
+                    }
+                });
+            } catch (Exception error) {
+                android.util.Log.w("CanvasDesktop", "background vfs fetch failed desktop="
+                    + wanted + ": " + error.getMessage() + " (fallback applies)");
+            }
+        }, "canvas-background-vfs").start();
+        if (cache.isFile()) return;
         for (String extension : new String[] {".png", ".jpg"}) {
             String asset = DesktopIdentity.backgroundAsset(desktopId, extension);
             try (java.io.InputStream input = getAssets().open(asset)) {
@@ -1308,7 +1344,7 @@ public final class TvActivity extends Activity {
         int wallpaper = getResources().getIdentifier("undergrowth", "drawable", getPackageName());
         if (wallpaper != 0) themeWallpaper.setImageResource(wallpaper);
         android.util.Log.i("CanvasDesktop", "background fallback=undergrowth desktop=" + desktopId
-            + " (package assets/desktop-backgrounds/" + desktopId + ".png to override)");
+            + " (ingest vfs://fpl/canvas/backgrounds/" + desktopId + ".png to override)");
     }
 
     private void applyIntent(Intent intent) {
