@@ -41,6 +41,12 @@ final class OverlayTls {
     private static final String TAG = "CanvasMu";
     private static final String DNS_SERVER = "fd7a:115c:a1f0::53";
     private static final int MAX_BODY = 1024 * 1024;
+    // Last-good anycast answers per host. The frontdoor DNS flapped
+    // NXDOMAIN (rcode=3) for hysteresis.myc on 2026-12-20 while the
+    // batty peer was down, emptying every Mu tile; a known-good address
+    // plus mTLS host verification is safer than a blank panel.
+    private static final java.util.Map<String, List<InetAddress>> LAST_GOOD =
+        new java.util.concurrent.ConcurrentHashMap<>();
 
     private OverlayTls() {}
 
@@ -62,7 +68,7 @@ final class OverlayTls {
         if (path == null || path.isEmpty()) path = "/";
         if (uri.getRawQuery() != null) path += "?" + uri.getRawQuery();
         waitUntilOverlayReady(15000);
-        List<InetAddress> addresses = resolveViaAnycast(host);
+        List<InetAddress> addresses = resolveWithRetry(host);
         if (addresses.isEmpty()) throw new IllegalStateException("overlay DNS returned no addresses for " + host);
         Exception last = null;
         for (InetAddress address : addresses) {
@@ -95,6 +101,32 @@ final class OverlayTls {
             Thread.sleep(250);
         }
         throw new IllegalStateException("overlay gateway not ready" + (last == null ? "" : ": " + last.getMessage()));
+    }
+
+    private static List<InetAddress> resolveWithRetry(String host) throws Exception {
+        Exception last = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                List<InetAddress> addresses = resolveViaAnycast(host);
+                if (!addresses.isEmpty()) {
+                    LAST_GOOD.put(host, addresses);
+                    return addresses;
+                }
+                last = new IllegalStateException("overlay DNS returned no addresses for " + host);
+            } catch (Exception error) {
+                last = error;
+                Log.w(TAG, "overlay DNS attempt " + (attempt + 1) + " failed host=" + host
+                    + ": " + error.getMessage());
+            }
+            if (attempt < 2) Thread.sleep(400L * (attempt + 1));
+        }
+        List<InetAddress> cached = LAST_GOOD.get(host);
+        if (cached != null && !cached.isEmpty()) {
+            Log.w(TAG, "overlay DNS failing for " + host
+                + "; reusing last-good addresses " + cached);
+            return cached;
+        }
+        throw last != null ? last : new IllegalStateException("overlay DNS failed for " + host);
     }
 
     private static void skipDnsName(byte[] data, int[] offset) {
