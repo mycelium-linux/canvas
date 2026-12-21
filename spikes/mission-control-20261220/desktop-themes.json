@@ -1,0 +1,6 @@
+{"mission":{"name":"Mission control","bg":"10,20,31","accent":"46,230,168","privacy":"private"},
+ "fpl":{"name":"FPL desktop","bg":"10,22,40","accent":"124,199,255","privacy":"shared"},
+ "ohm":{"name":"Ohm desktop","bg":"24,16,40","accent":"167,139,250","privacy":"shared"},
+ "puget":{"name":"Puget desktop","bg":"34,22,14","accent":"245,197,66","privacy":"shared"},
+ "wagar":{"name":"Wagar Family","bg":"40,28,20","accent":"232,201,138","privacy":"family","background":"real family photos (contacts/VFS provenance)"},
+ "deadwax":{"name":"Deadwax","bg":"album palette","accent":"album palette","privacy":"private","background":"current album art palette"}}

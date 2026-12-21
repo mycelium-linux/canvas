@@ -1,0 +1,146 @@
+[
+ {
+  "id": "mycelium-active-four-20261221",
+  "action": "existing",
+  "status": "open",
+  "priority": 1,
+  "parent": null,
+  "title": "Active four: Studio parity, Apple apps, live REPL/MCP, Git delivery"
+ },
+ {
+  "id": "studio-canvas-firetv-parity-20261221",
+  "action": "created",
+  "status": "open",
+  "priority": 1,
+  "parent": "mycelium-active-four-20261221",
+  "title": "1 \u00b7 Studio Canvas parity with Fire TV"
+ },
+ {
+  "id": "canvas-tvos-thin-target-1213",
+  "action": "existing+deferred",
+  "status": "deferred",
+  "priority": 2,
+  "parent": "canvas-neo-native-ota-1213",
+  "title": "Assess native tvOS thin Canvas target after Neo"
+ },
+ {
+  "id": "canvas-ios-after-tvos-20261221",
+  "action": "created+status",
+  "status": "deferred",
+  "priority": 2,
+  "parent": "mycelium-active-four-20261221",
+  "title": "2b \u00b7 iOS Canvas app after tvOS"
+ },
+ {
+  "id": "theseus-live-repl-mcp-spore-20261221",
+  "action": "created",
+  "status": "open",
+  "priority": 1,
+  "parent": "mycelium-active-four-20261221",
+  "title": "3 \u00b7 Theseus live REPL editing + live MCP tool expansion from a spore"
+ },
+ {
+  "id": "git-merge-deploy-worktree-hygiene-20261221",
+  "action": "created",
+  "status": "open",
+  "priority": 1,
+  "parent": "mycelium-active-four-20261221",
+  "title": "4 \u00b7 Git delivery: no stale worktrees, automated merge/update/deploy"
+ },
+ {
+  "id": "marbles-spore-widgets-20261221",
+  "action": "created",
+  "status": "open",
+  "priority": 1,
+  "parent": "mycelium-active-four-20261221",
+  "title": "Marbles spore widgets: burndown, updates, Kanban, epics, directors, VFS"
+ },
+ {
+  "id": "mycelium-component-health-20261221",
+  "action": "created",
+  "status": "open",
+  "priority": 2,
+  "parent": "mycelium-active-four-20261221",
+  "title": "Component health lanes: Umie to Hysteresis"
+ },
+ {
+  "id": "component-umie-health-20261221",
+  "action": "created",
+  "status": "open",
+  "priority": 2,
+  "parent": "mycelium-component-health-20261221",
+  "title": "Component \u00b7 Umie"
+ },
+ {
+  "id": "component-mycelium-health-20261221",
+  "action": "created",
+  "status": "open",
+  "priority": 2,
+  "parent": "mycelium-component-health-20261221",
+  "title": "Component \u00b7 Mycelium"
+ },
+ {
+  "id": "component-fungos-health-20261221",
+  "action": "created",
+  "status": "open",
+  "priority": 2,
+  "parent": "mycelium-component-health-20261221",
+  "title": "Component \u00b7 fungOS"
+ },
+ {
+  "id": "component-soil-health-20261221",
+  "action": "created",
+  "status": "open",
+  "priority": 2,
+  "parent": "mycelium-component-health-20261221",
+  "title": "Component \u00b7 Soil"
+ },
+ {
+  "id": "component-loam-health-20261221",
+  "action": "created",
+  "status": "open",
+  "priority": 2,
+  "parent": "mycelium-component-health-20261221",
+  "title": "Component \u00b7 Loam"
+ },
+ {
+  "id": "component-vfs-health-20261221",
+  "action": "created",
+  "status": "open",
+  "priority": 2,
+  "parent": "mycelium-component-health-20261221",
+  "title": "Component \u00b7 VFS"
+ },
+ {
+  "id": "component-theseus-health-20261221",
+  "action": "created",
+  "status": "open",
+  "priority": 2,
+  "parent": "mycelium-component-health-20261221",
+  "title": "Component \u00b7 Theseus"
+ },
+ {
+  "id": "component-marbles-health-20261221",
+  "action": "created",
+  "status": "open",
+  "priority": 2,
+  "parent": "mycelium-component-health-20261221",
+  "title": "Component \u00b7 Marbles"
+ },
+ {
+  "id": "component-directors-health-20261221",
+  "action": "created",
+  "status": "open",
+  "priority": 2,
+  "parent": "mycelium-component-health-20261221",
+  "title": "Component \u00b7 Directors"
+ },
+ {
+  "id": "component-hysteresis-health-20261221",
+  "action": "created",
+  "status": "open",
+  "priority": 2,
+  "parent": "mycelium-component-health-20261221",
+  "title": "Component \u00b7 Hysteresis/Canvas"
+ }
+]

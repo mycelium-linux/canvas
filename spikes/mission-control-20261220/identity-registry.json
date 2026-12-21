@@ -1,0 +1,220 @@
+{
+ "version": 2,
+ "note": "stable id -> name+team+icon/photo+aliases; renameable pointer. Icon order: contact override (VFS) > FPL Auth > deterministic. photo empty = none found, never fake. org=true = shown on org chart (roster auto-sync source; sami/kurt/jp excluded).",
+ "people": {
+  "avery": {
+   "name": "Avery",
+   "kind": "person",
+   "role": "Founder",
+   "aliases": [
+    "ajmwagar",
+    "Avery Wagar"
+   ],
+   "icon": "AV",
+   "photo": "",
+   "team": "Future Present Labs",
+   "org": false
+  },
+  "muse": {
+   "name": "Muse",
+   "kind": "person",
+   "role": "Chief of Staff",
+   "aliases": [
+    "muse-sandbox",
+    "hatch"
+   ],
+   "icon": "MU",
+   "photo": "",
+   "team": "Future Present Labs",
+   "org": false
+  },
+  "james-wagar": {
+   "name": "James Wagar",
+   "kind": "person",
+   "role": "BD",
+   "aliases": [
+    "James Wagar",
+    "JW",
+    "jameswagar"
+   ],
+   "icon": "JW",
+   "photo": "",
+   "team": "Future Present Labs",
+   "org": true
+  },
+  "james-merrill": {
+   "name": "James Merrill",
+   "kind": "person",
+   "role": "Ops/Sales",
+   "aliases": [
+    "JM"
+   ],
+   "icon": "JM",
+   "photo": "",
+   "team": "Future Present Labs",
+   "org": true
+  },
+  "sami-sadfa": {
+   "name": "Sami",
+   "kind": "person",
+   "role": "Engineer",
+   "aliases": [
+    "Sami Sadfa"
+   ],
+   "icon": "SA",
+   "photo": "",
+   "team": "",
+   "org": false
+  },
+  "kurt-stender": {
+   "name": "Kurt",
+   "kind": "person",
+   "role": "Legal",
+   "aliases": [
+    "Kurt Stender"
+   ],
+   "icon": "KU",
+   "photo": "",
+   "team": "Client",
+   "org": false
+  },
+  "nick": {
+   "name": "Nick Kust",
+   "kind": "person",
+   "role": "Dubai",
+   "aliases": [],
+   "icon": "NI",
+   "photo": "",
+   "team": "Future Present Labs",
+   "org": true
+  },
+  "duncan": {
+   "name": "Duncan Ledwith",
+   "kind": "person",
+   "role": "FPL",
+   "aliases": [
+    "Duncan Ledwith"
+   ],
+   "icon": "DU",
+   "photo": "",
+   "team": "Future Present Labs",
+   "org": true
+  },
+  "john-calloway": {
+   "name": "John Calloway",
+   "kind": "person",
+   "role": "Player",
+   "aliases": [],
+   "icon": "JC",
+   "photo": "",
+   "team": "Player",
+   "org": true
+  },
+  "ben-jacqmotte": {
+   "name": "Ben Jacqmotte",
+   "kind": "person",
+   "role": "Mentor",
+   "aliases": [
+    "Ben"
+   ],
+   "icon": "BJ",
+   "photo": "",
+   "team": "Mentor",
+   "org": true
+  },
+  "mike-yeung": {
+   "name": "Mike Yeung",
+   "kind": "person",
+   "role": "Orbiting",
+   "aliases": [
+    "Mike"
+   ],
+   "icon": "MY",
+   "photo": "",
+   "team": "Orbiting",
+   "org": true
+  },
+  "brian-leslie": {
+   "name": "Brian Leslie",
+   "kind": "person",
+   "role": "Orbiting",
+   "aliases": [
+    "Brian"
+   ],
+   "icon": "BL",
+   "photo": "",
+   "team": "Orbiting",
+   "org": true
+  },
+  "hugo": {
+   "name": "Hugo",
+   "kind": "person",
+   "role": "Buddy",
+   "aliases": [],
+   "icon": "HU",
+   "photo": "",
+   "team": "Buddies",
+   "org": true
+  },
+  "jacob": {
+   "name": "Jacob",
+   "kind": "person",
+   "role": "Buddy",
+   "aliases": [],
+   "icon": "JA",
+   "photo": "",
+   "team": "Buddies",
+   "org": true
+  },
+  "jp": {
+   "name": "JP",
+   "kind": "person",
+   "role": "Buddy",
+   "aliases": [],
+   "icon": "JP",
+   "photo": "",
+   "team": "Buddies",
+   "org": false
+  }
+ },
+ "departments": {
+  "asset-library": "Asset Library",
+  "kurts-law": "Legal",
+  "mycelium": "Mycelium",
+  "s22-fungos": "Devices",
+  "umie": "Umie"
+ },
+ "agents": {
+  "torrent-mu-hysteresis-intake": {
+   "name": "Timothy",
+   "team": "Mycelium",
+   "agent_id": "torrent-mu-hysteresis-intake"
+  },
+  "stender-previews-leads-dashboard-cron": {
+   "name": "Stella",
+   "team": "Legal",
+   "agent_id": "stender-previews-leads-dashboard-cron"
+  },
+  "firetv-png-cid-recovery-1218": {
+   "name": "Felix",
+   "team": "Mycelium",
+   "agent_id": "firetv-png-cid-recovery-1218"
+  },
+  "ajmwagar": {
+   "name": "Juniper",
+   "team": "Mycelium",
+   "agent_id": "ajmwagar"
+  },
+  "transmog-package-a-pilot-sim-studio-1216": {
+   "name": "Paloma",
+   "team": "",
+   "agent_id": "transmog-package-a-pilot-sim-studio-1216"
+  },
+  "hermes": {
+   "name": "Hermes",
+   "team": "",
+   "agent_id": "hermes",
+   "role": "Chief of Staff to James Wagar"
+  }
+ }
+}

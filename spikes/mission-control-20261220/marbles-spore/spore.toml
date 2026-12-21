@@ -1,0 +1,31 @@
+# Marbles spore (Avery 2026-12-21): like Deadwax, Marbles declares
+# built-in Mu widgets/views; Hysteresis ranks/composes by desktop
+# context and urgency. Producer live today: ../mycelium_desktop.py
+# reading Marbles active-four/component records + directors/agents/
+# desktops, age/provenance shown. Soil SSR components owed, not claimed.
+id = "dev.fpl.marbles"
+name = "Marbles"
+version = "0.1.0"
+
+[[tiles]]
+id = "mycelium-card"
+component = "../mycelium_desktop.py"
+profile = "desktop"
+data = ["marbles:active-four", "marbles:components", "directors", "agents", "desktops"]
+shows = ["active-four", "burndown", "kanban", "epics", "components", "directors", "vfs", "latest"]
+
+[[tiles.sizes]]
+name = "small"
+shows = ["active-four", "blocked-count"]
+
+[[tiles.sizes]]
+name = "medium"
+shows = ["active-four", "burndown", "kanban", "directors"]
+
+[[tiles.sizes]]
+name = "large"
+shows = ["active-four", "burndown", "kanban", "epics", "components", "directors", "vfs", "latest"]
+
+[expansion]
+drill = ["project", "task", "epic", "director", "vfs"]
+intents = ["marbles.open-project", "marbles.open-task", "desktop.open"]
