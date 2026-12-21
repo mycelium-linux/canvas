@@ -297,6 +297,60 @@
       return '<div class="state-lane"><span class="span-label">' + esc(lane.label || '') + '</span><span class="state-track">' + segs + '</span></div>';
     }).join('');
   }
+
+  function orgIcon(n) {
+    var src = String(n.icon || '');
+    if (src.indexOf('data:image/svg+xml') === 0 || src.indexOf('data:image/png') === 0)
+      return '<img class="org-icon" src="' + esc(src) + '" alt="">';
+    var mono = esc(String(n.label || '?').replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?');
+    return '<span class="org-icon org-mono">' + mono + '</span>';
+  }
+  function orgCard(n) {
+    var cls = stateClass(n.state);
+    return '<div class="org-card org-' + esc(n.kind || 'agent') + '" data-org-id="' + esc(n.id) + '">'
+      + orgIcon(n)
+      + '<span class="org-main"><span class="org-label">' + esc(n.label || n.id) + '</span>'
+      + '<span class="org-sub">' + esc([n.project, n.host].filter(Boolean).join(' · ')) + '</span></span>'
+      + '<span class="dot ' + cls + '" title="' + esc(n.state || '') + '"></span></div>';
+  }
+  function orgChart(spec) {
+    var nodes = Array.isArray(spec.nodes) ? spec.nodes : [];
+    if (!nodes.length) return '<div class="empty">no agents</div>';
+    var byId = {}, kids = {};
+    nodes.forEach(function (n) { byId[n.id] = n; });
+    nodes.forEach(function (n) {
+      var p = (n.parent && byId[n.parent]) ? n.parent : '__root';
+      (kids[p] = kids[p] || []).push(n);
+    });
+    function branch(n, depth) {
+      var cs = kids[n.id] || [];
+      var html = '<div class="org-branch depth' + depth + '">' + orgCard(n);
+      if (cs.length) html += '<div class="org-kids">' + cs.map(function (c) { return branch(c, depth + 1); }).join('') + '</div>';
+      return html + '</div>';
+    }
+    var roots = kids['__root'] || [];
+    var out = '<div class="org-chart">' + roots.map(function (r) { return branch(r, 0); }).join('') + '</div>';
+    // FLIP: animate nodes that moved host/project between republishes.
+    requestAnimationFrame(function () {
+      var prev = window.__orgPrev || {}, next = {};
+      document.querySelectorAll('[data-org-id]').forEach(function (el) {
+        var id = el.getAttribute('data-org-id'), r = el.getBoundingClientRect();
+        next[id] = { x: r.left, y: r.top };
+        var p = prev[id];
+        if (p && (Math.abs(p.x - r.left) > 4 || Math.abs(p.y - r.top) > 4)) {
+          el.style.transform = 'translate(' + (p.x - r.left) + 'px,' + (p.y - r.top) + 'px)';
+          el.style.transition = 'none';
+          requestAnimationFrame(function () {
+            el.style.transition = 'transform 900ms cubic-bezier(.22,1,.36,1)';
+            el.style.transform = '';
+            el.classList.add('org-moved');
+          });
+        }
+      });
+      window.__orgPrev = next;
+    });
+    return out;
+  }
   function mapSvg(spec) {
     var nodes = Array.isArray(spec.nodes) ? spec.nodes : [];
     if (!nodes.length) return '<div class="empty">no map nodes</div>';
@@ -373,6 +427,7 @@
     }
     if (kind === 'span_timeline') return spanTimeline(spec);
     if (kind === 'state_timeline') return stateTimeline(spec);
+    if (kind === 'org_chart') return orgChart(spec);
     if (kind === 'network_topology' || kind === 'neural_graph' || kind === 'dag_graph') return mapSvg(spec);
     if (kind === 'table') return tableHtml(spec);
     if (kind === 'heatmap') return heatmapHtml(spec);
