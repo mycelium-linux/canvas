@@ -23,6 +23,7 @@ pub mod external_surface_ipc;
 pub mod gaming_reservation;
 pub mod global_hotkey;
 pub mod hysteresis;
+pub mod lane_windows;
 pub mod layout;
 pub mod layout_tree;
 pub mod manifest_query;

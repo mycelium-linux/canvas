@@ -28,10 +28,7 @@
       "background": "desktop-backgrounds/personal.png"
     }
   ],
-  "page_rotation_ms": {
-    "taig-simulator": 15000,
-    "mycelium": 12000
-  },
+  "page_rotation_ms": {},
   "library_project": "studio",
   "include_unlisted": true,
   "hidden_projects": [
