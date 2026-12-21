@@ -246,7 +246,7 @@
       var value = Number(b.value) || 0;
       return '<div class="bar-row"><span class="bar-label">' + esc(cleanBarLabel(b.label || '')) + '</span>'
         + '<span class="bar-track"><span class="bar-fill" style="width:' + Math.min(100, value / max * 100).toFixed(1) + '%"></span></span>'
-        + '<span class="bar-value">' + esc(value) + (unit ? ' ' + esc(unit) : '') + '</span></div>';
+        + '<span class="bar-value">' + esc(value) + '</span></div>';
     }).join('') + '</div>';
   }
   function metricBoard(spec) {

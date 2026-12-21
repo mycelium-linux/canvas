@@ -69,7 +69,7 @@
   .bar-label { color: #e6eef5; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bar-track { display: block; height: 8px; background: #1a2631; border-radius: 4px; overflow: hidden; }
   .bar-fill { display: block; height: 100%; background: linear-gradient(90deg, #2f6fed, #59b9f5); border-radius: 5px; }
-  .bar-value { text-align: right; color: #b8c8d6; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .bar-value { white-space: nowrap; text-align: right; color: #b8c8d6; font-variant-numeric: tabular-nums; font-weight: 600; }
   .card-body { color: #dbe6ef; font-size: 13px; display: -webkit-box; -webkit-line-clamp: 12; -webkit-box-orient: vertical; line-height: 1.32; overflow: hidden; overflow-wrap: anywhere; }
   .md-h { margin: 2px 0 4px; color: #f4f8fb; font-weight: 750; line-height: 1.14; letter-spacing: -0.01em; }
   .md-h1 { font-size: 22px; } .md-h2 { font-size: 18px; } .md-h3 { font-size: 15px; }
@@ -97,7 +97,7 @@
   #tile.tile-wide .kpis.kpis-many { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   #tile.tile-wide.tile-short .kpis.kpis-many { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   #tile.tile-wide.tile-short .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .kpi { background: rgba(15,24,34,.96); border: 1px solid rgba(54,76,94,.85); border-radius: 8px; padding: 3px 7px 4px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-start; min-height: 0; }
+  .kpi { background: rgba(15,24,34,.96); border: 1px solid rgba(54,76,94,.85); border-radius: 8px; padding: 3px 7px 4px; overflow: hidden; display: flex; flex-direction: column; justify-content: center; min-height: 0; }
   .kpi-label { font-size: 11px; color: #c9d8e5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.16; padding: 0; margin: 0; flex: 0 0 auto; }
   .kpi-value { font-size: 22px; font-weight: 750; color: #f7fafc; font-variant-numeric: tabular-nums; line-height: 1.06; margin-top: 1px; flex: 0 0 auto; }
   #tile.tile-wide.tile-short .kpi-value { font-size: 21px; }
