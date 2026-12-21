@@ -1253,6 +1253,10 @@ struct App {
     project_focus: ProjectFocus,
     focus_hydration: Option<(u64, String, BTreeSet<String>)>,
     desktop_id: String,
+    /// Screen-type profile (tv-10foot vs desk-multidisplay). Same Mu
+    /// widgets, data, and Desktop switcher on both; the profile only
+    /// carries layout density, input kind, and the focal-display rule.
+    screen_profile: canvas_core::screen_profile::ScreenProfile,
     window_cycle: ::canvas::window_cycle::WindowCycle,
     window_cycle_workspace: Option<String>,
     dock_pins: ::canvas::shell_dock::Pins,
@@ -1465,6 +1469,18 @@ impl App {
         // bundled projects keep their configured theme.
         Self::merge_alfalfa_projects(&mut catalog);
         let desktop_id = desktop_identity();
+        // Desk host: never a TV unless explicitly overridden. An
+        // unparseable CANVAS_SCREEN_PROFILE fails startup loudly rather
+        // than silently picking a shape.
+        let screen_profile = canvas_core::screen_profile::ScreenProfile::resolve(
+            std::env::var("CANVAS_SCREEN_PROFILE").ok().as_deref(),
+            0,
+            false,
+        )?;
+        eprintln!(
+            "Canvas screen profile: {} (desktop {desktop_id})",
+            screen_profile.id.as_str()
+        );
         let switcher_projection = load_switcher_projection(&catalog, &desktop_id);
         let mut project_id = std::env::var("CANVAS_BOOT_PROJECT")
             .ok()
@@ -1804,6 +1820,7 @@ impl App {
             project_focus: ProjectFocus::new(),
             focus_hydration: None,
             desktop_id,
+            screen_profile,
             window_cycle: Default::default(),
             window_cycle_workspace: None,
             dock_pins: ::canvas::shell_dock::Pins::load().map_err(|e| format!("Dock pins: {e}"))?,
@@ -14588,12 +14605,15 @@ impl App {
             ]
             .spacing(fpl_gfx::chrome::BAR_PADDING)
             .align_y(iced::Alignment::Center);
+            // Name the screen profile and, on a multi-display desk, the
+            // primary display this bar is centred on — the seam between
+            // two equal displays must never read as the focal point.
             let primary_tag = if self.selected_display_ids.len() > 1
                 && self.overlay_on_viewport(OverlayTarget::Center, viewport)
             {
-                "PRIMARY · "
+                format!("{} · PRIMARY · ", self.screen_profile.id.as_str())
             } else {
-                ""
+                format!("{} · ", self.screen_profile.id.as_str())
             };
             let health = row![
                 text(format!("{primary_tag}{live_sources} SOURCES"))
