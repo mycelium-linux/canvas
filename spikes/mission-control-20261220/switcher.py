@@ -14,13 +14,25 @@ if cmd in ("private", "shared", "incognito", "switcher"):
     cmd = "open"  # scope labels removed Dec 21 02:30 PT
 assert cmd in ("open", "close"), cmd
 mode = "fullscreen" if cmd == "open" else "strip"
-json.dump({"mode": mode}, open(os.path.join(HERE, "switcher-state.json"), "w"), indent=1)
+_state = {}
+try:
+    _state = json.load(open(os.path.join(HERE, "switcher-state.json")))
+except Exception:
+    pass
+if cmd == "open":
+    try:
+        _state["previous_desktop"] = json.load(open(os.path.join(
+            HERE, "current-desktop.json"))).get("desktop", "mission")
+    except Exception:
+        _state["previous_desktop"] = "mission"
+_state["mode"] = mode
+json.dump(_state, open(os.path.join(HERE, "switcher-state.json"), "w"), indent=1)
 print("switcher", cmd, mode)
 if "--publish" in sys.argv:
     sys.path.insert(0, HERE)
     import open_desktop, tile_kick
     # Activate page first so the slide-up plays on the visible page,
     # then publish the fullscreen spec into it.
-    open_desktop.activate("Switcher" if cmd == "open" else "Mission control")
+    open_desktop.activate("Switcher" if cmd == "open" else open_desktop.PAGES.get(_state.get("previous_desktop", "mission"), "Mission control"))
     tile_kick.rebuild("desktops")
     tile_kick.publish()

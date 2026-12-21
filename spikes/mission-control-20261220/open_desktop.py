@@ -28,13 +28,13 @@ DESKTOPS = {
               "Kurt link held · no outreach"]),
 }
 PAGES = {"fpl": "FPL desktop", "mission": "Mission control", "feed": "Feed",
-         "mycelium": "Mycelium desktop", "deadwax": "Deadwax", "music": "Deadwax",
+         "mycelium": "Mycelium desktop", "deadwax": "Deadwax", "music": "Deadwax", "project": "Project", "bucket": "Project", "resource": "Project",
          "ohm": "Ohm desktop", "puget": "Puget desktop", "wagar": "Wagar Family"}
 # Desktop-context People (Avery Dec 21 02:53 PT).
 CONTEXTS = {"mission": "mission", "fpl": "fpl", "ohm": "ohm",
             "puget": "puget", "wagar": "wagar"}
 PRELOAD = {"mission": ["people", "desktops", "needs", "calendar30", "clock"],
-           "fpl": ["people", "projects"], "ohm": ["people", "desktops"],
+           "fpl": ["people", "fpl"], "project": ["people", "fpl", "project"], "bucket": ["people", "fpl", "project"], "resource": ["people", "fpl", "project"], "ohm": ["people", "desktops"],
            "puget": ["people", "desktops"], "wagar": ["people", "desktops"],
            "deadwax": ["clock", "desktops"], "music": ["clock", "desktops"],
            "feed": ["desktops"], "mycelium": ["mycelium"]}
@@ -51,6 +51,14 @@ def preload(name):
             print("preload", t, "failed", e)
     if PRELOAD.get(name):
         tile_kick.publish()
+def set_current(name):
+    json.dump({"desktop": name}, open(os.path.join(HERE, "current-desktop.json"), "w"))
+    try:
+        import capacity_policy
+        json.dump(capacity_policy.switcher_handle_spec(),
+                  open(os.path.join(HERE, "spec-switcher-handle.json"), "w"), indent=1)
+    except Exception:
+        pass
 def set_context(name):
     if name in CONTEXTS:
         json.dump({"context": CONTEXTS[name]},
@@ -185,9 +193,8 @@ if __name__ == "__main__":
     if name in PAGES and name not in DESKTOPS:
         print("open", name, "page", PAGES[name])
         if "--publish" in sys.argv:
-            preload(name)
-            set_context(name)
-            activate(PAGES[name])
+            import desktop_transition
+            desktop_transition.transition(name)
         sys.exit(0)
     if name in MYC_PROJECTS:
         sys.path.insert(0, HERE)

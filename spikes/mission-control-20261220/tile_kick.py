@@ -10,17 +10,25 @@ NAMES = {"a1": "status", "status": "status", "a2": "needs", "needs": "needs",
          "todos": "needs", "a3": "calendar", "calendar": "calendar", "feed": "feed",
          "b1": "people", "org": "people", "people": "people", "b3": "finance", "finance": "finance", "b2": "calendar30", "calendar30": "calendar30", "cal30": "calendar30", "desktops": "desktops", "projects": "projects",
          "a1b": "clock", "clock": "clock", "music": "clock",
-         "mycelium": "mycelium", "myc": "mycelium"}
+         "mycelium": "mycelium", "myc": "mycelium", "fpl": "fpl", "project": "project"}
 
 def rebuild(name):
     os.chdir(HERE)
-    if name in ("status", "needs", "clock", "desktops", "people", "finance", "calendar", "projects", "calendar30"):
+    if name == "people":
+        sys.path.insert(0, os.path.expanduser("~/workspace/documents/boat-plan-2027/mu-ssr-status-tile"))
+        import mu_ssr_spec
+        for ctx in ("mission", "fpl", "mycelium", "puget", "ohm", "wagar"):
+            spec = mu_ssr_spec.people_spec(ctx)
+            json.dump(spec, open("spec-people-%s.json" % ctx, "w"), indent=1)
+            if ctx == "mission":
+                json.dump(spec, open("spec-orgchart-v2.json", "w"), indent=1)
+    elif name in ("status", "needs", "clock", "desktops", "finance", "calendar", "projects", "calendar30"):
         sys.path.insert(0, os.path.expanduser(
             "~/workspace/documents/boat-plan-2027/mu-ssr-status-tile"))
         import mu_ssr_spec
         spec = (mu_ssr_spec.spec() if name == "status" else
                 mu_ssr_spec.needs_spec() if name == "needs" else
-                mu_ssr_spec.desktops_spec() if name == "desktops" else mu_ssr_spec.people_spec() if name == "people" else mu_ssr_spec.finance_spec() if name == "finance" else mu_ssr_spec.calendar_spec() if name == "calendar" else mu_ssr_spec.calendar30_spec() if name == "calendar30" else mu_ssr_spec.projects_spec() if name == "projects" else mu_ssr_spec.clock_spec())
+                mu_ssr_spec.desktops_spec() if name == "desktops" else mu_ssr_spec.finance_spec() if name == "finance" else mu_ssr_spec.calendar_spec() if name == "calendar" else mu_ssr_spec.calendar30_spec() if name == "calendar30" else mu_ssr_spec.projects_spec() if name == "projects" else mu_ssr_spec.clock_spec())
         # debug token parity with build_events
         try:
             _dm = json.load(open("debug-mode.json"))
@@ -32,6 +40,10 @@ def rebuild(name):
                "desktops": "spec-desktops.json", "people": "spec-orgchart-v2.json", "finance": "spec-finance.json", "calendar": "spec-calendar.json", "projects": "spec-projects.json", "calendar30": "spec-calendar30.json",
                "clock": "spec-clock.json"}[name]
         json.dump(spec, open(out, "w"), indent=1)
+    elif name == "fpl":
+        subprocess.check_call([sys.executable, "fpl_desktop.py"], stdout=subprocess.DEVNULL)
+    elif name == "project":
+        subprocess.check_call([sys.executable, "project_recursion.py", "bucket"], stdout=subprocess.DEVNULL)
     elif name == "mycelium":
         subprocess.check_call([sys.executable, "agent_tap.py"], stdout=subprocess.DEVNULL)
         subprocess.check_call([sys.executable, "mycelium_desktop.py",
@@ -58,7 +70,7 @@ def publish():
     if ":3128" in env.get("https_proxy", ""):
         env["https_proxy"] = env["https_proxy"].replace(":3128", ":3130")
     files = ["spec-orgchart-v2.json", "spec-events.json", "spec-status.json",
-             "spec-todos.json", "spec-desktops.json", "spec-finance.json", "spec-clock.json", "spec-calendar.json", "spec-projects.json", "spec-calendar30.json", "spec-mycelium.json", "spec-myc-projects.json", "spec-myc-directors.json", "spec-myc-marbles.json", "spec-myc-feed.json", "spec-myc-lanes.json", "tv_publish_envelope.py"]
+             "spec-todos.json", "spec-desktops.json", "spec-finance.json", "spec-clock.json", "spec-calendar.json", "spec-projects.json", "spec-calendar30.json", "spec-mycelium.json", "spec-myc-active.json", "spec-myc-projects.json", "spec-myc-directors.json", "spec-myc-marbles.json", "spec-myc-feed.json", "spec-myc-lanes.json", "spec-myc-capacity.json", "spec-fpl-feed.json", "spec-fpl-todos.json", "spec-fpl-capacity.json", "spec-switcher-handle.json", "spec-breadcrumb.json", "spec-bucket.json", "spec-project-view.json", "spec-resource.json", "spec-people-mission.json", "spec-people-fpl.json", "spec-people-mycelium.json", "spec-people-puget.json", "spec-people-ohm.json", "spec-people-wagar.json", "spec-bucket-fpl.json", "spec-bucket-puget.json", "spec-bucket-ohm.json", "spec-bucket-wagar.json", "transition-state.json", "tv_publish_envelope.py"]
     tar = subprocess.Popen(["tar", "czf", "-"] + files, cwd=HERE,
                            stdout=subprocess.PIPE)
     ssh = subprocess.run(
@@ -74,7 +86,9 @@ def publish():
          "~/spec-desktops.json ~/spec-finance.json ~/spec-clock.json ~/spec-calendar.json ~/spec-projects.json ~/spec-calendar30.json ~/spec-mycelium.json"],
         stdin=tar.stdout, capture_output=True, text=True, env=env)
     tar.wait()
-    print(ssh.stdout.strip() or ssh.stderr.strip()[:300])
+    out = ssh.stdout.strip() or ssh.stderr.strip()[:300]
+    print(out)
+    return out
 
 if __name__ == "__main__":
     t0 = time.time()

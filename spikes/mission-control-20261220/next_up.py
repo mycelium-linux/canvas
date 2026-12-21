@@ -100,9 +100,16 @@ def _meta(t, today):
     if wd: parts.insert(0, '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" style="width:15px;height:15px;min-height:0;display:inline-block;vertical-align:-2px"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>' + " %dd" % wd)
     if t["title"].lower().startswith("respond to"):
         pt = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=-8)))
-        d = today if (today.weekday() < 5 and pt.hour < 9) else today + datetime.timedelta(days=1)
-        while d.weekday() >= 5: d += datetime.timedelta(days=1)
-        parts.append('<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" style="width:15px;height:15px;min-height:0;display:inline-block;vertical-align:-2px"><path d="M3 11.5 21 3l-6.5 18-2.7-7.3L3 11.5z"/></svg>' + " %s 9am" % d.strftime("%a"))
+        # Send window is today 09:00 PT on weekdays; once past, it is
+        # overdue (never silently rolls to tomorrow — Dec 21 14:27 PT
+        # stale-label fix). Weekend replies send Monday 09:00.
+        icon = '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" style="width:15px;height:15px;min-height:0;display:inline-block;vertical-align:-2px"><path d="M3 11.5 21 3l-6.5 18-2.7-7.3L3 11.5z"/></svg>'
+        if today.weekday() < 5 and pt.hour >= 9:
+            parts.append(icon + " overdue %s 9am" % today.strftime("%a"))
+        else:
+            d = today
+            while d.weekday() >= 5: d += datetime.timedelta(days=1)
+            parts.append(icon + " %s 9am" % d.strftime("%a"))
     return " · ".join(parts)
 
 def fill(body, today=None):

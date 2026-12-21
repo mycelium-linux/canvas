@@ -55,7 +55,12 @@ def rerank(items, context=None, limit=14):
     # activity default-hidden. Agents/directors/GitHub-org = FPL by source.
     SHARED={"FPL","Mycelium","Ohm","Legal","Umie","Asset Library","Devices"}  # shared-work scopes; context desktop narrows (fpl->FPL only)
     def in_scope(it):
-        if it.get("source") in ("agents","directors","signal","conversation","conversation-outcome","unibus"): return True
+        if it.get("source") in ("agents","directors","signal","conversation","conversation-outcome"): return True
+        if it.get("source") in ("unibus","agent-tap"):
+            ctx=(context or {}).get("desktop")
+            if not ctx or ctx=="top": return True
+            proj=str(it.get("project") or it.get("desktop") or "").lower()
+            return proj.startswith(ctx.lower()) or proj in ("shared",)
         if it.get("source")=="github":
             return str(it.get("project","")).split("/")[0] in ("mycelium-linux","FuturePresentLabs","ajmwagar")
         ctx=(context or {}).get("desktop"); proj=it.get("project"); return (proj in SHARED and (not ctx or ctx=="top" or proj.lower().startswith(ctx.lower()))) or it.get("scope") in ("fpl","shared")

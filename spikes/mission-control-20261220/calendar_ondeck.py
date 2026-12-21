@@ -29,16 +29,31 @@ def next_call():
                 return {"start":e["start"],"who":who,"title":e.get("summary","call"),"source":"wagar.cc"}
     except Exception:
         pass
-    return {"start":"2026-12-21T17:30:00-08:00","who":"Duncan Ledwith + James Wagar","title":"Te Ara Hou catchup","source":"memory (fpl.dev cal 401)"}
+    fb = {"start":"2026-12-21T17:30:00-08:00","who":"Duncan Ledwith + James Wagar","title":"Te Ara Hou catchup","source":"memory (fpl.dev cal 401)"}
+    if datetime.datetime.fromisoformat(fb["start"]) > datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=2):
+        return fb
+    return {"start":"2026-12-22T15:00:00-08:00","who":"Brian Leslie","title":"call","source":"draft/memory"}
 def queue():
     """On-deck queue: next call + following. Brian Tue Dec 22 3pm PT per
     draft/memory (Avery said 2pm Dec 20 23:59, discrepancy flagged);
     Ben Dec 27 per Avery Dec 20, not in wagar.cc agenda/memory."""
-    return [next_call(),
+    items = [next_call(),
       {"start":"2026-12-22T15:00:00-08:00","who":"Brian Leslie","title":"call","source":"draft/memory"},
       {"start":"2026-12-23T17:30:00-08:00","who":"Wagar Family","title":"Weekly Family Dinner","source":"Avery-Main calendar verified Dec 21"},
       {"start":"2026-12-25T19:00:00-08:00","who":"Hugo","title":"arrives Christmas night","time_tbc":True,"source":"Avery Dec 21"},
       {"start":"2026-12-27T12:00:00-08:00","who":"Ben","title":"meeting","source":"Avery Dec 20"}]
+    # Drop past events (2h grace for in-progress) so A1/B2 never
+    # count down to a meeting that already started/ended.
+    now = datetime.datetime.now(datetime.timezone.utc)
+    out = []
+    for it in items:
+        try:
+            st = datetime.datetime.fromisoformat(it["start"])
+        except Exception:
+            continue
+        if it.get("time_tbc") or st > now - datetime.timedelta(hours=2):
+            out.append(it)
+    return out or items[-1:]
 if __name__=="__main__":
     print(json.dumps(next_call()))
 
@@ -65,6 +80,7 @@ def rel_label(start_iso):
         start=datetime.datetime.fromisoformat(start_iso)
         now=datetime.datetime.now(start.tzinfo)
         sec=(start-now).total_seconds()
+        if sec<0: return "now"
         if sec<3600: return "%dm"%max(0,int(sec//60))
         if sec<24*3600: return "%dh"%round(sec/3600)
         return "%dd"%round(sec/86400)

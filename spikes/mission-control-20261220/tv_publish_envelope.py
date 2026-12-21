@@ -49,9 +49,21 @@ try:
   # Mycelium ranked tiles (Avery 2026-12-21): auto-load spec-myc-*.json
   import glob as _g, os as _o2
   _extra={}
-  for _f in _g.glob(_o2.path.expanduser("~/spec-myc-*.json")):
+  _transition={}
+  try: _transition=json.load(open(_o2.path.expanduser("~/transition-state.json")))
+  except Exception: pass
+  for _f in _g.glob(_o2.path.expanduser("~/spec-myc-*.json"))+_g.glob(_o2.path.expanduser("~/spec-fpl-*.json"))+_g.glob(_o2.path.expanduser("~/spec-people-*.json"))+_g.glob(_o2.path.expanduser("~/spec-bucket-*.json"))+[_o2.path.expanduser("~/spec-switcher-handle.json"),_o2.path.expanduser("~/spec-breadcrumb.json"),_o2.path.expanduser("~/spec-bucket.json"),_o2.path.expanduser("~/spec-project-view.json"),_o2.path.expanduser("~/spec-resource.json")]:
    try:
-    _s=json.load(open(_f)); _extra[_s["id"]]=_s
+    _s=json.load(open(_f))
+    _detail=str((_s.get("data") or {}).get("detail",""))
+    _m=_re.search(r"ctx:([a-z]+) gen:(\d+)",_detail) if "_re" in dir() else None
+    # Stale shared-tile update from previous desktop/generation: reject.
+    if _transition.get("phase")=="committed" and "ctx:" in _detail:
+     import re as _re2
+     _m=_re2.search(r"ctx:([a-z]+) gen:(\d+)",_detail)
+     if _m and int(_m.group(2))<int(_transition.get("generation",0)) and _m.group(1)!=_transition.get("desktop"):
+      continue
+    _extra[_s["id"]]=_s
    except Exception: pass
   for w in env["widgets"]:
    if w["id"] in _extra: w["spec"]=_extra[w["id"]]

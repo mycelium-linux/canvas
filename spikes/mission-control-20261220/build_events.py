@@ -161,6 +161,8 @@ if __name__=="__main__":
         todos=mu_ssr_spec.needs_spec()
         json.dump(_debug_inject(mu_ssr_spec.desktops_spec()),open("spec-desktops.json","w"),indent=1)  # B2 Mu, not JS
         clock=mu_ssr_spec.clock_spec()
+        json.dump(_debug_inject(mu_ssr_spec.calendar30_spec()),open("spec-calendar30.json","w"),indent=1)
+        json.dump(_debug_inject(mu_ssr_spec.calendar_spec()),open("spec-calendar.json","w"),indent=1)
     except Exception as e:
         print("mu-ssr producer failed, JS status fallback:",e)
     json.dump(_debug_inject(status),open("spec-status.json","w"),indent=1)
