@@ -36,6 +36,7 @@ pub mod part_inspector;
 pub mod session_resource;
 pub mod project_browser;
 pub mod screen_profile;
+pub mod switcher;
 pub mod stream_lease;
 pub mod stream_lifecycle;
 pub mod task;

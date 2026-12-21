@@ -1626,6 +1626,35 @@ pub mod text {
                     name: tokens[1].clone(),
                 })
             }
+            // Command/voice-first Desktop switching (2026-12-20):
+            // `desktop puget`, `voice pull up FPL`, `pull puget`,
+            // `desktop show desktops`. Parsing is the shared
+            // canvas-core grammar; execution reuses the existing
+            // workspace-switch / project-picker paths, so a voice
+            // switch is the same switch as a click, transition included.
+            "desktop" | "voice" | "pull" => {
+                req(tokens, 2, "desktop <utterance> (e.g. desktop puget)")?;
+                let utterance = if tokens[0] == "pull" {
+                    format!("pull {}", tokens[1..].join(" "))
+                } else {
+                    tokens[1..].join(" ")
+                };
+                match canvas_core::switcher::parse_desktop_intent(&utterance)? {
+                    canvas_core::switcher::DesktopIntent::Switch { desktop_id } => {
+                        Ok(Command::WorkspaceSwitch {
+                            name: desktop_id.to_owned(),
+                        })
+                    }
+                    canvas_core::switcher::DesktopIntent::OpenSwitcher => {
+                        Ok(Command::OpenProjectPicker)
+                    }
+                    canvas_core::switcher::DesktopIntent::SwapBack => Err(
+                        "swap back needs host jump history; name the desktop \
+                         (e.g. desktop fpl)"
+                            .into(),
+                    ),
+                }
+            }
             "dock-pins" => {
                 req(tokens, 1, "dock-pins")?;
                 Ok(Command::ShellDockPins)
@@ -2586,6 +2615,23 @@ mod tests {
 
         let req = parse_line("focus").unwrap();
         assert_eq!(req.command, Command::Focus);
+
+        // Voice/command Desktop switching reuses the switch path.
+        assert_eq!(
+            parse_line("desktop puget").unwrap().command,
+            Command::WorkspaceSwitch {
+                name: "puget-audio".into()
+            }
+        );
+        assert_eq!(
+            parse_line("voice pull up FPL").unwrap().command,
+            Command::WorkspaceSwitch { name: "fpl".into() }
+        );
+        assert_eq!(
+            parse_line("desktop show desktops").unwrap().command,
+            Command::OpenProjectPicker
+        );
+        assert!(parse_line("desktop dock").is_err());
 
         assert_eq!(
             parse_line("hide").unwrap().command,

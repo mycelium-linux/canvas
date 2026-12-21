@@ -288,7 +288,7 @@ mod tests {
     }
 
     #[test]
-    fn desktop_bar_is_opaque_responsive_and_has_only_native_controls() {
+    fn desktop_bar_is_minimal_name_and_status_only() {
         use crate::lua_module::ModuleInputValue as V;
         for width in [320.0, 600.0, 850.0, 1920.0] {
             let mut s = snapshot();
@@ -327,8 +327,10 @@ mod tests {
                     .iter()
                     .any(|b| b.id == "launcher" && b.enabled)
             );
+            // Minimal chrome: the Desktop name is the only control.
+            assert_eq!(output.buttons.len(), 1);
             for b in &output.buttons {
-                assert!(["back", "forward", "launcher", "create"].contains(&b.id.as_str()));
+                assert_eq!(b.id, "launcher");
                 assert!(b.x >= -4.0 && b.x + b.width <= 4.001, "{width}: {b:?}");
                 assert!(b.y <= 4.0 && b.y - b.height >= -4.001);
                 assert_eq!(b.y, 4.0);
@@ -336,17 +338,14 @@ mod tests {
                     b.height, 8.0,
                     "shell controls retain the full logical hit row"
                 );
-                if b.id == "back" || b.id == "create" {
-                    assert!(!b.enabled);
-                }
             }
             let encoded = serde_json::to_string(&output.scene).unwrap();
-            assert!(encoded.contains("sources") == (width >= 750.0));
-            assert!(!output.buttons.iter().any(|b| b.id == "create"));
+            assert!(!encoded.contains("sources"));
+            assert!(!encoded.contains("fungOS"));
             assert!(encoded.contains("12:34") == (width >= 360.0));
             assert!(!encoded.contains("12:34:56"));
             assert!(!encoded.contains("LIVE"));
-            assert!(encoded.contains("\"opacity\":1.0"));
+            assert!(encoded.contains("\"opacity\":0.55"));
         }
     }
 

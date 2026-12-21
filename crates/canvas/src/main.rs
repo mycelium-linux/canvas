@@ -15536,6 +15536,13 @@ fn stream_source_pixels(surface: &RuntimeSurface) -> [u32; 2] {
 }
 
 fn workspace_identity_name<'a>(catalog: &'a Catalog, project_id: &'a str) -> &'a str {
+    // Minimal chrome shows the Desktop name when the active project is
+    // a Desktop (fpl/mycelium/personal/puget-audio/ohm, alias puget);
+    // legacy project ids (dock, studio) keep their catalog name and
+    // are never dressed up as a Desktop.
+    if let Some(desktop) = canvas_core::switcher::desktop(project_id) {
+        return desktop.label;
+    }
     catalog
         .project(project_id)
         .map(|project| project.name.as_str())

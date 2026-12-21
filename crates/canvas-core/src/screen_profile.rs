@@ -83,9 +83,10 @@ pub struct ScreenProfile {
     pub type_scale_milli: u32,
     pub tile_gap_px: u32,
     pub page_margin_px: u32,
-    /// The Desktop switcher (FPL/Mycelium/Personal/Puget/Ohm) is part of
-    /// the shell on both profiles; on the desk it stays visible in the
-    /// bar, on TV it is the top-bar desktop label plus D-pad menu.
+    /// The Desktop switcher (FPL/Mycelium/Personal/Puget/Ohm) is
+    /// on demand on both profiles (2026-12-20 redesign): minimal top
+    /// chrome is Desktop name + subtle status only, no persistent
+    /// button row — especially TV. See `switcher::chrome_spec`.
     pub switcher_always_visible: bool,
     pub drag_enabled: bool,
 }
@@ -101,7 +102,7 @@ impl ScreenProfile {
             type_scale_milli: 1600,
             tile_gap_px: 24,
             page_margin_px: 32,
-            switcher_always_visible: true,
+            switcher_always_visible: false,
             drag_enabled: false,
         }
     }
@@ -116,7 +117,7 @@ impl ScreenProfile {
             type_scale_milli: 1000,
             tile_gap_px: 12,
             page_margin_px: 16,
-            switcher_always_visible: true,
+            switcher_always_visible: false,
             drag_enabled: true,
         }
     }
@@ -194,6 +195,10 @@ pub const DESKTOPS: &[DesktopIdentity] = &[
 ];
 
 pub fn desktop_identity(id: &str) -> Option<&'static DesktopIdentity> {
+    // `puget` (TV menu/Java) is the same Desktop as `puget-audio`
+    // (MCP allowlist); one roster entry, alias resolved here so no
+    // host can fork the identity (or its background path) again.
+    let id = if id == "puget" { "puget-audio" } else { id };
     DESKTOPS.iter().find(|desktop| desktop.id == id)
 }
 
@@ -276,10 +281,10 @@ mod tests {
     }
 
     #[test]
-    fn profiles_share_switcher_and_differ_in_density() {
+    fn profiles_share_on_demand_switcher_and_differ_in_density() {
         let tv = ScreenProfile::tv_10foot();
         let desk = ScreenProfile::desk_multidisplay();
-        assert!(tv.switcher_always_visible && desk.switcher_always_visible);
+        assert!(!tv.switcher_always_visible && !desk.switcher_always_visible);
         assert!(tv.type_scale_milli > desk.type_scale_milli);
         assert!(tv.max_tiles_per_page < desk.max_tiles_per_page);
         assert!(!tv.drag_enabled);
@@ -296,6 +301,8 @@ mod tests {
             desktop_identity("puget-audio").unwrap().background_vfs,
             Some("canvas/backgrounds/puget-mixing-desk.png")
         );
+        // TV alias resolves to the same roster entry and background.
+        assert_eq!(desktop_identity("puget").unwrap().id, "puget-audio");
         assert!(desktop_identity("dock").is_none());
         assert!(desktop_identity("studio").is_none());
     }
