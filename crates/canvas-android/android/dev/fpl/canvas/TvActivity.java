@@ -102,6 +102,8 @@ public final class TvActivity extends Activity {
     }
     private GpuBackground background;
     private ImageView themeWallpaper;
+    private String desktopId = DesktopIdentity.DEFAULT_ID;
+    private String desktopBackgroundApplied = "";
     private VideoView video;
     private TextView status;
     private FrameLayout frame;
@@ -1145,6 +1147,8 @@ public final class TvActivity extends Activity {
         int wallpaper = getResources().getIdentifier("undergrowth", "drawable", getPackageName());
         if (wallpaper == 0) throw new IllegalStateException("Bundled Undergrowth wallpaper missing");
         themeWallpaper.setImageResource(wallpaper);
+        desktopId = resolveDesktopId(getIntent());
+        applyDesktopBackground();
         themeWallpaper.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         frame.addView(themeWallpaper, new FrameLayout.LayoutParams(-1, -1));
         background = new GpuBackground();
@@ -1381,7 +1385,77 @@ public final class TvActivity extends Activity {
         },"canvas-tuner-select").start();
     }
 
+
+    /**
+     * Desktop identity resolution: explicit intent extra wins, then the
+     * persisted choice, then the packaged menu descriptor, then FPL.
+     * "Studio" is a host, not a desktop; DesktopIdentity maps it to FPL.
+     */
+    private String resolveDesktopId(Intent intent) {
+        String extra = intent == null ? null : intent.getStringExtra("desktop_id");
+        if (DesktopIdentity.isKnown(extra)) {
+            getPreferences(0).edit().putString("desktop_id", DesktopIdentity.normalize(extra)).apply();
+            return DesktopIdentity.normalize(extra);
+        }
+        String saved = getPreferences(0).getString("desktop_id", "");
+        if (DesktopIdentity.isKnown(saved)) return DesktopIdentity.normalize(saved);
+        try {
+            String configured = menuDescriptor().optString("desktop_id", "");
+            if (DesktopIdentity.isKnown(configured)) return DesktopIdentity.normalize(configured);
+        } catch (Exception ignored) {}
+        return DesktopIdentity.DEFAULT_ID;
+    }
+
+    private void selectDesktop(String id) {
+        desktopId = DesktopIdentity.normalize(id);
+        getPreferences(0).edit().putString("desktop_id", desktopId).apply();
+        applyDesktopBackground();
+        menuDirty = true;
+        lastProjection = "";
+        android.util.Log.i("CanvasDesktop", "desktop=" + desktopId
+            + " label=" + DesktopIdentity.label(desktopId));
+        refreshWorkspace();
+    }
+
+    /**
+     * Background follows desktop id: packaged asset
+     * assets/desktop-backgrounds/<id>.png|.jpg first, then drawable
+     * desktop_<id>, then the bundled Undergrowth theme wallpaper.
+     */
+    private void applyDesktopBackground() {
+        if (themeWallpaper == null || desktopId.equals(desktopBackgroundApplied)) return;
+        desktopBackgroundApplied = desktopId;
+        for (String extension : new String[] {".png", ".jpg"}) {
+            String asset = DesktopIdentity.backgroundAsset(desktopId, extension);
+            try (java.io.InputStream input = getAssets().open(asset)) {
+                Bitmap bitmap = android.graphics.BitmapFactory.decodeStream(input);
+                if (bitmap != null) {
+                    themeWallpaper.setImageBitmap(bitmap);
+                    android.util.Log.i("CanvasDesktop", "background asset=" + asset);
+                    return;
+                }
+            } catch (Exception ignored) {}
+        }
+        int drawable = getResources().getIdentifier(
+            DesktopIdentity.backgroundDrawable(desktopId), "drawable", getPackageName());
+        if (drawable != 0) {
+            themeWallpaper.setImageResource(drawable);
+            android.util.Log.i("CanvasDesktop", "background drawable="
+                + DesktopIdentity.backgroundDrawable(desktopId));
+            return;
+        }
+        int wallpaper = getResources().getIdentifier("undergrowth", "drawable", getPackageName());
+        if (wallpaper != 0) themeWallpaper.setImageResource(wallpaper);
+        android.util.Log.i("CanvasDesktop", "background fallback=undergrowth desktop=" + desktopId
+            + " (package assets/desktop-backgrounds/" + desktopId + ".png to override)");
+    }
+
     private void applyIntent(Intent intent) {
+        String requestedDesktop = intent.getStringExtra("desktop_id");
+        if (DesktopIdentity.isKnown(requestedDesktop)
+                && !DesktopIdentity.normalize(requestedDesktop).equals(desktopId)) {
+            selectDesktop(requestedDesktop);
+        }
         if(intent.getBooleanExtra("open_library",false)) {
             pendingLibraryOpen=true;
             frame.post(() -> openRequestedLibrary());
@@ -2237,8 +2311,8 @@ public final class TvActivity extends Activity {
         View focused=selector.getFocusedChild();
         String focusedTag=focused != null && focused.getTag()!=null ? focused.getTag().toString() : "";
         selector.removeAllViews();
-        String desktopLabel=menu.optString("desktop_label", "Studio Desktop");
-        TextView identity=new TextView(this); identity.setText(desktopLabel.toUpperCase(java.util.Locale.US));
+        String desktopLabel=DesktopIdentity.label(desktopId);
+        TextView identity=new TextView(this); identity.setText(DesktopIdentity.barLabel(desktopId));
         identity.setTextSize(Math.max(10, ShellChrome.textSize()-1)); identity.setTextColor(Color.parseColor(palette.getString("text_muted")));
         identity.setIncludeFontPadding(false); identity.setLetterSpacing(0.08f);
         identity.setGravity(Gravity.CENTER_VERTICAL); identity.setPadding(0,0,dp(ShellChrome.barPadding()),0);
@@ -2285,6 +2359,26 @@ public final class TvActivity extends Activity {
             selector.addView(clock,new LinearLayout.LayoutParams(-2,barHeight()));
             wireWorkspaceFocus();
             return;
+        }
+        TextView desktopTag=new TextView(this); desktopTag.setText("DESKTOP");
+        desktopTag.setTextSize(Math.max(10, ShellChrome.textSize()-1));
+        desktopTag.setTextColor(Color.parseColor(palette.getString("text_muted")));
+        desktopTag.setIncludeFontPadding(false); desktopTag.setLetterSpacing(0.08f);
+        desktopTag.setGravity(Gravity.CENTER_VERTICAL);
+        desktopTag.setPadding(dp(ShellChrome.barPadding()),0,dp(4),0);
+        selector.addView(desktopTag,new LinearLayout.LayoutParams(-2,barHeight()));
+        for (String candidate : DesktopIdentity.IDS) {
+            final String choice = candidate;
+            Button desktopButton=new Button(this);
+            desktopButton.setTag("desktop:"+choice);
+            desktopButton.setText(DesktopIdentity.label(choice));
+            desktopButton.setTextSize(ShellChrome.textSize());
+            ShellChrome.control(desktopButton,palette,choice.equals(desktopId),true);
+            desktopButton.setContentDescription("Switch to " + DesktopIdentity.label(choice) + " desktop");
+            desktopButton.setOnClickListener(v -> selectDesktop(choice));
+            desktopButton.setMinHeight(0); desktopButton.setMinimumHeight(0);
+            LinearLayout.LayoutParams desktopBounds=new LinearLayout.LayoutParams(-2,dp(ShellChrome.controlHeight()));
+            desktopBounds.setMargins(dp(4),0,0,0); selector.addView(desktopButton,desktopBounds);
         }
         JSONArray expanded=null;
         for(int i=0;i<items.length();i++) {
