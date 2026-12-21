@@ -2378,7 +2378,14 @@ impl App {
         let Layout::Canvas { placements } = self.document.active_layout() else {
             return false;
         };
-        let page_size = placements.len().max(1);
+        // The resident catalog keeps at most one 24-specimen page placed; a
+        // legacy save that fanned all fixtures into one layout is treated as
+        // a 24-item page rather than one enormous overlap.
+        let page_size = if self.document.surfaces.len() > 24 {
+            24
+        } else {
+            placements.len().max(1)
+        };
         let page_count = self.document.surfaces.len().div_ceil(page_size);
         if page_count <= 1 {
             return true;
@@ -2400,7 +2407,7 @@ impl App {
             .iter()
             .map(|surface| surface.id.clone())
             .collect::<Vec<_>>();
-        let columns = if ids.len() <= 2 { ids.len() as u32 } else { 3 };
+        let columns = ids.len().clamp(1, 6) as u32;
         self.start_transition();
         *self.document.active_layout_mut() = Layout::Canvas {
             placements: ::canvas::compose::grid(&ids, 1, columns),
@@ -11925,11 +11932,11 @@ impl App {
                         .align_y(iced::alignment::Vertical::Center)
                         .into();
                     let content = if control.icon_caption {
-                        let mut caption: String = display_label.chars().take(8).collect();
-                        if display_label.chars().count() > 8 {
+                        let mut caption: String = display_label.chars().take(10).collect();
+                        if display_label.chars().count() > 10 {
                             caption.push('…');
                         }
-                        let caption_size = (visual.metrics.small * 0.60).clamp(10.0, 12.0);
+                        let caption_size = (visual.metrics.small * 0.58).clamp(10.0, 11.5);
                         column![
                             picture,
                             text(caption)
@@ -15162,16 +15169,6 @@ impl App {
                     height: f64::from(dock_height),
                 };
                 let entries = self.dock_entries();
-                let fit = (((f64::from(viewport.width) - 24.0 - 68.0 - 12.0 + 4.0) / 72.0)
-                    .floor()
-                    .max(0.0)) as usize;
-                let overflow = entries.len() > fit;
-                let visible_slots = if overflow {
-                    fit.saturating_sub(1)
-                } else {
-                    entries.len().min(24)
-                };
-                let hidden_entries = entries.len().saturating_sub(visible_slots);
                 let controls = self.native_module_buttons_selected_resolved(
                     &presentation.buttons,
                     size,
@@ -15209,7 +15206,7 @@ impl App {
                             enabled: true,
                         }),
                         "more" => Some(ButtonResolution {
-                            label: format!("+{} more", hidden_entries.max(1)),
+                            label: "More apps".into(),
                             detail: None,
                             enabled: true,
                         }),
@@ -21918,6 +21915,44 @@ mod tests {
         assert_eq!(app.hovered_surface_id.as_deref(), Some("sample"));
         drop(app.update(Message::SurfaceHover(None)));
         assert!(app.hovered_surface_id.is_none());
+    }
+
+    #[test]
+    fn brackets_recover_an_overfull_catalog_layout() {
+        let mut app = test_app();
+        app.document.id = "widget-catalog-all".into();
+        app.document.surfaces = (0..26)
+            .map(|index| Surface {
+                id: format!("widget-{index}"),
+                title: format!("Widget {index}"),
+                content: SurfaceContent::Unsupported(serde_json::json!({
+                    "kind": "test_widget"
+                })),
+                presentation: SurfacePresentation::Standard,
+                inputs: Vec::new(),
+            })
+            .collect();
+        let ids = app
+            .document
+            .surfaces
+            .iter()
+            .map(|surface| surface.id.clone())
+            .collect::<Vec<_>>();
+        app.document.layout = Layout::Canvas {
+            placements: ::canvas::compose::grid(&ids, 1, 6),
+        };
+        assert!(app.cycle_widget_catalog_page(1));
+        let Layout::Canvas { placements } = &app.document.layout else {
+            panic!("catalog stays on a canvas")
+        };
+        assert_eq!(placements.len(), 2);
+        assert_eq!(placements[0].surface_id, "widget-24");
+        assert!(app.cycle_widget_catalog_page(-1));
+        let Layout::Canvas { placements } = &app.document.layout else {
+            panic!("catalog stays on a canvas")
+        };
+        assert_eq!(placements.len(), 24);
+        assert_eq!(placements[0].surface_id, "widget-0");
     }
 
     #[test]
