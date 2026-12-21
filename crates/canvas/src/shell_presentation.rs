@@ -288,7 +288,7 @@ mod tests {
     }
 
     #[test]
-    fn desktop_bar_is_minimal_name_and_status_only() {
+    fn desktop_bar_is_a_floating_pill_name_and_status_only() {
         use crate::lua_module::ModuleInputValue as V;
         for width in [320.0, 600.0, 850.0, 1920.0] {
             let mut s = snapshot();
@@ -327,7 +327,7 @@ mod tests {
                     .iter()
                     .any(|b| b.id == "launcher" && b.enabled)
             );
-            // Minimal chrome: the Desktop name is the only control.
+            // Floating pill: the Desktop name is the only control.
             assert_eq!(output.buttons.len(), 1);
             for b in &output.buttons {
                 assert_eq!(b.id, "launcher");
@@ -345,7 +345,7 @@ mod tests {
             assert!(encoded.contains("12:34") == (width >= 360.0));
             assert!(!encoded.contains("12:34:56"));
             assert!(!encoded.contains("LIVE"));
-            assert!(encoded.contains("\"opacity\":0.55"));
+            assert!(encoded.contains("\"opacity\":0.58"));
         }
     }
 

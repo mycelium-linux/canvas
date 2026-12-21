@@ -83,12 +83,15 @@ pub fn resolve_background(raw_desktop_id: &str) -> Option<BackgroundPlan> {
     })
 }
 
-/// Minimal top chrome. One quiet line: Desktop name plus subtle status
-/// (clock / freshness). No persistent button row on either profile —
-/// especially TV, where the 2026-12-20 bar carried Desktop, Project,
-/// five Desktop buttons, and project buttons at once. Switching is
-/// on demand: keyboard shortcut on the desk, D-pad/voice on TV.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Minimal top chrome: a floating pill, Dynamic Island style
+/// (Avery, 2026-12-20, PixelPerch reference). Collapsed it is a small
+/// glass pill — Desktop name plus subtle status/intent — floating
+/// over the background, not a bar. It expands on demand (voice /
+/// command / D-pad / desk hover+shortcut) into the switcher plus rich
+/// intent widgets. No clutter bar, no persistent button row on either
+/// profile — especially TV, where the 2026-12-20 bar carried Desktop,
+/// Project, five Desktop buttons, and project buttons at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ChromeSpec {
     pub profile: ScreenProfileId,
     /// Desktop name is the only always-visible identity.
@@ -105,6 +108,97 @@ pub struct ChromeSpec {
     /// density: TV large, desk compact (Linear/Notion list).
     pub switcher_row_height_px: u32,
     pub switcher_panel_width_milli: u32,
+    pub pill: PillSpec,
+}
+
+/// Floating glass pill geometry/material, profile-aware. The pill is
+/// the only persistent chrome; everything else lives in its expanded
+/// state. Glass = translucent surface + backdrop blur + hairline
+/// border + soft shadow; hosts that cannot blur use the opacity
+/// alone over the background (never an opaque bar).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PillSpec {
+    /// Top-centre of the focal display (primary on desk, the TV).
+    pub anchor: &'static str,
+    /// Collapsed size; width grows with the Desktop label beyond this.
+    pub collapsed_min_width_px: u32,
+    pub collapsed_height_px: u32,
+    pub top_inset_px: u32,
+    /// Expanded panel size as thousandths of the focal frame.
+    pub expanded_width_milli: u32,
+    pub expanded_height_milli: u32,
+    pub corner_radius_px: u32,
+    /// Glass material.
+    pub glass_opacity_milli: u32,
+    pub backdrop_blur_px: u32,
+    /// What expansion shows, in order.
+    pub expansion_content: &'static [&'static str],
+}
+
+pub const PILL_EXPANSION_CONTENT: &[&str] = &[
+    "desktop switcher (Linear/Notion list, search, current indicated)",
+    "recent-files rich cards",
+    "marbles-charts",
+    "agents (directors & workers)",
+    "voice/command line (heard intent + status)",
+];
+
+/// Pill states. Voice pull sequence: Collapsed -> Transitioning
+/// (expand, showing the heard intent) -> swap Desktop -> Collapsed
+/// with the new name/status. Expansion is the feedback; the swap
+/// itself stays a brief crossfade (see SwitchTransition).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum PillState {
+    Collapsed,
+    Expanded,
+    Transitioning { to_expanded: bool, progress_milli: u32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub enum PillStep {
+    Expand,
+    Swap { desktop_id: &'static str },
+    Collapse,
+    ShowSwitcher,
+}
+
+/// The pill choreography for a typed intent. A switch expands first
+/// (intent visible, cancellable by Back/Escape during expansion),
+/// swaps, then collapses to the new Desktop name. Opening the
+/// switcher just expands and stays.
+pub fn pill_sequence(intent: DesktopIntent) -> Vec<PillStep> {
+    match intent {
+        DesktopIntent::Switch { desktop_id } => vec![
+            PillStep::Expand,
+            PillStep::Swap { desktop_id },
+            PillStep::Collapse,
+        ],
+        DesktopIntent::SwapBack => vec![PillStep::Expand, PillStep::Collapse],
+        DesktopIntent::OpenSwitcher => vec![PillStep::Expand, PillStep::ShowSwitcher],
+    }
+}
+
+/// Interpolated pill frame (width_milli of focal frame, height_px,
+/// glass opacity milli) for a state; hosts ease progress 0..=1000
+/// over ~250 ms. Collapsed width is label-driven on the host, so the
+/// frame carries the expanded width fraction only when expanding.
+pub fn pill_frame(spec: PillSpec, state: PillState) -> (u32, u32, u32) {
+    let t = match state {
+        PillState::Collapsed => 0,
+        PillState::Expanded => 1000,
+        PillState::Transitioning { to_expanded, progress_milli } => {
+            let p = progress_milli.min(1000);
+            if to_expanded { p } else { 1000 - p }
+        }
+    };
+    let lerp = |a: u32, b: u32| a + (b - a) * t / 1000;
+    (
+        lerp(0, spec.expanded_width_milli),
+        lerp(spec.collapsed_height_px, spec.collapsed_height_px * 8),
+        spec.glass_opacity_milli,
+    )
 }
 
 pub fn chrome_spec(profile: ScreenProfile) -> ChromeSpec {
@@ -116,9 +210,21 @@ pub fn chrome_spec(profile: ScreenProfile) -> ChromeSpec {
             persistent_buttons: false,
             switcher_on_demand: true,
             name_is_click_target: false,
-            invocation: "voice, or D-pad Up / MENU opens the switcher; Back closes",
+            invocation: "voice, or D-pad Up / MENU expands the pill; Back collapses",
             switcher_row_height_px: 72,
             switcher_panel_width_milli: 420,
+            pill: PillSpec {
+                anchor: "top-centre",
+                collapsed_min_width_px: 280,
+                collapsed_height_px: 56,
+                top_inset_px: 24,
+                expanded_width_milli: 560,
+                expanded_height_milli: 720,
+                corner_radius_px: 28,
+                glass_opacity_milli: 620,
+                backdrop_blur_px: 24,
+                expansion_content: PILL_EXPANSION_CONTENT,
+            },
         },
         ScreenProfileId::DeskMultidisplay => ChromeSpec {
             profile: profile.id,
@@ -127,9 +233,21 @@ pub fn chrome_spec(profile: ScreenProfile) -> ChromeSpec {
             persistent_buttons: false,
             switcher_on_demand: true,
             name_is_click_target: true,
-            invocation: "Ctrl+Space or Ctrl+Shift+P, or click the Desktop name",
+            invocation: "hover, Ctrl+Space / Ctrl+Shift+P, or click the pill",
             switcher_row_height_px: 36,
             switcher_panel_width_milli: 320,
+            pill: PillSpec {
+                anchor: "top-centre of primary display",
+                collapsed_min_width_px: 180,
+                collapsed_height_px: 36,
+                top_inset_px: 12,
+                expanded_width_milli: 380,
+                expanded_height_milli: 640,
+                corner_radius_px: 18,
+                glass_opacity_milli: 580,
+                backdrop_blur_px: 20,
+                expansion_content: PILL_EXPANSION_CONTENT,
+            },
         },
     }
 }
@@ -491,6 +609,48 @@ mod tests {
         assert!(
             chrome_spec(ScreenProfile::tv_10foot()).switcher_row_height_px
                 > chrome_spec(ScreenProfile::desk_multidisplay()).switcher_row_height_px
+        );
+    }
+
+    #[test]
+    fn pill_is_glass_floating_and_expands_on_voice() {
+        for profile in [ScreenProfile::tv_10foot(), ScreenProfile::desk_multidisplay()] {
+            let pill = chrome_spec(profile).pill;
+            assert!(pill.anchor.starts_with("top-centre"));
+            // Glass, not an opaque bar; blur where the host supports it.
+            assert!(pill.glass_opacity_milli < 1000 && pill.backdrop_blur_px > 0);
+            assert_eq!(pill.corner_radius_px * 2, pill.collapsed_height_px);
+            assert!(pill.expansion_content.iter().any(|c| c.contains("switcher")));
+            assert!(pill.expansion_content.iter().any(|c| c.contains("recent-files")));
+            assert!(pill.expansion_content.iter().any(|c| c.contains("marbles")));
+            assert!(pill.expansion_content.iter().any(|c| c.contains("agents")));
+            let (w0, h0, _) = pill_frame(pill, PillState::Collapsed);
+            let (w1, h1, _) = pill_frame(pill, PillState::Expanded);
+            assert_eq!(w0, 0);
+            assert_eq!(w1, pill.expanded_width_milli);
+            assert!(h1 > h0);
+        }
+        // TV pill is the larger, 10-foot version of the same object.
+        assert!(
+            chrome_spec(ScreenProfile::tv_10foot()).pill.collapsed_height_px
+                > chrome_spec(ScreenProfile::desk_multidisplay()).pill.collapsed_height_px
+        );
+        // Voice pull: expand (intent visible), swap, collapse.
+        assert_eq!(
+            pill_sequence(parse_desktop_intent("Puget").unwrap()),
+            vec![
+                PillStep::Expand,
+                PillStep::Swap { desktop_id: "puget-audio" },
+                PillStep::Collapse
+            ]
+        );
+        assert_eq!(
+            pill_sequence(parse_desktop_intent("swap to FPL").unwrap())[1],
+            PillStep::Swap { desktop_id: "fpl" }
+        );
+        assert_eq!(
+            pill_sequence(parse_desktop_intent("show desktops").unwrap()),
+            vec![PillStep::Expand, PillStep::ShowSwitcher]
         );
     }
 
