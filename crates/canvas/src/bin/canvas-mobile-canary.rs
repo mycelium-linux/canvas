@@ -100,6 +100,7 @@ struct State {
     template: PathBuf,
     bundle_cmd: Option<PathBuf>,
     briefing_dir: PathBuf,
+    backgrounds_dir: PathBuf,
     cache: Mutex<HashMap<String, CacheEntry>>,
     cache_path: PathBuf,
     inflight: Mutex<HashSet<String>>,
@@ -130,6 +131,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut briefing_dir = std::env::var_os("CANVAS_BRIEFING_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".local/share/canvas-briefing"));
+    // Desktop backgrounds are canonical in VFS (vfs://fpl/canvas/backgrounds/);
+    // hysteresis serves that exact path so TV/desktop hosts fetch by VFS name.
+    // Files are materialized into this dir by the VFS sync/publisher lane.
+    let mut backgrounds_dir = std::env::var_os("CANVAS_BACKGROUNDS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".local/share/canvas-backgrounds"));
 
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let mut index = 0;
@@ -162,6 +169,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--briefing-dir" => {
                 index += 1;
                 briefing_dir = PathBuf::from(args.get(index).ok_or("--briefing-dir requires a path")?);
+            }
+            "--backgrounds-dir" => {
+                index += 1;
+                backgrounds_dir =
+                    PathBuf::from(args.get(index).ok_or("--backgrounds-dir requires a path")?);
             }
             "--allow-test-session" => allow_test_session = true,
             other => return Err(format!("unknown argument {other}").into()),
@@ -210,6 +222,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         template,
         bundle_cmd,
         briefing_dir,
+        backgrounds_dir,
         cache: Mutex::new(initial_cache),
         cache_path,
         inflight: Mutex::new(HashSet::new()),
@@ -289,6 +302,35 @@ fn handle(mut stream: TcpStream, state: Arc<State>) -> Result<(), Box<dyn std::e
             match fs::read(&path) {
                 Ok(bytes) => respond(&mut stream, 200, "application/json; charset=utf-8", &bytes, &[]),
                 Err(error) => respond(&mut stream, 404, "text/plain", format!("briefing manifest unavailable: {error}").as_bytes(), &[]),
+            }
+        }
+        p if p.starts_with("/vfs/fpl/canvas/backgrounds/") => {
+            // Exact VFS path the TV host fetches (DesktopIdentity.backgroundVfsUrl).
+            // Allowlist only: no directory traversal, no arbitrary VFS reads.
+            let name = &p["/vfs/fpl/canvas/backgrounds/".len()..];
+            const ALLOWED: &[&str] = &[
+                "fpl.png",
+                "mycelium.png",
+                "ohm.png",
+                "puget.png",
+                "puget-mixing-desk.png",
+                "personal.png",
+            ];
+            if !ALLOWED.contains(&name) {
+                return respond(&mut stream, 404, "text/plain", b"unknown background", &[]);
+            }
+            // Puget pointer moved to the mixing-desk file in VFS; serve the
+            // materialized puget.png bytes for that name too.
+            let file = if name == "puget-mixing-desk.png" { "puget.png" } else { name };
+            match fs::read(state.backgrounds_dir.join(file)) {
+                Ok(bytes) => respond(&mut stream, 200, "image/png", &bytes, &[]),
+                Err(error) => respond(
+                    &mut stream,
+                    404,
+                    "text/plain",
+                    format!("background unavailable: {error}").as_bytes(),
+                    &[],
+                ),
             }
         }
         "/favicon.ico" => respond(&mut stream, 204, "image/x-icon", b"", &[]),
