@@ -22,6 +22,9 @@ pub struct SporeApp {
     /// Two characters for the launcher row, and the app's own colour.
     pub badge: Option<String>,
     pub tint: Option<[u8; 3]>,
+    /// The package's own app-store-style SVG mark, bounded and read from the
+    /// package directory. Presentation only; never executed.
+    pub mark: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -53,6 +56,8 @@ struct Presentation {
     badge: Option<String>,
     #[serde(default)]
     color: Option<String>,
+    #[serde(default)]
+    mark: Option<String>,
 }
 
 pub fn roots() -> Vec<PathBuf> {
@@ -71,6 +76,7 @@ pub fn roots() -> Vec<PathBuf> {
         // installed packages cannot show the one being worked on, and one that
         // only knows about source trees hides everything installed.
         roots.push(home.join("Library/Application Support/Dock/canvas/spores"));
+        roots.push(home.join(".local/share/fungos/spores"));
         roots.push(home.join(".local/share/spores"));
         // The unibus tree first: it is the one carrying contacts, the launcher and
         // the inbox, so a duplicate package id here should resolve to the tree that
@@ -87,13 +93,38 @@ pub fn scan() -> Vec<SporeApp> {
     for root in roots() {
         scan_root(&root, &mut apps);
     }
+    let mut by_id: std::collections::BTreeMap<String, SporeApp> = std::collections::BTreeMap::new();
+    for app in apps {
+        match by_id.get_mut(&app.id) {
+            Some(existing) => {
+                // A developer source tree may carry the freshly authored mark
+                // while the installed generation is older; keep the installed
+                // identity and fill only optional presentation gaps.
+                if existing.badge.is_none() {
+                    existing.badge = app.badge;
+                }
+                if existing.tint.is_none() {
+                    existing.tint = app.tint;
+                }
+                if existing.mark.is_none() {
+                    existing.mark = app.mark;
+                }
+                if existing.canvas_module.is_none() {
+                    existing.canvas_module = app.canvas_module;
+                }
+            }
+            None => {
+                by_id.insert(app.id.clone(), app);
+            }
+        }
+    }
+    let mut apps = by_id.into_values().collect::<Vec<_>>();
     apps.sort_by(|left, right| {
         left.name
             .to_lowercase()
             .cmp(&right.name.to_lowercase())
             .then_with(|| left.id.cmp(&right.id))
     });
-    apps.dedup_by(|left, right| left.id == right.id);
     apps
 }
 
@@ -115,6 +146,36 @@ fn workspace_for(name: &str) -> String {
         "unibus" => "spore-dev".into(),
         _ => format!("{name}-dev"),
     }
+}
+
+fn read_mark(package: &Path, relative: &str) -> Option<String> {
+    if relative.is_empty()
+        || relative.len() > 255
+        || relative.starts_with('/')
+        || relative.contains('\\')
+        || relative.chars().any(char::is_control)
+        || !relative.ends_with(".svg")
+    {
+        return None;
+    }
+    let mut path = PathBuf::new();
+    for component in Path::new(relative).components() {
+        match component {
+            std::path::Component::Normal(part) => path.push(part),
+            std::path::Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    if path.as_os_str().is_empty() {
+        return None;
+    }
+    let file = package.join(path);
+    let metadata = std::fs::metadata(&file).ok()?;
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > 64 * 1024 {
+        return None;
+    }
+    let source = std::fs::read_to_string(file).ok()?;
+    source.contains("<svg").then_some(source)
 }
 
 fn scan_root(root: &Path, apps: &mut Vec<SporeApp>) {
@@ -158,6 +219,11 @@ fn scan_root(root: &Path, apps: &mut Vec<SporeApp>) {
             canvas_module: manifest.launch.canvas_module.clone(),
             badge: manifest.presentation.badge.clone(),
             tint: manifest.presentation.color.as_deref().and_then(rgb),
+            mark: manifest
+                .presentation
+                .mark
+                .as_deref()
+                .and_then(|relative| read_mark(&package, relative)),
         });
     }
 }

@@ -89,3 +89,27 @@ function widget.metric(spec)
     }
   end
 end
+
+function widget.tokens()
+  local t = module.theme
+  return {
+    -- Four steps is enough for a shell; a fifth is how a design system becomes a
+    -- paint chart.
+    space = { xs = 4, sm = 8, md = 14, lg = 22 },
+    radius = { sm = math.max(t.radius * 0.6, 2), md = t.radius, lg = t.radius * 1.6 },
+    stroke = { hair = 1, strong = 2 },
+    -- Elevation is drawn, not blurred: the scene has no shadow pass, so a lifted
+    -- surface is a dark rect offset by a couple of pixels.
+    elevation = { flat = 0, raised = 1.5, floating = 3 },
+    glass = { tint = 0.72, border = 0.18 },
+    density = { row = 38, control = 34, header = 30 },
+    motion = { fast = 120, base = 180, slow = 260, spin = 2600 },
+    type = {
+      display = t.title,
+      title = t.title * 0.86,
+      body = t.body,
+      small = t.small,
+      micro = t.micro,
+    },
+  }
+end

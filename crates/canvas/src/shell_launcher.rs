@@ -32,10 +32,18 @@ pub enum Choice {
         module: String,
     },
     /// A live terminal on a real pty, which is what the Terminal app is.
-    Terminal { shell: String },
-    Workspace { id: String },
-    Surface { id: String },
-    Application { path: PathBuf },
+    Terminal {
+        shell: String,
+    },
+    Workspace {
+        id: String,
+    },
+    Surface {
+        id: String,
+    },
+    Application {
+        path: PathBuf,
+    },
 }
 
 /// Display filtering only. The owner still validates the complete catalog.
@@ -81,6 +89,10 @@ pub struct Entry {
     /// app look identical, which is the difference between a list and a launcher.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<Icon>,
+    /// The package's own bounded SVG app mark, when it ships one. The launcher
+    /// and dock render this instead of their generic symbol.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
 }
 
 /// The small mark beside a row.
@@ -110,7 +122,14 @@ impl Entry {
             available,
             choice,
             icon: None,
+            mark: None,
         }
+    }
+
+    /// Attach the package's own SVG mark when it parsed cleanly.
+    pub fn marked(mut self, mark: Option<String>) -> Self {
+        self.mark = mark;
+        self
     }
 
     /// Attach a monogram and tint, taken from the app's own manifest.
@@ -132,45 +151,49 @@ impl Catalog {
     pub fn collect(snapshot: &RuntimeSnapshot) -> Self {
         let mut entries = Vec::new();
         for s in &snapshot.surfaces {
-            entries.push(Entry::new(
-                format!("surface:{}", s.id),
-                s.title.clone(),
-                if snapshot.minimized_surface_ids.contains(&s.id) {
-                    "WINDOW · minimized"
-                } else {
-                    "WINDOW · open"
-                },
-                s.content != crate::control::ContentKind::Empty,
-                Choice::Surface { id: s.id.clone() },
-            )
-            .badged("▢", [126, 138, 156]));
+            entries.push(
+                Entry::new(
+                    format!("surface:{}", s.id),
+                    s.title.clone(),
+                    if snapshot.minimized_surface_ids.contains(&s.id) {
+                        "WINDOW · minimized"
+                    } else {
+                        "WINDOW · open"
+                    },
+                    s.content != crate::control::ContentKind::Empty,
+                    Choice::Surface { id: s.id.clone() },
+                )
+                .badged("▢", [126, 138, 156]),
+            );
         }
         for id in &snapshot.workspaces {
             let summary = snapshot
                 .workspace_summaries
                 .iter()
                 .find(|s| &s.project_id == id);
-            entries.push(Entry::new(
-                format!("workspace:{id}"),
-                summary.map(|s| s.name.clone()).unwrap_or(id.clone()),
-                if id == &snapshot.project_id {
-                    "WORKSPACE · current"
-                } else {
-                    "WORKSPACE"
-                },
-                true,
-                Choice::Workspace { id: id.clone() },
-            )
-            .badged(
-                summary
-                    .map(|s| s.name.clone())
-                    .unwrap_or_else(|| id.clone())
-                    .chars()
-                    .next()
-                    .map(|first| first.to_uppercase().to_string())
-                    .unwrap_or_else(|| "W".into()),
-                [140, 150, 176],
-            ));
+            entries.push(
+                Entry::new(
+                    format!("workspace:{id}"),
+                    summary.map(|s| s.name.clone()).unwrap_or(id.clone()),
+                    if id == &snapshot.project_id {
+                        "WORKSPACE · current"
+                    } else {
+                        "WORKSPACE"
+                    },
+                    true,
+                    Choice::Workspace { id: id.clone() },
+                )
+                .badged(
+                    summary
+                        .map(|s| s.name.clone())
+                        .unwrap_or_else(|| id.clone())
+                        .chars()
+                        .next()
+                        .map(|first| first.to_uppercase().to_string())
+                        .unwrap_or_else(|| "W".into()),
+                    [140, 150, 176],
+                ),
+            );
         }
         entries.extend(applications());
         entries.sort_by(|a, b| {
@@ -556,7 +579,7 @@ impl Launcher {
         if self.window_cycle {
             (((self.viewport[0] - 32.0) / 112.0).floor() as usize).clamp(1, 6)
         } else {
-            6
+            (((self.viewport[1] - 108.0 - 52.0 + 4.0) / 52.0).floor() as usize).clamp(1, 6)
         }
     }
     pub fn row_start(&self) -> usize {
@@ -863,9 +886,11 @@ impl Launcher {
         if std::env::var_os("CANVAS_LAUNCHER_TRACE").is_some() {
             eprintln!(
                 "launcher scene: {:?}",
-                self.scene
-                    .as_ref()
-                    .map(|scene| scene.nodes.iter().map(|node| node.id.clone()).collect::<Vec<_>>())
+                self.scene.as_ref().map(|scene| scene
+                    .nodes
+                    .iter()
+                    .map(|node| node.id.clone())
+                    .collect::<Vec<_>>())
             );
         }
         self.buttons = self
@@ -954,13 +979,19 @@ mod tests {
             .badged("I", [0x6e, 0xa8, 0xfe]),
         ]);
         launcher.viewport = [600.0, 440.0];
-        launcher.render(theme(), 1_000).expect("the launcher renders");
+        launcher
+            .render(theme(), 1_000)
+            .expect("the launcher renders");
         let scene = launcher.scene.as_ref().expect("a scene");
         let mark = scene.nodes.iter().find(|node| node.id == "row0-mark");
         assert!(
             mark.is_some(),
             "a badged row must draw its mark; nodes were {:?}",
-            scene.nodes.iter().map(|node| node.id.clone()).collect::<Vec<_>>()
+            scene
+                .nodes
+                .iter()
+                .map(|node| node.id.clone())
+                .collect::<Vec<_>>()
         );
         assert!(scene.nodes.iter().any(|node| node.id == "row0-glyph"));
     }
