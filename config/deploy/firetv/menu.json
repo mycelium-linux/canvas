@@ -1,5 +1,33 @@
 {
   "schema_version": 1,
+  "desktop_id": "fpl",
+  "desktops": [
+    {
+      "id": "fpl",
+      "label": "FPL",
+      "background": "desktop-backgrounds/fpl.png"
+    },
+    {
+      "id": "mycelium",
+      "label": "Mycelium",
+      "background": "desktop-backgrounds/mycelium.png"
+    },
+    {
+      "id": "ohm",
+      "label": "Ohm",
+      "background": "desktop-backgrounds/ohm.png"
+    },
+    {
+      "id": "puget",
+      "label": "Puget Audio",
+      "background": "desktop-backgrounds/puget.png"
+    },
+    {
+      "id": "personal",
+      "label": "Personal",
+      "background": "desktop-backgrounds/personal.png"
+    }
+  ],
   "page_rotation_ms": {
     "taig-simulator": 15000,
     "mycelium": 12000
@@ -77,6 +105,5 @@
       "label": "Mycelium",
       "project_id": "mycelium"
     }
-  ],
-  "desktop_label": "Studio Desktop"
+  ]
 }
