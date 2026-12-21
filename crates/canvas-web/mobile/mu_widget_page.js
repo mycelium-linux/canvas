@@ -257,7 +257,7 @@
       var value = Number(m.value) || 0;
       var pct = Math.max(0, Math.min(100, value / max * 100));
       return '<div class="kpi"><div class="kpi-label">' + esc(m.label || '') + '</div>'
-        + '<div class="kpi-value">' + esc(m.value) + '<span style="font-size:12px;margin-left:3px">' + esc(spec.unit || '') + '</span></div>'
+        + '<div class="kpi-value">' + esc(m.value) + '</div>'
         + '<div class="kpi-track"><div class="kpi-fill ' + stateClass(m.state) + '" style="width:' + pct.toFixed(1) + '%"></div></div></div>';
     }).join('') + '</div>';
   }
