@@ -173,7 +173,7 @@ pub fn resolve_layout(
     let min_body_px = match profile.id {
         // 16px base * 1.6 = 25.6px body at 10 feet; floor just under.
         ScreenProfileId::Tv10foot => 24.0,
-        ScreenProfileId::DeskMultidisplay => 13.0,
+        ScreenProfileId::DeskMultidisplay | ScreenProfileId::Laptop => 13.0,
     };
     // Contrast/readability guard on type: never resolve body text
     // below the profile floor; compact on TV is still TV-readable.

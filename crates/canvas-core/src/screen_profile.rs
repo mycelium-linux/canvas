@@ -29,6 +29,12 @@ pub enum ScreenProfileId {
     Tv10foot,
     /// Studio desk: multiple displays, pointer/keyboard, dense grid.
     DeskMultidisplay,
+    /// Neo laptop: one display, pointer/keyboard, narrow grid. Explicit
+    /// override only for now: `resolve` still maps an unconfigured
+    /// single non-TV display to the desk profile, so no existing host
+    /// changes shape until it opts in with
+    /// `CANVAS_SCREEN_PROFILE=laptop`.
+    Laptop,
 }
 
 impl ScreenProfileId {
@@ -36,6 +42,7 @@ impl ScreenProfileId {
         match self {
             Self::Tv10foot => "tv-10foot",
             Self::DeskMultidisplay => "desk-multidisplay",
+            Self::Laptop => "laptop",
         }
     }
 
@@ -43,8 +50,9 @@ impl ScreenProfileId {
         match value.trim() {
             "tv-10foot" => Ok(Self::Tv10foot),
             "desk-multidisplay" => Ok(Self::DeskMultidisplay),
+            "laptop" => Ok(Self::Laptop),
             other => Err(format!(
-                "unknown screen profile {other:?}; expected tv-10foot or desk-multidisplay"
+                "unknown screen profile {other:?}; expected tv-10foot, desk-multidisplay or laptop"
             )),
         }
     }
@@ -122,10 +130,26 @@ impl ScreenProfile {
         }
     }
 
+    pub fn laptop() -> Self {
+        Self {
+            id: ScreenProfileId::Laptop,
+            input: InputKind::PointerKeyboard,
+            focal: FocalRule::SingleDisplay,
+            grid_columns: 3,
+            max_tiles_per_page: 9,
+            type_scale_milli: 1100,
+            tile_gap_px: 12,
+            page_margin_px: 16,
+            switcher_always_visible: false,
+            drag_enabled: true,
+        }
+    }
+
     pub fn for_id(id: ScreenProfileId) -> Self {
         match id {
             ScreenProfileId::Tv10foot => Self::tv_10foot(),
             ScreenProfileId::DeskMultidisplay => Self::desk_multidisplay(),
+            ScreenProfileId::Laptop => Self::laptop(),
         }
     }
 

@@ -249,6 +249,30 @@ pub fn chrome_spec(profile: ScreenProfile) -> ChromeSpec {
                 expansion_content: PILL_EXPANSION_CONTENT,
             },
         },
+        // Neo laptop: desk chrome, single-display anchor, narrower panel.
+        ScreenProfileId::Laptop => ChromeSpec {
+            profile: profile.id,
+            shows_desktop_name: true,
+            shows_status: true,
+            persistent_buttons: false,
+            switcher_on_demand: true,
+            name_is_click_target: true,
+            invocation: "hover, Ctrl+Space / Ctrl+Shift+P, or click the pill",
+            switcher_row_height_px: 36,
+            switcher_panel_width_milli: 360,
+            pill: PillSpec {
+                anchor: "top-centre",
+                collapsed_min_width_px: 180,
+                collapsed_height_px: 36,
+                top_inset_px: 12,
+                expanded_width_milli: 380,
+                expanded_height_milli: 640,
+                corner_radius_px: 18,
+                glass_opacity_milli: 580,
+                backdrop_blur_px: 20,
+                expansion_content: PILL_EXPANSION_CONTENT,
+            },
+        },
     }
 }
 
@@ -440,7 +464,7 @@ impl SwitchTransition {
         Self {
             duration_ms: match profile.id {
                 ScreenProfileId::Tv10foot => 450,
-                ScreenProfileId::DeskMultidisplay => 380,
+                ScreenProfileId::DeskMultidisplay | ScreenProfileId::Laptop => 380,
             },
             reduced_motion,
         }
