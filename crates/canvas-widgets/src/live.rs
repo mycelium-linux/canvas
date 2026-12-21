@@ -181,8 +181,8 @@ pub fn element_at_with_artwork<'a, Message: 'a>(
 ) -> Element<'a, Message> {
     // Freshness is carried by the value, so the body draws from a palette the
     // data state has already been applied to. `panel` is handed the true theme:
-    // the provenance badge, the state dot and the footer have to stay legible
-    // in exactly the states that drain everything else.
+    // the state footer and empty-state copy have to stay legible in exactly the
+    // states that drain everything else.
     let fresh = freshness(spec.data.state, visual);
     let palette = &fresh.values;
     let metrics = visual.metrics;
@@ -243,6 +243,7 @@ pub fn element_at_with_artwork<'a, Message: 'a>(
             playing,
             ..
         } => {
+            let palette = *palette;
             let advanced = if *playing {
                 (now.epoch_millis - observed_at_ms).max(0) as f64 / 1_000.0
             } else {
@@ -282,9 +283,9 @@ pub fn element_at_with_artwork<'a, Message: 'a>(
                 .as_deref()
                 .filter(|value| !value.is_empty())
                 .map_or_else(|| artist.clone(), |value| format!("{artist} · {value}"));
-            let state = if *playing { "PLAYING" } else { "PAUSED" };
+            let state = if *playing { "Playing" } else { "Paused" };
             let copy = column![
-                text(title).size(metrics.title).color(color(palette.text)),
+                text(title).size(metrics.large).color(color(palette.text)),
                 text(detail)
                     .size(metrics.small)
                     .color(color(palette.text_muted)),
@@ -293,7 +294,7 @@ pub fn element_at_with_artwork<'a, Message: 'a>(
                 time,
                 text(format!(
                     "{}  ·  {}",
-                    source.as_deref().unwrap_or("MEDIA"),
+                    source.as_deref().unwrap_or("Media"),
                     state
                 ))
                 .size(metrics.micro)
@@ -302,17 +303,47 @@ pub fn element_at_with_artwork<'a, Message: 'a>(
             .spacing(metrics.space_2)
             .width(Length::FillPortion(7));
             let art: Element<'a, Message> = if let Some(handle) = artwork {
-                image(handle)
-                    .content_fit(ContentFit::Cover)
-                    .width(Length::FillPortion(4))
-                    .height(Length::Fill)
-                    .into()
+                container(
+                    image(handle)
+                        .content_fit(ContentFit::Cover)
+                        .width(Length::Fill)
+                        .height(Length::Fill),
+                )
+                .width(Length::FillPortion(4))
+                .height(Length::Fill)
+                .clip(true)
+                .style(move |_| container::Style {
+                    border: iced::Border {
+                        radius: metrics.radius_md.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .into()
             } else {
-                container(text("♪").size(metrics.display).color(primary))
-                    .center(Length::Fill)
-                    .width(Length::FillPortion(4))
-                    .height(Length::Fill)
-                    .into()
+                let monogram = title
+                    .chars()
+                    .find(|character| character.is_alphanumeric())
+                    .unwrap_or('•')
+                    .to_uppercase()
+                    .collect::<String>();
+                container(
+                    text(monogram)
+                        .size(metrics.display)
+                        .color(with_alpha(color(palette.text_muted), 0.82)),
+                )
+                .center(Length::Fill)
+                .width(Length::FillPortion(4))
+                .height(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(with_alpha(color(palette.surface_muted), 0.5).into()),
+                    border: iced::Border {
+                        radius: metrics.radius_md.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .into()
             };
             panel(
                 spec,
@@ -1047,13 +1078,7 @@ pub fn element_at_with_artwork<'a, Message: 'a>(
         } => panel(
             spec,
             column![
-                row![
-                    text(title).size(metrics.body).color(color(palette.text)),
-                    space::horizontal(),
-                    text(unit.clone().unwrap_or_default())
-                        .size(metrics.small)
-                        .color(color(palette.text_muted)),
-                ],
+                primitive_header(title.clone(), unit.clone(), visual),
                 Canvas::new(HierarchyProgram {
                     style: *style,
                     nodes: nodes.clone(),
@@ -1066,7 +1091,7 @@ pub fn element_at_with_artwork<'a, Message: 'a>(
                 .width(Length::Fill)
                 .height(Length::Fill),
             ]
-            .spacing(metrics.space_2)
+            .spacing(metrics.space_3)
             .into(),
             visual,
         ),
@@ -1210,43 +1235,72 @@ pub fn element_at_with_artwork<'a, Message: 'a>(
             columns,
             rows,
         } => {
+            let palette = *palette;
+            let weights = (0..columns.len())
+                .map(|index| {
+                    let widest = rows
+                        .iter()
+                        .filter_map(|row| row.get(index))
+                        .map(|value| value.chars().count())
+                        .chain(std::iter::once(
+                            columns.get(index).map_or(0, |value| value.chars().count()),
+                        ))
+                        .max()
+                        .unwrap_or(4);
+                    widest.clamp(4, 24) as u16
+                })
+                .collect::<Vec<_>>();
+            let rule = |alpha: f32| -> Element<'a, Message> {
+                container(space())
+                    .width(Length::Fill)
+                    .height(Length::Fixed(1.0))
+                    .style(move |_| container::Style {
+                        background: Some(with_alpha(color(palette.border), alpha).into()),
+                        ..Default::default()
+                    })
+                    .into()
+            };
             let header = row(columns
                 .iter()
-                .map(|label| {
-                    text(label)
-                        .size(metrics.small)
+                .enumerate()
+                .map(|(index, label)| {
+                    text(label.clone())
+                        .size(metrics.micro)
                         .color(color(palette.text_muted))
-                        .width(Length::Fill)
+                        .width(Length::FillPortion(
+                            weights.get(index).copied().unwrap_or(1),
+                        ))
                         .into()
                 })
-                .collect::<Vec<Element<'_, Message>>>());
-            // The table contract is already bounded to 256 rows. Render that
-            // bounded dataset into a viewport instead of imposing a second,
-            // unrelated eight-row cap: tall tiles should reveal more data,
-            // while short tiles remain scrollable rather than lying about
-            // how much space is available.
-            let lines = rows.iter().fold(
-                column![header].spacing(metrics.space_2),
-                |column, values| {
-                    column.push(row(values
-                        .iter()
-                        .map(|value| {
-                            text(value)
-                                .size(metrics.small)
-                                .color(color(palette.text))
-                                .width(Length::Fill)
-                                .into()
-                        })
-                        .collect::<Vec<Element<'_, Message>>>()))
-                },
-            );
+                .collect::<Vec<Element<'_, Message>>>())
+            .spacing(metrics.space_2);
+            let mut lines = column![header, rule(0.46)].spacing(metrics.space_1);
+            for values in rows {
+                let cells = values
+                    .iter()
+                    .enumerate()
+                    .map(|(index, value)| {
+                        text(value.clone())
+                            .size(metrics.small)
+                            .color(color(palette.text))
+                            .width(Length::FillPortion(
+                                weights.get(index).copied().unwrap_or(1),
+                            ))
+                            .into()
+                    })
+                    .collect::<Vec<Element<'_, Message>>>();
+                lines = lines.push(
+                    container(row(cells).spacing(metrics.space_2)).padding([metrics.space_1, 0.0]),
+                );
+                lines = lines.push(rule(0.26));
+            }
             panel(
                 spec,
                 column![
-                    text(title).size(metrics.body).color(color(palette.text)),
+                    primitive_header(title.clone(), None, visual),
                     scrollable(lines).height(Length::Fill)
                 ]
-                .spacing(metrics.space_2)
+                .spacing(metrics.space_3)
                 .into(),
                 visual,
             )
@@ -1277,41 +1331,43 @@ pub fn element_at_with_artwork<'a, Message: 'a>(
                     row![
                         status_dot(status_color(entry.level, palette), 7.0),
                         text(&entry.timestamp)
-                            .size(metrics.small)
+                            .size(metrics.micro)
+                            .font(iced::Font::MONOSPACE)
                             .color(color(palette.text_muted)),
                         text(&entry.message)
                             .size(metrics.small)
                             .color(color(palette.text))
                     ]
-                    .spacing(metrics.space_2),
+                    .spacing(metrics.space_2)
+                    .align_y(iced::Alignment::Center),
                 )
             });
+            let mode = if *paused {
+                "Paused"
+            } else if *follow {
+                "Live tail"
+            } else {
+                "Held"
+            };
             panel(
                 spec,
                 column![
                     row![
-                        text(title).size(metrics.body).color(color(palette.text)),
+                        text(title).size(metrics.large).color(color(palette.text)),
                         space::horizontal(),
-                        text(if *paused {
-                            "PAUSED"
-                        } else if *follow {
-                            "FOLLOW"
-                        } else {
-                            "HOLD"
-                        })
-                        .size(metrics.micro)
-                        .color(color(if *paused {
+                        text(mode).size(metrics.small).color(color(if *paused {
                             palette.warning
                         } else {
                             palette.text_muted
                         })),
-                    ],
-                    query.as_ref().map(|value| text(format!("filter: {value}"))
+                    ]
+                    .align_y(iced::Alignment::Center),
+                    query.as_ref().map(|value| text(format!("Filter: {value}"))
                         .size(metrics.micro)
                         .color(color(palette.info))),
                     scrollable(lines).height(Length::Fill)
                 ]
-                .spacing(metrics.space_2)
+                .spacing(metrics.space_3)
                 .into(),
                 visual,
             )
@@ -1394,91 +1450,108 @@ pub fn element_at_with_artwork<'a, Message: 'a>(
         } => {
             let approval_text = color(palette.text);
             let approval_background = color(palette.background);
-            let approval_surface = with_alpha(color(palette.surface_muted), 0.8);
+            let approval_surface = with_alpha(color(palette.surface_muted), 0.56);
             let approval_border = color(palette.border);
             let approval_success = color(palette.success);
-            let approval_danger = color(palette.danger);
             let approval_radius = metrics.radius_sm;
-            let status_color_value = match status {
-                ApprovalStatus::Pending => palette.warning,
-                ApprovalStatus::Approved => palette.success,
-                ApprovalStatus::Denied | ApprovalStatus::Expired => palette.danger,
+            let (status_label, status_color_value) = match status {
+                ApprovalStatus::Pending => ("Pending review", palette.warning),
+                ApprovalStatus::Approved => ("Approved", palette.success),
+                ApprovalStatus::Denied => ("Denied", palette.danger),
+                ApprovalStatus::Expired => ("Expired", palette.danger),
             };
-            let scopes = scope
+            let capitalise = |value: &str, fallback: &str| {
+                let value = value.trim();
+                if value.is_empty() {
+                    return fallback.to_owned();
+                }
+                let mut chars = value.chars();
+                let first = chars
+                    .next()
+                    .map(|character| character.to_uppercase().collect::<String>())
+                    .unwrap_or_default();
+                format!("{first}{}", chars.as_str())
+            };
+            let approve_label = capitalise(approve_action, "Approve");
+            let deny_label = capitalise(deny_action, "Decline");
+            let scope_line = scope
                 .iter()
-                .map(|item| {
-                    container(text(item).size(metrics.micro).color(approval_text))
-                        .padding([3, 7])
-                        .style(move |_| container::Style {
-                            background: Some(approval_surface.into()),
-                            border: iced::Border {
-                                color: approval_border,
-                                width: 1.0,
-                                radius: approval_radius.into(),
-                            },
-                            ..Default::default()
-                        })
-                        .into()
-                })
-                .collect::<Vec<Element<'_, Message>>>();
-            panel(
-                spec,
-                column![
-                    row![
-                        text(title).size(metrics.body).color(color(palette.text)),
-                        space::horizontal(),
-                        text(format!("{status:?}").to_uppercase())
-                            .size(metrics.micro)
-                            .color(color(status_color_value))
-                    ],
-                    text(summary).size(metrics.small).color(color(palette.text)),
-                    row(scopes).spacing(metrics.space_1),
-                    row![
-                        text(format!("from {provenance}"))
-                            .size(metrics.micro)
-                            .color(color(palette.text_muted)),
-                        space::horizontal(),
-                        text(format!("expires {expires_at}"))
-                            .size(metrics.micro)
-                            .color(color(palette.text_muted))
-                    ],
-                    row![
-                        container(
-                            text(format!("Approve · {approve_action}"))
-                                .size(metrics.small)
-                                .color(approval_background)
-                        )
-                        .padding([7, 12])
-                        .style(move |_| container::Style {
-                            background: Some(approval_success.into()),
-                            border: iced::Border {
-                                radius: approval_radius.into(),
-                                ..Default::default()
-                            },
-                            ..Default::default()
-                        }),
-                        container(
-                            text(format!("Deny · {deny_action}"))
-                                .size(metrics.small)
-                                .color(approval_text)
-                        )
-                        .padding([7, 12])
-                        .style(move |_| container::Style {
-                            background: Some(with_alpha(approval_danger, 0.22).into()),
-                            border: iced::Border {
-                                color: approval_danger,
-                                width: 1.0,
-                                radius: approval_radius.into()
-                            },
-                            ..Default::default()
-                        })
-                    ]
-                    .spacing(metrics.space_2)
+                .map(|item| item.trim())
+                .filter(|item| !item.is_empty())
+                .collect::<Vec<_>>()
+                .join("  ·  ");
+            let mut metadata = Vec::new();
+            let provenance = provenance.trim();
+            if !provenance.is_empty() && !provenance.to_ascii_lowercase().contains("fixture") {
+                metadata.push(format!("Requested by {provenance}"));
+            }
+            let expires_at = expires_at.trim();
+            if !expires_at.is_empty()
+                && !expires_at.eq_ignore_ascii_case("none")
+                && !expires_at.eq_ignore_ascii_case("no expiry")
+                && !expires_at.eq_ignore_ascii_case("approval required")
+            {
+                metadata.push(format!("Expires {expires_at}"));
+            }
+            let mut content = column![
+                row![
+                    text(title).size(metrics.large).color(approval_text),
+                    space::horizontal(),
+                    status_dot(color(status_color_value), 8.0),
+                    text(status_label)
+                        .size(metrics.small)
+                        .color(color(status_color_value))
                 ]
                 .spacing(metrics.space_2)
-                .into(),
-                visual,
+                .align_y(iced::Alignment::Center),
+                text(summary).size(metrics.small).color(approval_text),
+            ]
+            .spacing(metrics.space_3);
+            if !scope_line.is_empty() {
+                content = content.push(
+                    text(scope_line)
+                        .size(metrics.micro)
+                        .color(color(palette.text_muted)),
+                );
+            }
+            if !metadata.is_empty() {
+                content = content.push(
+                    text(metadata.join("  ·  "))
+                        .size(metrics.micro)
+                        .color(color(palette.text_muted)),
+                );
+            }
+            let deny = container(text(deny_label).size(metrics.small).color(approval_text))
+                .padding([metrics.space_2, metrics.space_3])
+                .style(move |_| container::Style {
+                    background: Some(approval_surface.into()),
+                    border: iced::Border {
+                        color: approval_border,
+                        width: 1.0,
+                        radius: approval_radius.into(),
+                    },
+                    ..Default::default()
+                });
+            let approve = container(
+                text(approve_label)
+                    .size(metrics.small)
+                    .color(approval_background),
             )
+            .padding([metrics.space_2, metrics.space_3])
+            .style(move |_| container::Style {
+                background: Some(approval_success.into()),
+                border: iced::Border {
+                    radius: approval_radius.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            content = content.push(space().height(Length::Fill)).push(
+                row![space::horizontal(), deny, approve]
+                    .spacing(metrics.space_2)
+                    .align_y(iced::Alignment::Center),
+            );
+            panel(spec, content.into(), visual)
         }
         WidgetKind::CommandPalette {
             query,
@@ -1827,20 +1900,12 @@ pub fn element_at_with_artwork<'a, Message: 'a>(
                     let row_capacity = ((available / minimum_card_height).floor() as usize).max(1);
                     let shown = nodes.len().min(row_capacity * columns);
                     let mut cards = column![].spacing(metrics.space_2).height(Length::Fill);
-                    for (row_index, chunk) in nodes[..shown].chunks(columns).enumerate() {
+                    for chunk in nodes[..shown].chunks(columns) {
                         let mut card_row = row![]
                             .spacing(metrics.space_2)
                             .height(Length::FillPortion(1));
-                        for (column_index, node) in chunk.iter().enumerate() {
-                            let index = row_index * columns + column_index;
-                            let fill = with_alpha(
-                                color(if index % 2 == 0 {
-                                    palette.surface_muted
-                                } else {
-                                    palette.surface
-                                }),
-                                if index % 2 == 0 { 0.52 } else { 0.28 },
-                            );
+                        for node in chunk {
+                            let fill = with_alpha(color(palette.surface_muted), 0.34);
                             card_row = card_row.push(
                                 container(primitive_list_row(
                                     node.label.clone(),
@@ -1848,7 +1913,7 @@ pub fn element_at_with_artwork<'a, Message: 'a>(
                                     Some(status_color(node.state, &palette)),
                                     &visual,
                                 ))
-                                .padding([metrics.space_3, metrics.space_4])
+                                .padding([metrics.space_3, metrics.space_3])
                                 .width(Length::FillPortion(1))
                                 .height(Length::Fill)
                                 .align_y(iced::alignment::Vertical::Center)
@@ -1856,7 +1921,7 @@ pub fn element_at_with_artwork<'a, Message: 'a>(
                                     container::Style {
                                         background: Some(fill.into()),
                                         border: iced::Border {
-                                            color: with_alpha(color(palette.border), 0.42),
+                                            color: with_alpha(color(palette.border), 0.36),
                                             width: 1.0,
                                             radius: metrics.radius_sm.into(),
                                         },
@@ -3364,7 +3429,6 @@ pub(crate) fn panel<'a, Message: 'a>(
     // Resolved before the closure below: capturing `visual` would tie the style
     // to the theme's lifetime, and Color is Copy.
     let border = freshness(spec.data.state, visual).border;
-    let accent = data_state_color(spec.data.state, &visual.palette);
     let compact = spec.effective_chrome() == WidgetChrome::Frameless;
     let content: Element<'a, Message> = match spec.data.state {
         WidgetDataState::Loading
@@ -3383,64 +3447,35 @@ pub(crate) fn panel<'a, Message: 'a>(
     } else {
         metrics.space_2
     });
-    // The badge sits above the body and is drawn in every state, including
-    // Ready: a demo widget that has data is exactly the one that would
-    // otherwise pass for real.
-    if let Some(badge) = provenance_badge(spec, visual) {
-        layout = layout.push(badge);
-    }
     layout = layout.push(content);
     if !compact {
         if let Some(footer) = data_footer(spec, visual) {
             layout = layout.push(footer);
         }
     }
-    let rail = container(space())
+    // The panel is the card: a quiet raised surface and one hairline border.
+    // No decorative accent rail or provenance sticker competes with the data.
+    container(layout)
+        .padding(if compact {
+            metrics.space_2
+        } else {
+            metrics.space_4
+        })
         .width(Length::Fill)
-        .height(Length::Fixed(3.0))
+        .height(Length::Fill)
         .style(move |_| container::Style {
-            background: Some(
-                Color {
-                    a: if spec.data.state == WidgetDataState::Ready {
-                        0.78
-                    } else {
-                        1.0
-                    },
-                    ..accent
-                }
-                .into(),
-            ),
+            background: Some(with_alpha(surface, panel_opacity).into()),
             border: iced::Border {
-                radius: metrics.radius_sm.into(),
-                ..Default::default()
+                color: border,
+                width: 1.0,
+                radius: metrics.radius_lg.into(),
             },
+            // No shadow. The host draws a plane with its own shadow behind every
+            // widget surface, and a second concentric one at a near-identical
+            // radius is the single clearest signal that this is unfinished.
             ..Default::default()
-        });
-    container(column![rail, layout].spacing(if compact {
-        metrics.space_1
-    } else {
-        metrics.space_3
-    }))
-    .padding(if compact {
-        metrics.space_2
-    } else {
-        metrics.space_4
-    })
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .style(move |_| container::Style {
-        background: Some(with_alpha(surface, panel_opacity).into()),
-        border: iced::Border {
-            color: border,
-            width: 1.0,
-            radius: metrics.radius_lg.into(),
-        },
-        // No shadow. The host draws a plane with its own shadow behind every
-        // widget surface, and a second concentric one at a near-identical
-        // radius is the single clearest signal that this is unfinished.
-        ..Default::default()
-    })
-    .into()
+        })
+        .into()
 }
 
 /// How a data state marks the widget it belongs to.
@@ -3549,41 +3584,6 @@ fn channel_u8(channel: f32) -> u8 {
     (channel.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-/// A persistent mark on any widget whose values are not real.
-///
-/// Deliberately not a tooltip and not dismissible: someone walking past has to
-/// see it, and the whole point is that it survives the widget looking healthy.
-fn provenance_badge<'a, Message: 'a>(
-    spec: &'a WidgetSpec,
-    visual: &VisualTheme,
-) -> Option<Element<'a, Message>> {
-    let label = spec.data.provenance.badge()?;
-    let metrics = visual.metrics;
-    let accent = color(visual.palette.warning);
-    Some(
-        row![
-            space::horizontal(),
-            container(
-                text(label)
-                    .size(metrics.small)
-                    .color(color(visual.palette.background)),
-            )
-            .padding([2, 6])
-            .style(move |_| container::Style {
-                background: Some(accent.into()),
-                border: iced::Border {
-                    color: accent,
-                    width: 1.0,
-                    radius: metrics.radius_sm.into(),
-                },
-                ..Default::default()
-            }),
-        ]
-        .align_y(iced::alignment::Vertical::Center)
-        .into(),
-    )
-}
-
 fn data_state_content<'a, Message: 'a>(
     spec: &'a WidgetSpec,
     visual: &VisualTheme,
@@ -3623,6 +3623,8 @@ fn data_footer<'a, Message: 'a>(
     let metadata = [spec.data.source.as_deref(), spec.data.window.as_deref()]
         .into_iter()
         .flatten()
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !value.to_ascii_lowercase().contains("fixture"))
         .collect::<Vec<_>>()
         .join(FOOTER_SEPARATOR);
     let has_metadata = !metadata.is_empty();

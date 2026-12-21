@@ -162,7 +162,7 @@ public final class TvActivity extends Activity {
     private void showLibrary() {
         if (libraryScreen != null || libraryEndpoint.isEmpty()) return;
         try {
-            JSONObject palette = new JSONObject(nativeProjection(frame.getWidth(),frame.getHeight(),barHeight())).getJSONObject("palette");
+            JSONObject palette = sharedPalette(new JSONObject(nativeProjection(frame.getWidth(),frame.getHeight(),barHeight())));
             libraryReturnFocus = getCurrentFocus();
             libraryReturnFocusability = selector.getDescendantFocusability();
             if(cachedLibraryScreen==null)cachedLibraryScreen = new LibraryView(this,libraryEndpoint,palette,() -> closeLibrary());
@@ -968,7 +968,7 @@ public final class TvActivity extends Activity {
     // This replaces the video tile in-place; it is not an Android dialog/window.
     private void renderChannels(JSONArray channels, String surface) throws Exception {
         closeChannels();
-        JSONObject palette=new JSONObject(nativeProjection(frame.getWidth(),frame.getHeight(),barHeight())).getJSONObject("palette");
+        JSONObject palette=sharedPalette(new JSONObject(nativeProjection(frame.getWidth(),frame.getHeight(),barHeight())));
         int foreground=Color.parseColor(palette.getString("text")), muted=Color.parseColor(palette.getString("text_muted"));
         channelScreen=new LinearLayout(this); channelScreen.setOrientation(LinearLayout.VERTICAL);
         channelScreen.setBackgroundColor(Color.parseColor(palette.getString("background")));
@@ -1168,7 +1168,7 @@ public final class TvActivity extends Activity {
             geoMap=spec.optJSONObject("frame") != null && spec.getJSONObject("frame").optString("view").equals("geo_map");
             taskDeck=spec.optJSONObject("frame") != null && (spec.getJSONObject("frame").optString("view").equals("task_deck") || spec.getJSONObject("frame").optString("view").equals("geo_map"));
             setOrientation(VERTICAL);
-            setBackgroundColor(Color.parseColor(palette.getString("surface")));
+            setBackground(ShellChrome.panel(TvActivity.this, palette));
             int pad = Math.round(16 * getResources().getDisplayMetrics().density);
             setPadding(pad, pad, pad, pad);
             TextView title = new TextView(TvActivity.this);
@@ -1382,11 +1382,7 @@ public final class TvActivity extends Activity {
             setOrientation(VERTICAL); setPadding(dp(18), dp(14), dp(18), dp(14));
             normal = Color.parseColor(palette.getString("text_muted"));
             warning = Color.parseColor(palette.getString("warning"));
-            GradientDrawable shape = new GradientDrawable();
-            shape.setColor(Color.parseColor(palette.getString("surface")));
-            shape.setCornerRadius(dp(12));
-            shape.setStroke(dp(1), Color.parseColor(palette.getString("border")));
-            setBackground(shape);
+            setBackground(ShellChrome.panel(TvActivity.this, palette));
             heading = new TextView(TvActivity.this); heading.setTextSize(20);
             heading.setTextColor(Color.parseColor(palette.getString("text")));
             addView(heading, new LinearLayout.LayoutParams(-1, -2));
@@ -1702,7 +1698,7 @@ public final class TvActivity extends Activity {
         return false;
     }
     private void addMenuChoice(JSONObject item, JSONObject projection, String focusedTag) throws Exception {
-        JSONObject catalog=projection.getJSONObject("catalog"), palette=projection.getJSONObject("palette");
+        JSONObject catalog=projection.getJSONObject("catalog"), palette=sharedPalette(projection);
         String selected=catalog.getString("selected_project");
         JSONArray children=item.optJSONArray("children");
         final String project=item.optString("project_id"), section=item.optString("id");
@@ -1729,11 +1725,23 @@ public final class TvActivity extends Activity {
         bounds.setMargins(dp(4),0,0,0); selector.addView(button,bounds);
         if(tag.equals(focusedTag)) button.requestFocus();
     }
+    private static JSONObject sharedPalette(JSONObject projection) throws Exception {
+        JSONObject palette = new JSONObject(projection.getJSONObject("palette").toString());
+        JSONArray raised = projection.optJSONArray("surface_raised");
+        if (raised != null && raised.length() == 3) {
+            palette.put("panel_surface", String.format(java.util.Locale.ROOT, "#%02x%02x%02x",
+                raised.getInt(0), raised.getInt(1), raised.getInt(2)));
+        }
+        palette.put("panel_opacity", projection.optDouble("panel_opacity", 0.92));
+        palette.put("panel_radius", projection.optDouble("radius_lg", 8.0));
+        return palette;
+    }
+
     private void renderWorkspaceMenu(JSONObject projection) throws Exception {
         menuProjection=projection;
         menuFirstChildTag="";
         menuChildTags.clear();
-        JSONObject catalog=projection.getJSONObject("catalog"), palette=projection.getJSONObject("palette");
+        JSONObject catalog=projection.getJSONObject("catalog"), palette=sharedPalette(projection);
         JSONObject menu=menuDescriptor(); JSONArray configured=menu.getJSONArray("items"), items=new JSONArray();
         java.util.HashSet<String> listed=new java.util.HashSet<>();
         for(int i=0;i<configured.length();i++) {
@@ -1884,7 +1892,7 @@ public final class TvActivity extends Activity {
             if (raw.equals(lastProjection)) return;
             if(channelScreen!=null && !currentWorkspaceId.equals(channelScreenWorkspace)) closeChannels();
             workspaceMode = true;
-            JSONObject palette = projection.getJSONObject("palette");
+            JSONObject palette = sharedPalette(projection);
             JSONObject header = projection.optJSONObject("header");
             boolean hasHeader = header != null;
             workspaceHeader.setVisibility(hasHeader ? View.VISIBLE : View.GONE);
@@ -2067,7 +2075,7 @@ public final class TvActivity extends Activity {
                     }
                     widget.setTextSize(widget instanceof TextClock ? 28 : 18);
                     widget.setTextColor(Color.parseColor(palette.getString("text")));
-                    widget.setBackgroundColor(Color.parseColor(palette.getString("surface")));
+                    widget.setBackground(ShellChrome.panel(TvActivity.this, palette));
                     widget.setGravity(Gravity.CENTER);
                     widget.setPadding(20, 20, 20, 20);
                     frame.addView(widget, geometry); widgets.add(widget);

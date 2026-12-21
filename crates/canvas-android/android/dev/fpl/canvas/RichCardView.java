@@ -3,7 +3,6 @@ package dev.fpl.canvas;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.widget.LinearLayout;
@@ -24,11 +23,7 @@ final class RichCardView extends LinearLayout {
         setPadding(pad, pad, pad, pad);
         int foreground = Color.parseColor(palette.getString("text"));
         int muted = Color.parseColor(palette.getString("text_muted"));
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(Color.parseColor(palette.getString("surface")));
-        shape.setCornerRadius(dp(10));
-        shape.setStroke(dp(1), Color.parseColor(palette.getString("border")));
-        setBackground(shape);
+        setBackground(ShellChrome.panel(context, palette));
 
         heading = new TextView(context);
         heading.setText(spec.getString("title"));
