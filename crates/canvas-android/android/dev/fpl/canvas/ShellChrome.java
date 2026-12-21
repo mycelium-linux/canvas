@@ -1,7 +1,9 @@
 package dev.fpl.canvas;
 
+import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Drawable;
 import android.view.View;
 import android.widget.Button;
@@ -23,6 +25,22 @@ final class ShellChrome {
     private static native float[] nativeFrame(float width, float height, int state, boolean bar, boolean quiet);
     private static int color(JSONObject palette, String role) throws Exception {
         return Color.parseColor(palette.getString(role));
+    }
+    /** Shared VisualTheme raised surface and panel opacity, resolved in Rust. */
+    static int panelColor(JSONObject palette) throws Exception {
+        int base = color(palette, palette.optString("panel_surface", "surface"));
+        float opacity = (float) palette.optDouble("panel_opacity", 0.92);
+        int alpha = Math.round(Math.max(0.0f, Math.min(1.0f, opacity)) * 255f);
+        return Color.argb(alpha, Color.red(base), Color.green(base), Color.blue(base));
+    }
+    static GradientDrawable panel(Context context, JSONObject palette) throws Exception {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(panelColor(palette));
+        float density = context.getResources().getDisplayMetrics().density;
+        float radius = (float) palette.optDouble("panel_radius", 8.0);
+        shape.setCornerRadius(radius * density);
+        shape.setStroke(Math.max(1, Math.round(density)), color(palette, "border"));
+        return shape;
     }
     private static int ink(JSONObject palette, int state, boolean quiet) throws Exception {
         float[] frame = nativeFrame(1,1,state,false,quiet);

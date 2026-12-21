@@ -11,6 +11,7 @@ use ::canvas::display::{
     DisplayInfo, DisplayRegion, DisplayTarget, DisplayTopology, ResolvedDisplayTarget,
     cover_desk_crop, project_to_viewport,
 };
+use ::canvas::display_layout::{DisplayViewport, SurfaceDemand, ViewportState, plan_displays};
 use ::canvas::hud;
 use ::canvas::interaction::{
     HitRegion, InteractionConfig, InteractionEngine, InteractionIntent, LogicalPoint, LogicalRect,
@@ -25,13 +26,13 @@ use ::canvas::view::{
     VisualSourceKind, VisualSourceRef,
 };
 use ::canvas::workspace_store::{self, WorkspaceStore};
-use ::canvas_workspace::focus::{ProjectFocus, ProjectRef};
 use ::canvas::{
     AssetRef, Axis, Background, BackgroundFit, DataBinding, DataSource, GradientStop, InputPort,
     InputTarget, Layout, NodeContent, NormalizedRect, PatchOperation, Placement, SCHEMA_VERSION,
     Scene, SceneNode, SemanticInk, Surface, SurfaceChrome, SurfaceContent, SurfaceFit,
     SurfacePresentation, SurfaceTitleMode, ThemeRef, WorkspaceDocument, WorkspacePatch,
 };
+use ::canvas_workspace::focus::{ProjectFocus, ProjectRef};
 use base64::Engine as _;
 use canvas_core::display_watch::{DisplayWatch, WatchStatus};
 use canvas_core::global_hotkey::{GlobalHotkey, HotkeySpec};
@@ -105,8 +106,14 @@ struct TransientNotification {
     notification: Notification,
     shown_at: Instant,
 }
-const SURFACE_CONTROL_HIT_SIZE: f64 = 18.0;
-const SURFACE_CONTROL_INSET: f64 = 4.0;
+const SURFACE_CONTROL_HIT_SIZE: f64 = 22.0;
+const SURFACE_CONTROL_INSET: f64 = 12.0;
+
+struct ButtonResolution {
+    label: String,
+    detail: Option<String>,
+    enabled: bool,
+}
 // Generous on purpose: an edge you have to hit exactly is an edge people give
 // up on. The visual border stays thin; only the target grew.
 const SURFACE_RESIZE_HANDLE_SIZE: f64 = 14.0;
@@ -133,6 +140,8 @@ const FOCUSED_HELP_KEYS: &str = "?";
 /// keep the borderless fullscreen desktop; every other launch gets a normal
 /// decorated window that the compositor maximizes.
 const KIOSK_ENV: &str = "CANVAS_KIOSK";
+/// Opt-in native host title bars; the in-app shell bar/dock is the chrome by default.
+const NATIVE_CHROME_ENV: &str = "CANVAS_NATIVE_CHROME";
 /// Two presses of the desktop background inside this window count as a zoom
 /// gesture on the host window (native title-bar double-click semantics).
 const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(400);
@@ -516,7 +525,13 @@ struct Detached<'a> {
 }
 
 impl<'a> Detached<'a> {
-    fn new(content: impl Into<Element<'a, Message>>, x: f64, y: f64, width: f64, height: f64) -> Self {
+    fn new(
+        content: impl Into<Element<'a, Message>>,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    ) -> Self {
         Self {
             content: content.into(),
             x: x as f32,
@@ -1182,6 +1197,24 @@ impl<Message> canvas::Program<Message> for FocusAccent {
     }
 }
 
+/// The bounding rectangle of a set of display rectangles. Empty for no frames.
+fn occupied_frame_of(frames: impl IntoIterator<Item = Rect>) -> Option<Rect> {
+    let mut iter = frames.into_iter();
+    let first = iter.next()?;
+    Some(iter.fold(first, |acc, frame| {
+        Rect {
+            x: acc.x.min(frame.x),
+            y: acc.y.min(frame.y),
+            width: (acc.x + acc.width as i32)
+                .max(frame.x + frame.width as i32)
+                .saturating_sub(acc.x.min(frame.x)) as u32,
+            height: (acc.y + acc.height as i32)
+                .max(frame.y + frame.height as i32)
+                .saturating_sub(acc.y.min(frame.y)) as u32,
+        }
+    }))
+}
+
 struct App {
     catalog: Catalog,
     /// How a terminal behaves in this Spore: cursor blink, and what a bell does.
@@ -1257,6 +1290,10 @@ struct App {
     window_cycle_workspace: Option<String>,
     dock_pins: ::canvas::shell_dock::Pins,
     dock_apps: Vec<::canvas::shell_launcher::Entry>,
+    /// Launchable Soil Spore apps, with their package-owned SVG marks.
+    dock_spores: Vec<::canvas::shell_launcher::Entry>,
+    spore_mark_icons: BTreeMap<String, iced::widget::svg::Handle>,
+    spore_badges: BTreeMap<String, (String, [u8; 3])>,
     dock_icons: BTreeMap<String, iced::widget::image::Handle>,
     dock_icon_failures: BTreeSet<String>,
     dock_icon_worker: Option<
@@ -1382,6 +1419,7 @@ struct App {
     primary_pointer_down: bool,
     desktop_press: Option<(Instant, LogicalPoint)>,
     kiosk: bool,
+    native_chrome: bool,
     minimized_surfaces: BTreeSet<String>,
     /// Reader threads hand terminal output here; a subscription turns it into
     /// messages, so a program's output wakes the app instead of being polled for.
@@ -1437,6 +1475,7 @@ impl App {
         frame: Rect,
         workspace_store_path: PathBuf,
         kiosk: bool,
+        native_chrome: bool,
     ) -> Result<Self, String> {
         let base_catalog = Catalog::bundled().expect("bundled project catalog must remain valid");
         // An unusable store must not boot the wall blank in silence
@@ -1529,33 +1568,46 @@ impl App {
         let displays = display_watch.displays().to_vec();
         let display_frames = displays.iter().map(|display| display.frame).collect();
         let display_ids: Vec<String> = displays.iter().map(|d| d.id.clone()).collect();
-        let desktop_frame = match DisplayTopology::new(displays.clone())
+        let selected_display_ids = match DisplayTopology::new(displays.clone())
             .and_then(|topology| topology.resolve(&saved_target))
         {
             Ok(resolved) => {
                 if let Err(error) = saved_policy.validate(&display_ids) {
                     shortcut_errors.push(format!("Display policy rejected: {error}"));
                 }
-                resolved.frame
+                resolved.display_ids
             }
             Err(error) => {
                 shortcut_errors.push(format!("Display target unresolved: {error}"));
                 DisplayTopology::new(displays.clone())
-                    .and_then(|topology| topology.resolve(&DisplayTarget::All))
-                    .map(|resolved| resolved.frame)
-                    .unwrap_or(frame)
+                    .and_then(|topology| topology.resolve(&DisplayTarget::Primary))
+                    .map(|resolved| resolved.display_ids)
+                    .unwrap_or_else(|_| {
+                        displays
+                            .iter()
+                            .find(|display| display.frame == frame)
+                            .map(|display| vec![display.id.clone()])
+                            .unwrap_or_default()
+                    })
             }
         };
-        let selected_display_ids = match DisplayTopology::new(displays.clone())
-            .and_then(|topology| topology.resolve(&saved_target))
-        {
-            Ok(resolved) => resolved.display_ids,
-            Err(_) => displays
+        // The shared frame is the union of the host windows' usable frames,
+        // not the union of the full display frames. Windows open in the usable
+        // area (below the macOS menu bar), so normalized layout coordinates and
+        // projection share one origin with the windows they draw into.
+        let desktop_frame = occupied_frame_of(
+            selected_display_ids
                 .iter()
-                .find(|display| display.frame == frame)
-                .map(|display| vec![display.id.clone()])
-                .unwrap_or_default(),
-        };
+                .filter_map(|id| displays.iter().find(|display| display.id == *id))
+                .map(|display| {
+                    if kiosk {
+                        display.frame
+                    } else {
+                        display.usable_frame()
+                    }
+                }),
+        )
+        .unwrap_or(frame);
         #[cfg(feature = "lua-scenes")]
         let (stream_inbox, stream_socket) = if cfg!(test) {
             (::canvas::stream_binding::StreamInbox::default(), None)
@@ -1804,6 +1856,9 @@ impl App {
             window_cycle_workspace: None,
             dock_pins: ::canvas::shell_dock::Pins::load().map_err(|e| format!("Dock pins: {e}"))?,
             dock_apps: ::canvas::shell_launcher::applications(),
+            dock_spores: Vec::new(),
+            spore_mark_icons: BTreeMap::new(),
+            spore_badges: BTreeMap::new(),
             dock_icons: BTreeMap::new(),
             dock_icon_failures: BTreeSet::new(),
             dock_icon_worker: None,
@@ -1913,6 +1968,7 @@ impl App {
             primary_pointer_down: false,
             desktop_press: None,
             kiosk,
+            native_chrome,
             minimized_surfaces: BTreeSet::new(),
             terminal_chunks: terminal_sender,
             maximized_surfaces: BTreeSet::new(),
@@ -1944,11 +2000,13 @@ impl App {
             #[cfg(unix)]
             workspace_mirror: ::canvas::workspace_mirror::Publisher::new(),
         };
+        app.interaction = app.shell_interaction_engine();
         app.publish_web_themes();
         app.publish_active_project();
         app.publish_wanted_video();
         app.ensure_scene_decoded();
         app.cache_dock_icons();
+        app.refresh_dock_spores();
         #[cfg(feature = "lua-scenes")]
         app.refresh_desktop_bar(true);
         app.reset_background_animation();
@@ -2047,25 +2105,196 @@ impl App {
     /// Each display window is a viewport into this rectangle, so making it the
     /// selected displays rather than the whole desktop is what causes a layout
     /// to fill one monitor instead of showing a slice of a wider arrangement.
-    fn occupied_frame(&self) -> Rect {
-        let frames = self.selected_display_frames();
-        let Some((first, rest)) = frames.split_first() else {
-            return self.frame;
+    /// Retile the active Canvas layout so each surface is wholly on one
+    /// selected display, using `display_layout::plan_displays`.
+    ///
+    /// Returns `(surfaces, displays_used, undersized, changed)`. A workspace
+    /// without a Canvas layout only updates the shared frame; the display plan
+    /// is for the free-form placements Canvas actually draws.
+    fn tile_across_displays(&mut self) -> Result<(usize, usize, usize, bool), String> {
+        let selected: Vec<DisplayInfo> = if self.selected_display_ids.is_empty() {
+            self.displays.clone()
+        } else {
+            self.selected_display_ids
+                .iter()
+                .filter_map(|id| {
+                    self.displays
+                        .iter()
+                        .find(|display| display.id == *id)
+                        .cloned()
+                })
+                .collect()
         };
-        rest.iter().fold(*first, |acc, frame| {
-            let x = acc.x.min(frame.x);
-            let y = acc.y.min(frame.y);
-            Rect {
-                x,
-                y,
-                width: (acc.x + acc.width as i32)
-                    .max(frame.x + frame.width as i32)
-                    .saturating_sub(x) as u32,
-                height: (acc.y + acc.height as i32)
-                    .max(frame.y + frame.height as i32)
-                    .saturating_sub(y) as u32,
+        if selected.is_empty() {
+            return Err("no connected display is available to tile across".into());
+        }
+        let base_frame = occupied_frame_of(selected.iter().map(|display| {
+            if self.kiosk {
+                display.frame
+            } else {
+                display.usable_frame()
             }
-        })
+        }))
+        .ok_or_else(|| "selected displays have no usable area".to_string())?;
+        let shell_top = self.shell_bar_height_for(base_frame);
+        let padding = u32::from(self.document.chrome.canvas_padding);
+        let gap = self.document.chrome.surface_gap;
+        let metrics = self.presented_visual_theme().metrics;
+        let mut viewports = Vec::new();
+        for display in &selected {
+            let usable = if self.kiosk {
+                display.frame
+            } else {
+                display.usable_frame()
+            };
+            let dock = self.shell_dock_height_for(display.frame);
+            let left = usable
+                .x
+                .saturating_add(i32::try_from(padding).unwrap_or(i32::MAX));
+            let top = usable.y.saturating_add(
+                i32::try_from(shell_top.saturating_add(padding)).unwrap_or(i32::MAX),
+            );
+            let right = usable
+                .x
+                .saturating_add(i32::try_from(usable.width).unwrap_or(i32::MAX))
+                .saturating_sub(i32::try_from(padding).unwrap_or(i32::MAX));
+            let bottom = usable
+                .y
+                .saturating_add(i32::try_from(usable.height).unwrap_or(i32::MAX))
+                .saturating_sub(i32::try_from(dock.saturating_add(padding)).unwrap_or(i32::MAX));
+            if right <= left || bottom <= top {
+                continue;
+            }
+            viewports.push(DisplayViewport {
+                id: display.id.clone(),
+                frame: display.frame,
+                work_area: Rect {
+                    x: left,
+                    y: top,
+                    width: (right - left) as u32,
+                    height: (bottom - top) as u32,
+                },
+                scale_factor: if self.scale_factor > 0.0 {
+                    self.scale_factor
+                } else {
+                    1.0
+                },
+                state: if self.kiosk {
+                    ViewportState::Fullscreen
+                } else {
+                    ViewportState::Active
+                },
+            });
+        }
+        if viewports.is_empty() {
+            return Err("no selected display has room for tiled surfaces".into());
+        }
+        let placements = match self.document.active_layout() {
+            Layout::Canvas { placements } if !placements.is_empty() => placements.clone(),
+            _ => {
+                let changed = self.frame != base_frame;
+                if changed {
+                    self.start_transition();
+                    self.frame = base_frame;
+                    self.bump();
+                }
+                return Ok((0, selected.len(), 0, changed));
+            }
+        };
+        let demands: Vec<SurfaceDemand> = placements
+            .iter()
+            .filter(|placement| {
+                self.document
+                    .surfaces
+                    .iter()
+                    .any(|surface| surface.id == placement.surface_id)
+            })
+            .map(|placement| {
+                let mut demand = SurfaceDemand::new(placement.surface_id.clone());
+                if let Some(bounds) =
+                    self.surface_screen_bounds_for_target(&placement.surface_id, placement.bounds)
+                {
+                    demand = demand.with_natural(bounds.width as f64, bounds.height as f64);
+                }
+                if let Some(Surface {
+                    content: SurfaceContent::Widget { spec },
+                    ..
+                }) = self
+                    .document
+                    .surfaces
+                    .iter()
+                    .find(|surface| surface.id == placement.surface_id)
+                {
+                    let hint = canvas_widgets::size_hint(&spec.kind, &metrics);
+                    demand = demand.with_minimum(hint.min_width as f64, hint.min_height as f64);
+                }
+                demand
+            })
+            .collect();
+        if demands.is_empty() {
+            return Err("this workspace has no surfaces to tile".into());
+        }
+        let plan = plan_displays(&viewports, &demands, u32::from(gap));
+        let mut bounds_by_id = BTreeMap::new();
+        let mut undersized = BTreeSet::new();
+        for tile in &plan.tiles {
+            if tile.below_minimum {
+                undersized.insert(tile.surface_id.clone());
+            }
+            if !demands.iter().any(|demand| demand.id == tile.surface_id) {
+                continue;
+            }
+            let local = LogicalRect {
+                x: f64::from(tile.frame.x - base_frame.x),
+                y: f64::from(tile.frame.y - base_frame.y),
+                width: f64::from(tile.frame.width),
+                height: f64::from(tile.frame.height),
+            };
+            let bounds = normalize_visible_surface_bounds_with_shell_insets(
+                local,
+                base_frame,
+                self.document.chrome,
+                shell_top,
+                self.shell_dock_height_for(base_frame),
+            );
+            bounds_by_id.insert(tile.surface_id.clone(), bounds);
+        }
+        let next_placements = placements
+            .iter()
+            .map(|placement| Placement {
+                surface_id: placement.surface_id.clone(),
+                bounds: bounds_by_id
+                    .get(&placement.surface_id)
+                    .copied()
+                    .unwrap_or(placement.bounds),
+                layer: placement.layer,
+            })
+            .collect::<Vec<_>>();
+        let layout = Layout::Canvas {
+            placements: next_placements,
+        };
+        let changed = self.frame != base_frame || self.document.active_layout() != &layout;
+        if changed {
+            self.start_transition();
+            self.frame = base_frame;
+            *self.document.active_layout_mut() = layout;
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.interaction = interaction_engine_with_shell_insets(
+                self.frame,
+                self.document.chrome,
+                self.window_chrome().titlebar_height,
+                shell_top,
+                self.shell_dock_height_for(base_frame),
+            );
+            self.bump();
+        }
+        let displays_used = plan
+            .displays
+            .iter()
+            .filter(|id| plan.tiles.iter().any(|tile| &tile.display_id == *id))
+            .count()
+            .max(1);
+        Ok((demands.len(), displays_used, undersized.len(), changed))
     }
 
     /// Remaps the layout onto the displays Canvas is on, right now.
@@ -2073,21 +2302,32 @@ impl App {
     /// This is the manual escape hatch for a view that declares `fixed`, and a
     /// no-op for one already filling its displays.
     fn fit_layout_to_displays(&mut self) {
-        let target = self.occupied_frame();
-        if target == self.frame {
-            self.status = "Layout already fits the current displays.".into();
-            return;
+        match self.tile_across_displays() {
+            Ok((surfaces, displays, undersized, changed)) => {
+                if !changed {
+                    self.status = "Layout already fits the current displays.".into();
+                    return;
+                }
+                if surfaces == 0 {
+                    self.status = format!(
+                        "Fitted layout to {}x{} across {} display(s).",
+                        self.frame.width, self.frame.height, displays
+                    );
+                } else {
+                    let note = if undersized == 0 {
+                        String::new()
+                    } else {
+                        format!(" {undersized} below readable minimum.")
+                    };
+                    self.status =
+                        format!("Tiled {surfaces} surface(s) across {displays} display(s).{note}");
+                }
+                self.emit_event("layout_tiled_across_displays".to_owned());
+            }
+            Err(error) => {
+                self.status = format!("Layout could not be tiled across displays: {error}");
+            }
         }
-        self.start_transition();
-        self.frame = target;
-        self.bump();
-        self.status = format!(
-            "Fitted layout to {}x{} across {} display(s).",
-            target.width,
-            target.height,
-            self.selected_display_ids.len().max(1)
-        );
-        self.emit_event("layout_fitted".to_owned());
     }
 
     /// Snaps the layout back to the active view's saved arrangement, or
@@ -2138,7 +2378,14 @@ impl App {
         let Layout::Canvas { placements } = self.document.active_layout() else {
             return false;
         };
-        let page_size = placements.len().max(1);
+        // The resident catalog keeps at most one 24-specimen page placed; a
+        // legacy save that fanned all fixtures into one layout is treated as
+        // a 24-item page rather than one enormous overlap.
+        let page_size = if self.document.surfaces.len() > 24 {
+            24
+        } else {
+            placements.len().max(1)
+        };
         let page_count = self.document.surfaces.len().div_ceil(page_size);
         if page_count <= 1 {
             return true;
@@ -2160,7 +2407,7 @@ impl App {
             .iter()
             .map(|surface| surface.id.clone())
             .collect::<Vec<_>>();
-        let columns = if ids.len() <= 2 { ids.len() as u32 } else { 3 };
+        let columns = ids.len().clamp(1, 6) as u32;
         self.start_transition();
         *self.document.active_layout_mut() = Layout::Canvas {
             placements: ::canvas::compose::grid(&ids, 1, columns),
@@ -2547,9 +2794,9 @@ impl App {
             }
             Message::ShellDockReply(result) => {
                 self.status = match result {
-                    Ok(Receipt::ShellActivated { .. }) => {
-                        "Native application opened; capture remains separate.".into()
-                    }
+                    Ok(Receipt::ShellActivated { .. })
+                    | Ok(Receipt::SurfaceOpened { .. })
+                    | Ok(Receipt::DocumentApplied { .. }) => "Dock action completed.".into(),
                     Ok(_) => "Unexpected dock action receipt".into(),
                     Err(error) => format!("Dock action failed: {error}"),
                 };
@@ -2907,11 +3154,7 @@ impl App {
                 }
                 if metrics_changed {
                     if self.interaction.captured_pointer().is_none() {
-                        self.interaction = interaction_engine(
-                            self.frame,
-                            self.document.chrome,
-                            self.window_chrome().titlebar_height,
-                        );
+                        self.interaction = self.shell_interaction_engine();
                     }
                     self.replan_rasters();
                     #[cfg(feature = "lua-scenes")]
@@ -2931,10 +3174,7 @@ impl App {
                 self.bump();
                 Task::none()
             }
-            Message::ContextMenuPick {
-                surface_id,
-                action,
-            } => {
+            Message::ContextMenuPick { surface_id, action } => {
                 self.context_menu = None;
                 self.apply_window_action(&surface_id, action);
                 self.bump();
@@ -4046,7 +4286,11 @@ impl App {
             .collect::<Vec<Task<Message>>>();
         self.windows.clear();
         for frame in frames {
-            let (window, open) = iced::window::open(canvas_window_settings(frame, self.kiosk));
+            let (window, open) = iced::window::open(canvas_window_settings(
+                frame,
+                self.kiosk,
+                self.native_chrome,
+            ));
             self.windows.insert(window, frame);
             tasks.push(open.map(Message::WindowReady));
         }
@@ -4082,12 +4326,8 @@ impl App {
     ) -> Result<(ResolvedDisplayTarget, Task<Message>), Failure> {
         let topology = DisplayTopology::new(self.displays.clone()).map_err(Failure::platform)?;
         let resolved = topology.resolve(target).map_err(Failure::invalid)?;
-        let frames = resolved
-            .display_ids
-            .iter()
-            .filter_map(|id| topology.get(id).map(|display| display.frame))
-            .collect::<Vec<_>>();
         self.selected_display_ids = resolved.display_ids.clone();
+        let frames = self.selected_display_frames();
         // Persist the resolved display policy so it survives restart.
         self.workspaces
             .set_display_policy(workspace_store::DisplayPolicy {
@@ -4100,7 +4340,7 @@ impl App {
         // it. Without this the frame stays the full desktop and selecting one
         // display shows a slice of a wider arrangement rather than fitting it.
         if self.layout_policy == ::canvas::view::LayoutPolicy::Reflow {
-            self.frame = resolved.frame;
+            self.frame = occupied_frame_of(frames.iter().copied()).unwrap_or(resolved.frame);
         }
         self.bump();
         self.status = format!(
@@ -4141,7 +4381,8 @@ impl App {
         self.display_frames = self.displays.iter().map(|display| display.frame).collect();
         // Keep the displays the operator had selected where they survived the
         // change; a selection that is entirely gone — including the startup case
-        // where there were none — falls back to the whole desktop.
+        // where there were none — falls back to the primary display, never to a
+        // desktop stretched across every monitor.
         let surviving = self
             .selected_display_ids
             .iter()
@@ -4149,7 +4390,7 @@ impl App {
             .cloned()
             .collect::<Vec<_>>();
         let target = if surviving.is_empty() {
-            DisplayTarget::All
+            DisplayTarget::Primary
         } else {
             DisplayTarget::Exact {
                 display_ids: surviving,
@@ -4973,13 +5214,22 @@ impl App {
         );
         let target = launcher.targets[launcher.target].clone();
         let generation = launcher.generation;
+        let local_immediate = target.mycelium_peer.is_none();
+        if local_immediate {
+            let catalog = self.launcher_catalog();
+            launcher.accept(generation, Ok(catalog), now_unix_ms());
+        }
         self.project_switcher = Some(launcher);
         self.status = "Launcher · type to search, Tab target, Enter open.".into();
         self.desktop_focused = true;
         self.refresh_launcher_scene();
         self.bump();
         self.emit_event(format!("project_switcher {}", "shown"));
-        launcher_task(target, Command::ShellCatalog, generation, false)
+        if local_immediate {
+            Task::none()
+        } else {
+            launcher_task(target, Command::ShellCatalog, generation, false)
+        }
     }
 
     fn activate_launcher_choice(&mut self) -> Task<Message> {
@@ -5016,22 +5266,56 @@ impl App {
             .unwrap_or_else(Task::none)
     }
 
+    /// The smallest live host window is the safe reference for a shared overlay.
+    fn overlay_reference_viewport(&self) -> [f32; 2] {
+        let mut frames = self.windows.values().copied().collect::<Vec<_>>();
+        if frames.is_empty() {
+            frames.push(self.frame);
+        }
+        let width = frames
+            .iter()
+            .map(|frame| frame.width)
+            .min()
+            .unwrap_or(self.frame.width)
+            .max(1) as f32;
+        let height = frames
+            .iter()
+            .map(|frame| frame.height)
+            .min()
+            .unwrap_or(self.frame.height)
+            .max(1) as f32;
+        [width, height]
+    }
+
     fn refresh_launcher_scene(&mut self) {
         #[cfg(feature = "lua-scenes")]
         {
             let visual = self.presented_visual_theme();
             let accent = self.effective_theme(&self.document).accent();
-            let theme = ::canvas::lua_module::ModuleThemeTokens::from_visual(&visual, accent);
+            let mut theme = ::canvas::lua_module::ModuleThemeTokens::from_visual(&visual, accent);
             let canvas_surface_ids = ::canvas::shell_launcher::dock_surfaces(&self.document)
                 .map(|s| s.id.clone())
                 .collect();
+            let reference = self.overlay_reference_viewport();
+            let chrome_visible = self.shell_chrome_visible(self.frame);
+            let shell_top = if chrome_visible {
+                ::canvas::DESKTOP_BAR_HEIGHT as f32
+            } else {
+                0.0
+            };
+            let shell_bottom = if chrome_visible {
+                ::canvas::shell_geometry::DOCK_HEIGHT + ::canvas::shell_geometry::DOCK_BOTTOM_MARGIN
+            } else {
+                0.0
+            };
             if let Some(launcher) = self.project_switcher.as_mut() {
                 launcher.canvas_surface_ids = Some(canvas_surface_ids);
-                launcher.viewport = ::canvas::shell_geometry::sheet_size(
-                    launcher.window_cycle,
-                    launcher.matches().len(),
-                    [self.frame.width as f32, self.frame.height as f32],
-                );
+                launcher.viewport = if launcher.window_cycle {
+                    ::canvas::shell_geometry::sheet_size(true, launcher.matches().len(), reference)
+                } else {
+                    ::canvas::shell_geometry::launcher_size(reference, shell_top, shell_bottom)
+                };
+                theme.viewport = launcher.viewport;
                 if let Err(error) = launcher.render(theme, now_unix_ms()) {
                     eprintln!("Canvas launcher presentation: {error}");
                     launcher.status = format!("Launcher Lua error: {error}");
@@ -5081,8 +5365,10 @@ impl App {
         let theme = ModuleThemeTokens::from_visual(&visual, accent);
         let artifact = ::canvas::shell_presentation::DESKTOP_BAR;
         let widths = self.shell_widths();
+        let loader = ::canvas::chrome_regions::Loader::installed();
+        let mut refused = None;
         for width in &widths {
-            let values = BTreeMap::from([
+            let mut values = BTreeMap::from([
                 ("width".into(), Value::Number(f64::from(*width))),
                 (
                     "height".into(),
@@ -5090,29 +5376,26 @@ impl App {
                 ),
                 (
                     "padding".into(),
-                    Value::Number(f64::from(fpl_gfx::chrome::BAR_PADDING)),
+                    Value::Number(f64::from(shell_chrome_padding(&visual))),
                 ),
                 (
                     "labelsize".into(),
-                    Value::Number(f64::from(fpl_gfx::chrome::BAR_TEXT_SIZE)),
+                    Value::Number(f64::from(shell_chrome_text_size(&visual))),
+                ),
+                (
+                    "desktop".into(),
+                    Value::Text(desktop_bar_identity().to_string()),
                 ),
                 (
                     "workspace".into(),
                     Value::Text(
-                        workspace_identity_name(&self.catalog, &self.document.project_id)
-                            .chars()
-                            .take(24)
-                            .collect::<String>(),
-                    ),
-                ),
-                (
-                    "page".into(),
-                    Value::Text(
-                        self.document
-                            .active_page_name()
-                            .chars()
-                            .take(20)
-                            .collect::<String>(),
+                        desktop_project_display(workspace_identity_name(
+                            &self.catalog,
+                            &self.document.project_id,
+                        ))
+                        .chars()
+                        .take(24)
+                        .collect::<String>(),
                     ),
                 ),
                 (
@@ -5133,6 +5416,10 @@ impl App {
                 ),
                 ("create".into(), Value::Boolean(creator)),
             ]);
+            let page = self.desktop_page_indicator();
+            if !page.is_empty() {
+                values.insert("page".into(), Value::Text(page));
+            }
             let snapshot = ModuleInputSnapshot {
                 revision: 1,
                 now_ms: (now_unix_ms() / 1000 * 1000).max(1),
@@ -5140,16 +5427,56 @@ impl App {
             };
             let presentation = self.desktop_bar.entry(*width).or_default();
             let result = if poll_files {
-                presentation.refresh_files(artifact, snapshot, theme.clone())
+                ::canvas::chrome_regions::present_files(
+                    presentation,
+                    &loader,
+                    ::canvas::chrome_regions::TOP_BAR,
+                    artifact,
+                    snapshot,
+                    theme.clone(),
+                )
+                .map(|presented| {
+                    if let Some(why) = presented.refused {
+                        refused = Some(why);
+                    }
+                    presented.changed
+                })
             } else {
-                presentation.refresh_current(artifact, snapshot, theme.clone())
+                presentation
+                    .refresh_current(artifact, snapshot, theme.clone())
+                    .map(|_| false)
             };
             if let Err(error) = result {
                 self.status = format!("Desktop bar Lua error (last good retained): {error}");
             }
         }
+        if let Some(why) = refused {
+            self.status = format!("Desktop bar: built-in kept, {why}");
+        }
         self.desktop_bar.retain(|width, _| widths.contains(width));
         self.refresh_desktop_dock(poll_files);
+    }
+
+    /// The page readout the APK/FireTV top bar uses: Overview is page 1 of
+    /// `pages + 1`, and named pages show their own label without inventing a
+    /// different numbering scheme on the desk.
+    fn desktop_page_indicator(&self) -> String {
+        if self.document.pages.is_empty() {
+            return String::new();
+        }
+        let active = self.document.active_page_index();
+        let count = self.document.pages.len() + 1;
+        let name = if active == 0 {
+            "Overview"
+        } else {
+            self.document.active_page_name()
+        };
+        format!(
+            "  {}  ·  {} / {}",
+            name.chars().take(32).collect::<String>(),
+            active + 1,
+            count
+        )
     }
 
     #[cfg(feature = "lua-scenes")]
@@ -5158,42 +5485,35 @@ impl App {
             ModuleInputSnapshot, ModuleInputValue as Value, ModuleThemeTokens,
         };
         let entries = self.dock_entries();
-        let mut base = BTreeMap::from([
+        let active = entries
+            .iter()
+            .position(|entry| {
+                !self.desktop_focused
+                    && entry
+                        .id
+                        .strip_prefix("surface:")
+                        .is_some_and(|id| self.document.focused_surface_id.as_deref() == Some(id))
+            })
+            .map_or(-1.0, |index| index as f64);
+        let base = BTreeMap::from([
             (
                 "height".into(),
                 Value::Number(f64::from(::canvas::shell_geometry::DOCK_HEIGHT)),
             ),
             ("count".into(), Value::Number(entries.len() as f64)),
+            (
+                "spores".into(),
+                Value::Number(self.dock_spores.len().min(entries.len()) as f64),
+            ),
+            ("active".into(), Value::Number(active)),
         ]);
-        for (n, entry) in entries.iter().take(6).enumerate() {
-            let key = format!("item{n}");
-            let surface_id = entry.id.strip_prefix("surface:");
-            base.insert(format!("{key}-id"), Value::Text(entry.id.clone()));
-            base.insert(
-                format!("{key}-title"),
-                Value::Text(entry.title.chars().take(16).collect()),
-            );
-            base.insert(
-                format!("{key}-focused"),
-                Value::Boolean(
-                    !self.desktop_focused
-                        && surface_id.is_some_and(|id| {
-                            self.document.focused_surface_id.as_deref() == Some(id)
-                        }),
-                ),
-            );
-            base.insert(
-                format!("{key}-minimized"),
-                Value::Boolean(surface_id.is_some_and(|id| self.minimized_surfaces.contains(id))),
-            );
-            base.insert(format!("{key}-available"), Value::Boolean(entry.available));
-            base.insert(format!("{key}-open"), Value::Boolean(surface_id.is_some()));
-        }
         let visual = self.presented_visual_theme();
         let theme =
             ModuleThemeTokens::from_visual(&visual, self.effective_theme(&self.document).accent());
         let artifact = ::canvas::shell_presentation::DESKTOP_DOCK;
         let widths = self.shell_widths();
+        let loader = ::canvas::chrome_regions::Loader::installed();
+        let mut refused = None;
         for width in &widths {
             let mut values = base.clone();
             values.insert("width".into(), Value::Number(f64::from(*width)));
@@ -5204,13 +5524,31 @@ impl App {
             };
             let presentation = self.desktop_dock.entry(*width).or_default();
             let result = if poll_files {
-                presentation.refresh_files(artifact, snapshot, theme.clone())
+                ::canvas::chrome_regions::present_files(
+                    presentation,
+                    &loader,
+                    "dock",
+                    artifact,
+                    snapshot,
+                    theme.clone(),
+                )
+                .map(|presented| {
+                    if let Some(why) = presented.refused {
+                        refused = Some(why);
+                    }
+                    presented.changed
+                })
             } else {
-                presentation.refresh_current(artifact, snapshot, theme.clone())
+                presentation
+                    .refresh_current(artifact, snapshot, theme.clone())
+                    .map(|_| false)
             };
             if let Err(error) = result {
                 self.status = format!("Desktop dock Lua error (last good retained): {error}");
             }
+        }
+        if let Some(why) = refused {
+            self.status = format!("Desktop dock: built-in kept, {why}");
         }
         self.desktop_dock.retain(|width, _| widths.contains(width));
     }
@@ -5275,6 +5613,75 @@ impl App {
             }
         }
         self.window_chrome.retain(|id, _| live.contains(id));
+    }
+
+    /// Cache the launchable Soil Spore apps and their package-owned SVG marks.
+    ///
+    /// A Spore is launchable here when its Canvas UI is composed or when it is
+    /// the host terminal. The launcher catalog remains the policy owner; this is
+    /// just the dock's shortcut view of the same entries.
+    fn refresh_dock_spores(&mut self) {
+        use ::canvas::shell_launcher::{Choice, Entry};
+        let composed = composed_modules();
+        let composed_ids = composed
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect::<BTreeSet<_>>();
+        let mut entries = Vec::new();
+        let mut icons = BTreeMap::new();
+        let mut badges = BTreeMap::new();
+        for app in ::canvas::spore_catalog::scan() {
+            let entry_id = format!("app:{}", app.id);
+            if let Some(mark) = app.mark.as_deref() {
+                icons.insert(
+                    entry_id.clone(),
+                    iced::widget::svg::Handle::from_memory(mark.as_bytes().to_vec()),
+                );
+            }
+            let terminal = app.name.eq_ignore_ascii_case("terminal");
+            let module = app
+                .canvas_module
+                .clone()
+                .filter(|module| composed_ids.contains(module.as_str()));
+            let choice = if terminal {
+                Choice::Terminal {
+                    shell: std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into()),
+                }
+            } else if let Some(module) = module {
+                Choice::Spore { module }
+            } else {
+                continue;
+            };
+            let badge = app.badge.clone().unwrap_or_else(|| {
+                app.name
+                    .chars()
+                    .next()
+                    .map(|first| first.to_uppercase().to_string())
+                    .unwrap_or_default()
+            });
+            let mut entry = Entry::new(
+                entry_id.clone(),
+                app.name,
+                format!("SPORE · {}", app.summary),
+                true,
+                choice,
+            )
+            .marked(app.mark.clone());
+            if let Some(tint) = app.tint {
+                badges.insert(entry_id, (badge.clone(), tint));
+                entry = entry.badged(badge, tint);
+            }
+            entries.push(entry);
+        }
+        entries.sort_by(|a, b| {
+            a.title
+                .to_lowercase()
+                .cmp(&b.title.to_lowercase())
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        self.spore_mark_icons = icons;
+        self.spore_badges = badges;
+        self.dock_spores = entries;
     }
 
     fn cache_dock_icons(&mut self) {
@@ -5370,19 +5777,26 @@ impl App {
 
     fn dock_entries(&self) -> Vec<::canvas::shell_launcher::Entry> {
         use ::canvas::shell_launcher::{Choice, Entry};
-        // Native pins remain saved and available in the explicit native launcher.
-        // The Canvas dock represents Canvas windows, not host applications.
-        ::canvas::shell_launcher::dock_surfaces(&self.document)
-            .map(|s| {
-                Entry::new(
-                    format!("surface:{}", s.id),
-                    s.title.clone(),
-                    "WINDOW",
-                    self.decoded.contains_key(&s.id),
-                    Choice::Surface { id: s.id.clone() },
-                )
-            })
-            .collect()
+        // Launchable Soil Spore shortcuts come first (with their app marks),
+        // followed by the open Canvas windows. Native pins remain available in
+        // the explicit native launcher.
+        let mut entries = self.dock_spores.clone();
+        let mut surfaces =
+            ::canvas::shell_launcher::dock_surfaces(&self.document).collect::<Vec<_>>();
+        surfaces.sort_by_key(|surface| {
+            let focused = self.document.focused_surface_id.as_deref() == Some(surface.id.as_str());
+            (!focused) as u8
+        });
+        entries.extend(surfaces.into_iter().take(6).map(|s| {
+            Entry::new(
+                format!("surface:{}", s.id),
+                s.title.clone(),
+                "WINDOW",
+                self.decoded.contains_key(&s.id),
+                Choice::Surface { id: s.id.clone() },
+            )
+        }));
+        entries
     }
 
     fn focus_shell_surface(&mut self, id: &str) {
@@ -6321,11 +6735,7 @@ impl App {
                     .map(|display| vec![display.id.clone()])
                     .unwrap_or_default();
                 if self.interaction.captured_pointer().is_none() {
-                    self.interaction = interaction_engine(
-                        frame,
-                        self.document.chrome,
-                        self.window_chrome().titlebar_height,
-                    );
+                    self.interaction = self.shell_interaction_engine();
                 }
                 self.replan_rasters();
                 self.bump();
@@ -6765,7 +7175,8 @@ impl App {
                         .get(&name)
                         .cloned()
                         .expect("validated project workspace disappeared");
-                    self.switch_timings.record("switch_store", switch_phase.elapsed());
+                    self.switch_timings
+                        .record("switch_store", switch_phase.elapsed());
                     switch_phase = Instant::now();
                     if let Err(failure) = self.ensure_background_available(&document) {
                         self.fail(pending, failure);
@@ -6804,7 +7215,8 @@ impl App {
                     ));
                     self.workspaces = next;
                     self.plan_project_focus(&document);
-                    self.switch_timings.record("switch_plan", switch_phase.elapsed());
+                    self.switch_timings
+                        .record("switch_plan", switch_phase.elapsed());
                     switch_phase = Instant::now();
                     self.start_transition();
                     self.document = document;
@@ -6821,11 +7233,13 @@ impl App {
                     self.publish_web_themes();
                     self.reset_workspace_runtime();
                     self.ensure_scene_decoded();
-                    self.switch_timings.record("switch_runtime", switch_phase.elapsed());
+                    self.switch_timings
+                        .record("switch_runtime", switch_phase.elapsed());
                     switch_phase = Instant::now();
                     self.reset_background_animation();
                     self.bump();
-                    self.switch_timings.record("switch_total", switch_started.elapsed());
+                    self.switch_timings
+                        .record("switch_total", switch_started.elapsed());
                     self.status = format!("Switched to workspace '{name}'.");
                     let media_task = self.reload_live_images();
                     self.answer(
@@ -6932,7 +7346,8 @@ impl App {
                     self.reset_workspace_runtime();
                     self.ensure_scene_decoded();
                     self.bump();
-                    self.switch_timings.record("switch_total", switch_started.elapsed());
+                    self.switch_timings
+                        .record("switch_total", switch_started.elapsed());
                     self.status =
                         format!("Provisioned workspace '{name}' with a repo-status table.");
                     self.emit_event(format!("workspace_provisioned {name}"));
@@ -8011,7 +8426,8 @@ impl App {
                 detail,
                 available,
                 choice,
-            );
+            )
+            .marked(app.mark);
             catalog.entries.push(match app.tint {
                 Some(tint) => entry.badged(badge, tint),
                 None => entry,
@@ -8328,8 +8744,8 @@ impl App {
             return Task::none();
         }
 
-
-        if matches!(event, Event::ButtonPressed(Button::Left)) && self.context_menu.take().is_some() {
+        if matches!(event, Event::ButtonPressed(Button::Left)) && self.context_menu.take().is_some()
+        {
             self.bump();
         }
 
@@ -9510,10 +9926,10 @@ impl App {
                 content_frame,
                 shell_height,
             );
-            // Drawing places every surface below the desktop bar; hit-testing
-            // has to add the same offset or the traffic lights are 44px above
-            // where they appear.
-            let top = bounds.y + f64::from(shell_height);
+            // `presented_surface_geometry` already places the surface below
+            // the desktop bar. Adding shell_height again shifted every hit
+            // target down by 44 px whenever the in-app chrome was visible.
+            let top = bounds.y;
             let bottom = top + titlebar_height;
             let left = bounds.x;
             let right_edge = bounds.x + bounds.width;
@@ -9600,6 +10016,7 @@ impl App {
                     let frame = self.frame;
                     let chrome = self.document.chrome;
                     let shell_height = self.shell_bar_height_for(self.frame);
+                    let shell_bottom = self.shell_dock_height_for(self.frame);
                     let Layout::Canvas { placements } = self.document.active_layout_mut() else {
                         continue;
                     };
@@ -9607,11 +10024,12 @@ impl App {
                         .iter_mut()
                         .find(|placement| placement.surface_id == surface_id)
                     {
-                        let normalized = normalize_visible_surface_bounds_with_shell(
+                        let normalized = normalize_visible_surface_bounds_with_shell_insets(
                             bounds,
                             frame,
                             chrome,
                             shell_height,
+                            shell_bottom,
                         );
                         if placement.bounds != normalized {
                             placement.bounds = normalized;
@@ -10149,16 +10567,7 @@ impl App {
 
     fn refresh_interaction_geometry(&mut self) {
         if self.interaction.captured_pointer().is_none() {
-            let shell_height = self
-                .overlay_on_viewport(self.overlays.fpl_mark, self.frame)
-                .then_some(::canvas::DESKTOP_BAR_HEIGHT)
-                .unwrap_or_default();
-            self.interaction = interaction_engine_with_shell(
-                self.frame,
-                self.document.chrome,
-                self.window_chrome().titlebar_height,
-                shell_height,
-            );
+            self.interaction = self.shell_interaction_engine();
         }
     }
 
@@ -10908,7 +11317,7 @@ impl App {
         );
         // A shared, readable titlebar height. Themes may choose within the
         // band; the band itself is not a per-display preference.
-        chrome.titlebar_height = chrome.titlebar_height.clamp(30.0, 34.0);
+        chrome.titlebar_height = chrome.titlebar_height.clamp(32.0, 34.0);
         chrome
     }
 
@@ -11367,7 +11776,24 @@ impl App {
         action: impl Fn(&::canvas::lua_module::ModuleButton) -> Option<Message>,
         selected: impl Fn(&::canvas::lua_module::ModuleButton) -> bool,
     ) -> Vec<Element<'static, Message>> {
+        self.native_module_buttons_selected_resolved(buttons, viewport, action, selected, |_, _| {
+            None
+        })
+    }
+
+    fn native_module_buttons_selected_resolved(
+        &self,
+        buttons: &[::canvas::lua_module::ModuleButton],
+        viewport: LogicalSize,
+        action: impl Fn(&::canvas::lua_module::ModuleButton) -> Option<Message>,
+        selected: impl Fn(&::canvas::lua_module::ModuleButton) -> bool,
+        resolve: impl Fn(
+            &::canvas::lua_module::ModuleButton,
+            &Option<Message>,
+        ) -> Option<ButtonResolution>,
+    ) -> Vec<Element<'static, Message>> {
         let visual = self.presented_visual_theme();
+        let label_size = shell_chrome_text_size(&visual);
         buttons
             .iter()
             .map(|control| {
@@ -11377,112 +11803,226 @@ impl App {
                 let selected = selected(control);
                 let appearance = control.appearance;
                 let message = action(control);
-                let content: Element<'static, Message> =
-                    if appearance == ::canvas::lua_module::ModuleButtonAppearance::Invisible {
-                        space::horizontal().into()
-                    } else if let Some(icon) = control.icon {
-                        let id = match &message {
-                            Some(Message::ShellFocusSurface(id)) => Some(id.as_str()),
-                            Some(Message::ShellLauncherPick { entry_id, .. }) => {
-                                entry_id.strip_prefix("surface:")
-                            }
-                            _ => None,
-                        };
-                        let preview = match &message {
-                            Some(Message::ShellDockActivate(id)) => {
-                                self.dock_icons.get(id).map(|handle| {
-                                    image_widget(handle.clone())
-                                        .content_fit(ContentFit::Contain)
-                                        .width(Length::Fill)
-                                        .height(Length::Fill)
-                                        .into()
-                                })
-                            }
-                            _ => None,
-                        }
-                        .or_else(|| {
-                            id.and_then(|id| self.decoded.get(id)).and_then(
-                                |surface| match &surface.source {
-                                    ContentSource::ExternalSurface { source_id } => self
-                                        .external_surfaces
-                                        .frame(source_id)
-                                        .map(canvas_model_viewer::video::external_view),
-                                    ContentSource::Image { .. }
-                                    | ContentSource::LiveImage { .. } => Some(
-                                        image_widget(surface.handle.clone())
-                                            .content_fit(ContentFit::Contain)
-                                            .width(Length::Fill)
-                                            .height(Length::Fill)
-                                            .into(),
-                                    ),
-                                    _ => None,
-                                },
-                            )
-                        });
-                        let picture: Element<'static, Message> =
-                            container(preview.unwrap_or_else(|| {
-                                canvas_widgets::live::app_chrome::shell_icon(
-                                    icon,
-                                    control.icon_size,
-                                    color(if control.enabled {
-                                        visual.palette.text
-                                    } else {
-                                        visual.palette.text_muted
-                                    }),
-                                )
-                            }))
-                            .width(control.icon_size.min(width - 8.0).max(8.0))
-                            .height(control.icon_size.min(height - 8.0).max(8.0))
-                            .align_x(iced::alignment::Horizontal::Center)
-                            .align_y(iced::alignment::Vertical::Center)
-                            .into();
-                        let content = if control.icon_caption {
-                            let mut caption: String = control.label.chars().take(10).collect();
-                            if control.label.chars().count() > 10 {
-                                caption.push('…');
-                            }
-                            column![picture, text(caption).size(visual.metrics.small).center()]
-                                .spacing(10)
-                                .align_x(iced::Alignment::Center)
+                let resolved = resolve(control, &message);
+                let enabled = resolved
+                    .as_ref()
+                    .map_or(control.enabled, |resolution| resolution.enabled);
+                let display_label = resolved.as_ref().map_or_else(
+                    || control.label.clone(),
+                    |resolution| resolution.label.clone(),
+                );
+                let detail = resolved
+                    .as_ref()
+                    .and_then(|resolution| resolution.detail.clone());
+                let picture_size = control.icon_size.min(width - 8.0).max(8.0);
+                let picture_height = control.icon_size.min(height - 8.0).max(8.0);
+                let mark_preview = |id: &str| -> Option<Element<'static, Message>> {
+                    self.spore_mark_icons
+                        .get(id)
+                        .map(|handle| {
+                            iced::widget::svg(handle.clone())
+                                .content_fit(ContentFit::Contain)
+                                .width(Length::Fill)
+                                .height(Length::Fill)
                                 .into()
-                        } else {
-                            picture
-                        };
-                        container(content).center(Length::Fill).into()
-                    } else if control.align == ::canvas::lua_module::ButtonAlign::Left {
-                        container(text(control.label.clone()).size(fpl_gfx::chrome::BAR_TEXT_SIZE))
-                            .width(width)
-                            .padding(iced::Padding {
-                                left: 12.0,
-                                ..Default::default()
+                        })
+                        .or_else(|| {
+                            self.spore_badges.get(id).map(|(badge, tint)| {
+                                spore_badge_mark(
+                                    badge.clone(),
+                                    *tint,
+                                    picture_size.min(picture_height),
+                                )
                             })
-                            .align_x(iced::alignment::Horizontal::Left)
-                            .into()
+                        })
+                        .or_else(|| {
+                            self.dock_icons.get(id).map(|handle| {
+                                image_widget(handle.clone())
+                                    .content_fit(ContentFit::Contain)
+                                    .width(Length::Fill)
+                                    .height(Length::Fill)
+                                    .into()
+                            })
+                        })
+                };
+                let surface_id = match &message {
+                    Some(Message::ShellFocusSurface(id)) => Some(id.as_str()),
+                    Some(Message::ShellLauncherPick { entry_id, .. }) => {
+                        entry_id.strip_prefix("surface:")
+                    }
+                    _ => None,
+                };
+                let preview = match &message {
+                    Some(Message::ShellDockActivate(id)) => mark_preview(id),
+                    Some(Message::ShellLauncherPick { entry_id, .. })
+                        if !entry_id.starts_with("surface:") =>
+                    {
+                        mark_preview(entry_id)
+                    }
+                    _ => None,
+                }
+                .or_else(|| {
+                    surface_id.and_then(|id| self.decoded.get(id)).and_then(
+                        |surface| match &surface.source {
+                            ContentSource::ExternalSurface { source_id } => self
+                                .external_surfaces
+                                .frame(source_id)
+                                .map(canvas_model_viewer::video::external_view),
+                            ContentSource::Image { .. } | ContentSource::LiveImage { .. } => Some(
+                                image_widget(surface.handle.clone())
+                                    .content_fit(ContentFit::Contain)
+                                    .width(Length::Fill)
+                                    .height(Length::Fill)
+                                    .into(),
+                            ),
+                            _ => None,
+                        },
+                    )
+                });
+                let row_layout = detail.is_some() && control.id.starts_with("row");
+                let content: Element<'static, Message> = if appearance
+                    == ::canvas::lua_module::ModuleButtonAppearance::Invisible
+                    && !row_layout
+                {
+                    space::horizontal().into()
+                } else if row_layout {
+                    let detail = detail.unwrap_or_default();
+                    let fallback_icon = control.icon.unwrap_or(canvas_widgets::ShellIcon::Window);
+                    let picture: Element<'static, Message> =
+                        container(preview.unwrap_or_else(|| {
+                            canvas_widgets::live::app_chrome::shell_icon(
+                                fallback_icon,
+                                control.icon_size,
+                                color(if enabled {
+                                    visual.palette.text
+                                } else {
+                                    visual.palette.text_muted
+                                }),
+                            )
+                        }))
+                        .width(picture_size)
+                        .height(picture_height)
+                        .align_x(iced::alignment::Horizontal::Center)
+                        .align_y(iced::alignment::Vertical::Center)
+                        .into();
+                    let title_size = (visual.metrics.body * 0.82).clamp(14.0, 17.0);
+                    let detail_size = (visual.metrics.small * 0.68).clamp(10.5, 13.0);
+                    let title_color = color(if enabled {
+                        visual.palette.text
                     } else {
-                        text(control.label.clone())
-                            .size(fpl_gfx::chrome::BAR_TEXT_SIZE)
-                            .center()
-                            .into()
+                        visual.palette.text_muted
+                    });
+                    let detail_color = color(visual.palette.text_muted);
+                    container(
+                        row![
+                            picture,
+                            column![
+                                text(display_label.clone())
+                                    .size(title_size)
+                                    .color(title_color),
+                                text(detail).size(detail_size).color(detail_color),
+                            ]
+                            .spacing(1),
+                        ]
+                        .spacing(12)
+                        .align_y(iced::Alignment::Center),
+                    )
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .padding(iced::Padding {
+                        left: 12.0,
+                        right: 12.0,
+                        ..Default::default()
+                    })
+                    .align_x(iced::alignment::Horizontal::Left)
+                    .align_y(iced::alignment::Vertical::Center)
+                    .into()
+                } else if let Some(icon) = control.icon {
+                    let picture: Element<'static, Message> =
+                        container(preview.unwrap_or_else(|| {
+                            canvas_widgets::live::app_chrome::shell_icon(
+                                icon,
+                                control.icon_size,
+                                color(if enabled {
+                                    visual.palette.text
+                                } else {
+                                    visual.palette.text_muted
+                                }),
+                            )
+                        }))
+                        .width(picture_size)
+                        .height(picture_height)
+                        .align_x(iced::alignment::Horizontal::Center)
+                        .align_y(iced::alignment::Vertical::Center)
+                        .into();
+                    let content = if control.icon_caption {
+                        let mut caption: String = display_label.chars().take(10).collect();
+                        if display_label.chars().count() > 10 {
+                            caption.push('…');
+                        }
+                        let caption_size = (visual.metrics.small * 0.58).clamp(10.0, 11.5);
+                        column![
+                            picture,
+                            text(caption)
+                                .size(caption_size)
+                                .center()
+                                .wrapping(iced::widget::text::Wrapping::None)
+                        ]
+                        .spacing(5)
+                        .align_x(iced::Alignment::Center)
+                        .into()
+                    } else {
+                        picture
                     };
+                    container(content)
+                        .width(Length::Fill)
+                        .center(Length::Fill)
+                        .into()
+                } else if control.align == ::canvas::lua_module::ButtonAlign::Left {
+                    container(text(display_label.clone()).size(label_size))
+                        .width(width)
+                        .padding(iced::Padding {
+                            left: 12.0,
+                            ..Default::default()
+                        })
+                        .align_x(iced::alignment::Horizontal::Left)
+                        .into()
+                } else {
+                    text(display_label.clone()).size(label_size).center().into()
+                };
                 let item = button(content)
                     .width(width)
                     .height(height)
-                    .on_press_maybe(control.enabled.then(|| message.clone()).flatten())
-                    .style(move |_, status| match appearance {
-                        ::canvas::lua_module::ModuleButtonAppearance::Standard => {
-                            canvas_widgets::live::app_chrome::cube_button_style(
-                                visual, selected, status,
-                            )
-                        }
-                        ::canvas::lua_module::ModuleButtonAppearance::Quiet => {
-                            canvas_widgets::live::app_chrome::quiet_button_style(
-                                visual, selected, status,
-                            )
-                        }
-                        ::canvas::lua_module::ModuleButtonAppearance::Invisible => {
-                            iced::widget::button::Style {
-                                background: None,
-                                ..Default::default()
+                    .on_press_maybe(enabled.then(|| message.clone()).flatten())
+                    .style(move |_, status| {
+                        if row_layout {
+                            if selected {
+                                canvas_widgets::live::app_chrome::cube_button_style(
+                                    visual, true, status,
+                                )
+                            } else {
+                                canvas_widgets::live::app_chrome::quiet_button_style(
+                                    visual, false, status,
+                                )
+                            }
+                        } else {
+                            match appearance {
+                                ::canvas::lua_module::ModuleButtonAppearance::Standard => {
+                                    canvas_widgets::live::app_chrome::cube_button_style(
+                                        visual, selected, status,
+                                    )
+                                }
+                                ::canvas::lua_module::ModuleButtonAppearance::Quiet => {
+                                    canvas_widgets::live::app_chrome::quiet_button_style(
+                                        visual, selected, status,
+                                    )
+                                }
+                                ::canvas::lua_module::ModuleButtonAppearance::Invisible => {
+                                    iced::widget::button::Style {
+                                        background: None,
+                                        ..Default::default()
+                                    }
+                                }
                             }
                         }
                     });
@@ -11499,10 +12039,10 @@ impl App {
                     }
                     _ => None,
                 };
-                let item: Element<'static, Message> = if control.icon.is_some() {
+                let item: Element<'static, Message> = if control.icon.is_some() && !row_layout {
                     iced::widget::tooltip(
                         item,
-                        text(control.label.clone()).size(visual.metrics.small),
+                        text(display_label.clone()).size(visual.metrics.small),
                         iced::widget::tooltip::Position::Top,
                     )
                     .delay(Duration::from_millis(450))
@@ -12698,23 +13238,24 @@ impl App {
         let palette = visual_theme.palette;
         let chrome = self.window_chrome();
         let bar_height = chrome.titlebar_height;
+        const MARK_SIZE: f32 = 12.0;
         let mark = move |rgb: [u8; 3]| -> Element<'a, Message> {
             let mut fill = color(if focused { rgb } else { palette.text_muted });
             if !focused {
-                fill.a = 0.82;
+                fill.a = 0.62;
             }
             container(space::horizontal())
-                .width(Length::Fixed(13.0))
-                .height(Length::Fixed(13.0))
+                .width(Length::Fixed(MARK_SIZE))
+                .height(Length::Fixed(MARK_SIZE))
                 .style(move |_| container::Style {
                     background: Some(fill.into()),
                     border: iced::Border {
                         color: Color {
-                            a: if focused { 0.32 } else { 0.18 },
+                            a: if focused { 0.28 } else { 0.15 },
                             ..Color::BLACK
                         },
                         width: 0.5,
-                        radius: 6.5.into(),
+                        radius: (MARK_SIZE / 2.0).into(),
                     },
                     ..Default::default()
                 })
@@ -12772,7 +13313,7 @@ impl App {
                         WindowAction::Maximize
                     ),
                 ]
-                .spacing(4)
+                .spacing(0)
                 .align_y(iced::alignment::Vertical::Center)
                 .into()
             };
@@ -12784,10 +13325,16 @@ impl App {
         };
         // The title owns the whole bar's centre. Controls are a left overlay,
         // so a long control set cannot pull the label off-centre.
+        let title_size = (visual_theme.metrics.small * 0.72).clamp(12.0, 15.0);
+        let title_font = iced::Font {
+            weight: iced::font::Weight::Medium,
+            ..::canvas::UI_FONT
+        };
         let centred_title: Element<'_, Message> = if show_title {
             container(
                 text(title)
-                    .size(12.0)
+                    .size(title_size)
+                    .font(title_font)
                     .color(color(if focused {
                         palette.text
                     } else {
@@ -12809,64 +13356,49 @@ impl App {
                 top: 0.0,
                 right: 0.0,
                 bottom: 0.0,
-                left: 8.0,
+                left: SURFACE_CONTROL_INSET as f32,
             })
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Left)
             .align_y(iced::alignment::Vertical::Center);
-        container(iced::widget::stack![centred_title, controls_layer])
-            .padding(0)
-            .width(Length::Fill)
-            .height(Length::Fixed(bar_height))
-            .align_x(iced::alignment::Horizontal::Center)
-            .align_y(iced::alignment::Vertical::Center)
-            .style(move |_| {
-                // Machined metal: a light top edge falling into the surface
-                // colour, with the same rim tone the window uses. One material,
-                // not a translucent slab over a different one.
-                let base = palette.surface;
-                let sheen = iced::gradient::Linear::new(std::f32::consts::FRAC_PI_2)
-                    .add_stop(
-                        0.0,
-                        Color::from_rgba8(
-                            base[0].saturating_add(26),
-                            base[1].saturating_add(26),
-                            base[2].saturating_add(28),
-                            chrome.header_opacity,
-                        ),
-                    )
-                    .add_stop(
-                        0.55,
-                        Color::from_rgba8(base[0], base[1], base[2], chrome.header_opacity),
-                    )
-                    .add_stop(
-                        1.0,
-                        Color::from_rgba8(
-                            base[0].saturating_sub(10),
-                            base[1].saturating_sub(10),
-                            base[2].saturating_sub(8),
-                            chrome.header_opacity,
-                        ),
-                    );
-                container::Style {
-                    background: Some(iced::Background::Gradient(sheen.into())),
-                    border: iced::Border {
-                        // The outer surface owns window shape, so the header
-                        // takes no radius — but it does take the rim colour, so
-                        // the top edge and the window edge read as one piece of
-                        // metal instead of two materials meeting.
-                        color: Color {
-                            a: if focused { 0.55 } else { 0.32 },
-                            ..color(palette.border_strong)
-                        },
-                        width: 1.0,
-                        radius: 0.0.into(),
-                    },
+        let hairline = container(
+            container(space::horizontal())
+                .width(Length::Fill)
+                .height(Length::Fixed(1.0))
+                .style(move |_| container::Style {
+                    background: Some(
+                        Color {
+                            a: if focused { 0.42 } else { 0.24 },
+                            ..color(palette.border)
+                        }
+                        .into(),
+                    ),
                     ..Default::default()
-                }
-            })
-            .into()
+                }),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_y(iced::alignment::Vertical::Bottom);
+        container(iced::widget::stack![
+            centred_title,
+            controls_layer,
+            hairline
+        ])
+        .padding(0)
+        .width(Length::Fill)
+        .height(Length::Fixed(bar_height))
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .style(move |_| container::Style {
+            background: Some(color(palette.surface).into()),
+            border: iced::Border {
+                radius: 0.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .into()
     }
 
     fn minimized_dock(&self) -> Option<Element<'_, Message>> {
@@ -14145,9 +14677,9 @@ impl App {
                         let sliced = if self.selected_display_ids.len() > 1
                             && matches!(fit, BackgroundFit::Cover)
                         {
-                            self.background_sizes.get(&asset.sha256).and_then(|source| {
-                                cover_desk_crop(*source, self.frame, viewport)
-                            })
+                            self.background_sizes
+                                .get(&asset.sha256)
+                                .and_then(|source| cover_desk_crop(*source, self.frame, viewport))
                         } else {
                             None
                         };
@@ -14200,7 +14732,8 @@ impl App {
             // this only fades the outgoing presentation out beneath content.
             if let Some(transition) = self.transition.as_ref() {
                 let factor = transition.factor();
-                if factor < 1.0 && transition.from_background != self.document.background
+                if factor < 1.0
+                    && transition.from_background != self.document.background
                     && let Some(previous) = self.previous_background_layer(
                         &transition.from_background,
                         viewport,
@@ -14250,10 +14783,7 @@ impl App {
                 .width(Length::Fill)
                 .padding([6, 10])
                 .style(move |_, status| menu_item_style(visual, status))
-                .on_press(Message::ContextMenuPick {
-                    surface_id,
-                    action,
-                })
+                .on_press(Message::ContextMenuPick { surface_id, action })
                 .into()
             })
             .collect();
@@ -14261,8 +14791,8 @@ impl App {
             // shares the window's own coordinate space with every other overlay.
             layers.push(
                 container(
-                    container(column(rows).width(Length::Fixed(180.0)))
-                        .style(move |_| container::Style {
+                    container(column(rows).width(Length::Fixed(180.0))).style(move |_| {
+                        container::Style {
                             background: Some(color(palette.surface_muted).into()),
                             border: iced::Border {
                                 color: color(palette.border),
@@ -14270,7 +14800,8 @@ impl App {
                                 radius: 8.0.into(),
                             },
                             ..Default::default()
-                        }),
+                        }
+                    }),
                 )
                 .width(Length::Fill)
                 .height(Length::Fill)
@@ -14290,14 +14821,10 @@ impl App {
                     width: width as f64,
                     height: height as f64,
                 };
-                // `shell_scene_layer` re-draws an opaque ground and drops the rest
-                // of the scene on the floor: every rect and glyph in the sheet
-                // vanished, which is why a launcher row could have a badge in its
-                // scene and nothing on screen. The overlay draws its own ground.
-                let mut sheet_layers = vec![self.scene_layer(scene, size)];
+                let mut sheet_layers = vec![self.shell_scene_layer(scene, size)];
                 let rows = picker.matches();
                 let start = picker.row_start();
-                sheet_layers.extend(self.native_module_buttons_selected(
+                sheet_layers.extend(self.native_module_buttons_selected_resolved(
                     &picker.buttons,
                     size,
                     |control| {
@@ -14315,7 +14842,7 @@ impl App {
                             });
                         }
                         let slot = control.id.strip_prefix("row")?.parse::<usize>().ok()?;
-                        if slot >= 6 {
+                        if slot >= picker.visible_rows() {
                             return None;
                         }
                         let entry = rows.get(start + slot)?;
@@ -14332,18 +14859,79 @@ impl App {
                             .and_then(|n| n.parse::<usize>().ok())
                             .is_some_and(|slot| start + slot == picker.selected)
                     },
+                    |control, _| {
+                        let slot = control.id.strip_prefix("row")?.parse::<usize>().ok()?;
+                        let entry = rows.get(start + slot)?;
+                        Some(ButtonResolution {
+                            label: entry.title.clone(),
+                            detail: Some(entry.detail.clone()),
+                            enabled: picker.catalog.is_some() && entry.available && !picker.busy,
+                        })
+                    },
                 ));
                 let sheet = stack(sheet_layers);
+                let viewport_width = f64::from(viewport.width.max(1));
+                let viewport_height = f64::from(viewport.height.max(1));
+                let margin = f64::from(::canvas::shell_geometry::outer_margin([
+                    viewport.width as f32,
+                    viewport.height as f32,
+                ]));
+                let top_reserve = f64::from(shell_bar_height) + margin;
+                let dock_reserve = if shell_bar_height > 0 {
+                    f64::from(
+                        ::canvas::shell_geometry::DOCK_HEIGHT
+                            + ::canvas::shell_geometry::DOCK_BOTTOM_MARGIN,
+                    )
+                } else {
+                    0.0
+                };
+                let available_height =
+                    (viewport_height - top_reserve - dock_reserve - margin).max(1.0);
+                let left = ((viewport_width - f64::from(width)) / 2.0).clamp(
+                    margin,
+                    (viewport_width - f64::from(width) - margin).max(margin),
+                );
+                let top = top_reserve + ((available_height - f64::from(height)).max(0.0) / 2.0);
+                let sheet = container(sheet).width(width).height(height);
                 layers.push(
-                    container(container(sheet).width(width).height(height))
-                        .center(Length::Fill)
+                    container(sheet)
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .padding(iced::Padding {
+                            top: top.max(0.0) as f32,
+                            left: left.max(0.0) as f32,
+                            ..Default::default()
+                        })
                         .into(),
                 );
             } else {
+                let palette = self.presented_palette();
+                let margin = f64::from(::canvas::shell_geometry::outer_margin([
+                    viewport.width as f32,
+                    viewport.height as f32,
+                ]));
                 layers.push(
-                    container(text(&picker.status).color(color(self.presented_palette().warning)))
-                        .center(Length::Fill)
-                        .into(),
+                    container(
+                        container(text(&picker.status).color(color(palette.warning)))
+                            .padding(20)
+                            .style(move |_| container::Style {
+                                background: Some(color(palette.surface).into()),
+                                border: iced::Border {
+                                    color: color(palette.border),
+                                    width: 1.0,
+                                    radius: 12.0.into(),
+                                },
+                                ..Default::default()
+                            }),
+                    )
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .padding(iced::Padding {
+                        top: (f64::from(shell_bar_height) + margin).max(0.0) as f32,
+                        left: margin.max(0.0) as f32,
+                        ..Default::default()
+                    })
+                    .into(),
                 );
             }
             #[cfg(not(feature = "lua-scenes"))]
@@ -14537,11 +15125,9 @@ impl App {
                 });
             let signature: Element<'static, Message> = signature.into();
             #[cfg(feature = "lua-scenes")]
-            let signature = if let Some(presentation) = Self::shell_presentation_for(
-                &self.desktop_bar,
-                viewport.width,
-            )
-            .and_then(|bar| bar.retained())
+            let signature = if let Some(presentation) =
+                Self::shell_presentation_for(&self.desktop_bar, viewport.width)
+                    .and_then(|bar| bar.retained())
             {
                 let size = LogicalSize {
                     width: f64::from(viewport.width),
@@ -14568,7 +15154,7 @@ impl App {
                             _ => None,
                         }
                     },
-                    |control| control.id == "launcher",
+                    |_| false,
                 );
                 let mut children = vec![self.scene_layer(&presentation.scene, size)];
                 children.extend(controls);
@@ -14597,11 +15183,9 @@ impl App {
                 .as_ref()
                 .is_none_or(|picker| picker.window_cycle)
         {
-            if let Some(presentation) = Self::shell_presentation_for(
-                &self.desktop_dock,
-                viewport.width,
-            )
-            .and_then(|dock| dock.retained())
+            if let Some(presentation) =
+                Self::shell_presentation_for(&self.desktop_dock, viewport.width)
+                    .and_then(|dock| dock.retained())
             {
                 let dock_height = ::canvas::shell_geometry::DOCK_HEIGHT;
                 let size = LogicalSize {
@@ -14609,15 +15193,15 @@ impl App {
                     height: f64::from(dock_height),
                 };
                 let entries = self.dock_entries();
-                let controls = self.native_module_buttons_selected(
+                let controls = self.native_module_buttons_selected_resolved(
                     &presentation.buttons,
                     size,
                     |control| match control.id.as_str() {
-                        "launcher" => Some(Message::ShellCanvasApps),
+                        "launcher" | "more" => Some(Message::ShellCanvasApps),
                         id => id
                             .strip_prefix("item")
                             .and_then(|n| n.parse::<usize>().ok())
-                            .filter(|n| *n < 6)
+                            .filter(|n| *n < 24)
                             .and_then(|n| entries.get(n).cloned())
                             .map(|entry| match entry.choice {
                                 ::canvas::shell_launcher::Choice::Surface { id } => {
@@ -14638,6 +15222,27 @@ impl App {
                                         self.document.focused_surface_id.as_deref() == Some(id)
                                     })
                             })
+                    },
+                    |control, _| match control.id.as_str() {
+                        "launcher" => Some(ButtonResolution {
+                            label: "Apps".into(),
+                            detail: None,
+                            enabled: true,
+                        }),
+                        "more" => Some(ButtonResolution {
+                            label: "More apps".into(),
+                            detail: None,
+                            enabled: true,
+                        }),
+                        id => {
+                            let n = id.strip_prefix("item")?.parse::<usize>().ok()?;
+                            let entry = entries.get(n)?;
+                            Some(ButtonResolution {
+                                label: entry.title.clone(),
+                                detail: None,
+                                enabled: entry.available,
+                            })
+                        }
                     },
                 );
                 let mut children = vec![self.shell_scene_layer(&presentation.scene, size)];
@@ -14976,15 +15581,14 @@ impl App {
                 let mut image = image_widget(handle.clone())
                     .width(Length::Fill)
                     .height(Length::Fill);
-                let sliced = if self.selected_display_ids.len() > 1
-                    && matches!(fit, BackgroundFit::Cover)
-                {
-                    self.background_sizes.get(&asset.sha256).and_then(|source| {
-                        cover_desk_crop(*source, self.frame, viewport)
-                    })
-                } else {
-                    None
-                };
+                let sliced =
+                    if self.selected_display_ids.len() > 1 && matches!(fit, BackgroundFit::Cover) {
+                        self.background_sizes
+                            .get(&asset.sha256)
+                            .and_then(|source| cover_desk_crop(*source, self.frame, viewport))
+                    } else {
+                        None
+                    };
                 image = match sliced {
                     Some(crop) => image.content_fit(ContentFit::Fill).crop(Rectangle {
                         x: crop.x,
@@ -15127,11 +15731,26 @@ impl App {
     /// targets reserve `shell_dock_height_for` per display separately. The top
     /// bar is a real inset because content must never be hidden under it.
     fn shell_content_frame(&self, viewport: Rect) -> Rect {
-        let inset = self.shell_bar_height_for(viewport);
+        let top = self.shell_bar_height_for(viewport);
+        let bottom = self.shell_dock_height_for(viewport);
         Rect {
-            height: viewport.height.saturating_sub(inset).max(1),
+            height: viewport
+                .height
+                .saturating_sub(top)
+                .saturating_sub(bottom)
+                .max(1),
             ..viewport
         }
+    }
+
+    fn shell_interaction_engine(&self) -> InteractionEngine {
+        interaction_engine_with_shell_insets(
+            self.frame,
+            self.document.chrome,
+            self.window_chrome().titlebar_height,
+            self.shell_bar_height_for(self.frame),
+            self.shell_dock_height_for(self.frame),
+        )
     }
 
     fn overlay_on_viewport(&self, target: OverlayTarget, viewport: Rect) -> bool {
@@ -15434,6 +16053,30 @@ fn workspace_identity_name<'a>(catalog: &'a Catalog, project_id: &'a str) -> &'a
         .unwrap_or(project_id)
 }
 
+/// The same Desktop roster the APK/FireTV top bar renders. This is a label for
+/// the host's current tenant, never an application name or a host name.
+fn desktop_bar_identity() -> &'static str {
+    let raw = std::env::var("CANVAS_DESKTOP_ID").unwrap_or_default();
+    let id = raw.trim().to_ascii_lowercase().replace('_', "-");
+    match id.as_str() {
+        "mycelium" => "MYCELIUM DESKTOP",
+        "ohm" | "ohm-os" | "ohmos" => "OHM DESKTOP",
+        "puget" | "puget-audio" => "PUGET AUDIO DESKTOP",
+        "personal" => "PERSONAL DESKTOP",
+        _ => "FPL DESKTOP",
+    }
+}
+
+/// APK/FireTV title-cases the first character of a project label. Doing the
+/// same here keeps one catalog id readable as `Dock` on both shells.
+fn desktop_project_display(name: &str) -> String {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
 fn rgba(value: [u8; 4]) -> Color {
     Color::from_rgba8(value[0], value[1], value[2], f32::from(value[3]) / 255.0)
 }
@@ -15684,7 +16327,18 @@ fn interaction_engine_with_shell(
     titlebar_height: f32,
     shell_height: u32,
 ) -> InteractionEngine {
-    let workspace = interaction_workspace_bounds_with_shell(frame, chrome, shell_height);
+    interaction_engine_with_shell_insets(frame, chrome, titlebar_height, shell_height, 0)
+}
+
+fn interaction_engine_with_shell_insets(
+    frame: Rect,
+    chrome: SurfaceChrome,
+    titlebar_height: f32,
+    shell_top: u32,
+    shell_bottom: u32,
+) -> InteractionEngine {
+    let workspace =
+        interaction_workspace_bounds_with_shell_insets(frame, chrome, shell_top, shell_bottom);
     InteractionEngine::new(InteractionConfig {
         workspace_bounds: workspace,
         minimum_surface_size: LogicalPoint { x: 160.0, y: 120.0 },
@@ -15720,8 +16374,21 @@ fn interaction_workspace_bounds_with_shell(
     chrome: SurfaceChrome,
     shell_height: u32,
 ) -> LogicalRect {
+    interaction_workspace_bounds_with_shell_insets(frame, chrome, shell_height, 0)
+}
+
+fn interaction_workspace_bounds_with_shell_insets(
+    frame: Rect,
+    chrome: SurfaceChrome,
+    shell_top: u32,
+    shell_bottom: u32,
+) -> LogicalRect {
     let content = Rect {
-        height: frame.height.saturating_sub(shell_height).max(1),
+        height: frame
+            .height
+            .saturating_sub(shell_top)
+            .saturating_sub(shell_bottom)
+            .max(1),
         ..frame
     };
     let mut bounds = visible_surface_bounds(
@@ -15734,7 +16401,7 @@ fn interaction_workspace_bounds_with_shell(
         content,
         chrome,
     );
-    bounds.y += f64::from(shell_height);
+    bounds.y += f64::from(shell_top);
     bounds
 }
 
@@ -16974,7 +17641,9 @@ mod platform {
                 || display.frame.height == 0
                 || !ids.insert(display.id.as_str())
             {
-                return Err("CANVAS_VIRTUAL_DISPLAYS has an empty, duplicate or zero-size display".into());
+                return Err(
+                    "CANVAS_VIRTUAL_DISPLAYS has an empty, duplicate or zero-size display".into(),
+                );
             }
         }
         Ok(displays)
@@ -17341,13 +18010,15 @@ fn daemon_theme(app: &App, _window: iced::window::Id) -> Theme {
 /// maximizes, so window management stays native: drag, resize, and title-bar
 /// double-click zoom all behave like any other app. Only an explicit kiosk
 /// launch (`CANVAS_KIOSK=1`) drops the chrome and takes the whole output.
-fn canvas_window_settings(frame: Rect, kiosk: bool) -> iced::window::Settings {
+fn canvas_window_settings(frame: Rect, kiosk: bool, native_chrome: bool) -> iced::window::Settings {
     iced::window::Settings {
         size: Size::new(frame.width as f32, frame.height as f32),
         position: iced::window::Position::Specific(Point::new(frame.x as f32, frame.y as f32)),
-        maximized: !kiosk,
+        // Never open maximized: AppKit picks the active screen for a window
+        // created already maximized, ignoring the display we just targeted.
+        maximized: false,
         fullscreen: kiosk,
-        decorations: !kiosk,
+        decorations: native_chrome && !kiosk,
         exit_on_close_request: false,
         ..iced::window::Settings::default()
     }
@@ -17359,7 +18030,7 @@ fn switcher_window_settings(frame: Rect) -> iced::window::Settings {
     iced::window::Settings {
         decorations: false,
         maximized: false,
-        ..canvas_window_settings(frame, false)
+        ..canvas_window_settings(frame, false, false)
     }
 }
 
@@ -17369,6 +18040,25 @@ fn canvas_kiosk_requested() -> bool {
 
 fn kiosk_from_env(value: Option<&str>) -> bool {
     value.is_some_and(|value| value.trim() == "1")
+}
+
+fn native_chrome_requested() -> bool {
+    native_chrome_from_env(std::env::var(NATIVE_CHROME_ENV).ok().as_deref())
+}
+
+fn native_chrome_from_env(value: Option<&str>) -> bool {
+    value.is_some_and(|value| value.trim() == "1")
+}
+
+/// Shell-bar label size follows the resolved density scale while staying inside
+/// the 44 px bar height. The Canvas chrome and the Soil Spore both receive it,
+/// so the two cannot disagree about the row's type scale.
+fn shell_chrome_text_size(visual: &VisualTheme) -> f32 {
+    visual.metrics.small.clamp(13.0, 20.0)
+}
+
+fn shell_chrome_padding(visual: &VisualTheme) -> f32 {
+    visual.metrics.space_3.clamp(12.0, 20.0)
 }
 
 /// Report whether a press completes a double-click at the same spot.
@@ -17553,6 +18243,49 @@ struct TerminalGrid {
     default_ink: Color,
     cursor_ink: Color,
     cursor_on: bool,
+}
+
+/// A package badge is a token, not a substituted product mark. It is used only
+/// when an installed Spore has presentation metadata but no own SVG mark.
+fn spore_badge_mark(badge: String, tint: [u8; 3], size: f32) -> Element<'static, Message> {
+    let top = Color::from_rgb8(
+        tint[0].saturating_add(18),
+        tint[1].saturating_add(18),
+        tint[2].saturating_add(18),
+    );
+    let bottom = Color::from_rgb8(
+        tint[0].saturating_sub(24),
+        tint[1].saturating_sub(24),
+        tint[2].saturating_sub(24),
+    );
+    let sheen = iced::gradient::Linear::new(std::f32::consts::FRAC_PI_2)
+        .add_stop(0.0, top)
+        .add_stop(1.0, bottom);
+    let radius = size * 0.22;
+    let label: String = badge.chars().take(2).collect();
+    container(
+        text(label)
+            .size((size * 0.38).clamp(11.0, 22.0))
+            .font(iced::Font {
+                weight: iced::font::Weight::Semibold,
+                ..::canvas::UI_FONT
+            })
+            .color(Color::WHITE),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .center_x(Length::Fill)
+    .center_y(Length::Fill)
+    .style(move |_| container::Style {
+        background: Some(iced::Background::Gradient(sheen.into())),
+        border: iced::Border {
+            color: Color::from_rgba8(255, 255, 255, 0.16),
+            width: 0.5,
+            radius: radius.into(),
+        },
+        ..Default::default()
+    })
+    .into()
 }
 
 fn terminal_cell_font(cell: &terminal::Cell) -> iced::Font {
@@ -17846,6 +18579,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         *slot = Some(control_wake);
     }
     let kiosk = canvas_kiosk_requested();
+    let native_chrome = native_chrome_requested();
     let initial_frame = std::env::var("CANVAS_CAPTURE_FRAME")
         .ok()
         .and_then(|value| {
@@ -17879,6 +18613,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 initial_frame,
                 workspace_store_path.clone(),
                 kiosk,
+                native_chrome,
             )
             .expect("Canvas project workspace store must remain valid");
             // One native host window per selected display. A single stretched
@@ -17887,7 +18622,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let frames = app.selected_display_frames();
             let mut tasks = Vec::with_capacity(frames.len());
             for frame in frames {
-                let (window, open) = iced::window::open(canvas_window_settings(frame, kiosk));
+                let (window, open) =
+                    iced::window::open(canvas_window_settings(frame, kiosk, native_chrome));
                 app.windows.insert(window, frame);
                 tasks.push(open.map(Message::WindowReady));
             }
@@ -17989,6 +18725,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ])
     })
     .title(|app: &App, _| format!("Canvas · {}", app.document.project_id))
+    .font(include_bytes!("../assets/fonts/Roboto-Regular.ttf"))
+    .font(include_bytes!("../assets/fonts/Roboto-Medium.ttf"))
+    .font(include_bytes!("../assets/fonts/Roboto-Bold.ttf"))
+    .default_font(::canvas::UI_FONT)
     .theme(daemon_theme)
     .antialiasing(true)
     .run()?;
@@ -18097,6 +18837,50 @@ fn assemble_presence(
 mod tests {
     use super::*;
     #[test]
+    fn local_launcher_opens_with_the_live_catalog_immediately() {
+        let mut app = test_app();
+        let _ = app.toggle_shell_launcher(::canvas::shell_launcher::Scope::Canvas);
+        let picker = app.project_switcher.as_ref().expect("launcher opened");
+        assert!(!picker.loading, "local catalog does not need a round trip");
+        assert!(picker.catalog.is_some());
+        assert!(picker.scene.is_some());
+    }
+
+    #[test]
+    fn dock_keeps_spore_shortcuts_first_and_caps_open_window_slots() {
+        let mut app = test_app();
+        app.dock_spores = vec![::canvas::shell_launcher::Entry::new(
+            "app:dev.fungos.store",
+            "store",
+            "SPORE",
+            true,
+            ::canvas::shell_launcher::Choice::Spore {
+                module: "spore-dev-store".into(),
+            },
+        )];
+        for index in 0..9 {
+            app.document.surfaces.push(Surface {
+                id: format!("window-{index}"),
+                title: format!("Window {index}"),
+                content: SurfaceContent::Scene {
+                    scene: Scene { nodes: Vec::new() },
+                },
+                presentation: SurfacePresentation::Standard,
+                inputs: Vec::new(),
+            });
+        }
+        let entries = app.dock_entries();
+        assert_eq!(entries[0].id, "app:dev.fungos.store");
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| entry.id.starts_with("surface:"))
+                .count(),
+            6
+        );
+    }
+
+    #[test]
     fn launcher_catalog_is_revision_bound_and_rejects_unknown_choices() {
         let mut app = test_app();
         let reply = execute(&mut app, "shell-read", Command::ShellCatalog);
@@ -18178,10 +18962,13 @@ mod tests {
             .map(|s| s.id.clone())
             .collect::<BTreeSet<_>>();
         assert_eq!(launcher.canvas_surface_ids.as_ref(), Some(&expected));
+        let dock_entries = app.dock_entries();
         assert!(
-            app.dock_entries()
-                .iter()
-                .all(|e| matches!(e.choice, Choice::Surface { .. }))
+            dock_entries.iter().all(|e| matches!(
+                e.choice,
+                Choice::Surface { .. } | Choice::Spore { .. } | Choice::Terminal { .. }
+            )),
+            "the dock carries only Canvas windows and launchable Spore shortcuts"
         );
         assert_eq!(app.dock_pins.0, original_pins);
     }
@@ -18359,6 +19146,7 @@ mod tests {
                 ))
                 .join("workspaces.json"),
             false,
+            false,
         )
         .unwrap();
         app.frame = INITIAL_FRAME;
@@ -18441,6 +19229,7 @@ mod tests {
             },
             INITIAL_FRAME,
             store_path,
+            false,
             false,
         )
         .unwrap();
@@ -20094,13 +20883,13 @@ mod tests {
 
         assert_eq!(app.displays.len(), 3, "the new topology must be adopted");
         assert_eq!(
-            app.selected_display_ids.len(),
-            3,
-            "no surviving selection falls back to the whole desktop"
+            app.selected_display_ids,
+            vec!["display-0".to_owned()],
+            "no surviving selection falls back to the primary display"
         );
         assert_eq!(
-            app.frame.width, 5_760,
-            "the frame must become the desktop that now exists"
+            app.frame.width, 1_920,
+            "the frame must fit only the primary display"
         );
         assert_eq!(app.display_frames.len(), 3);
     }
@@ -20231,6 +21020,156 @@ mod tests {
             app.status.contains("already fits"),
             "status was {:?}",
             app.status
+        );
+    }
+
+    #[test]
+    fn tiling_across_displays_keeps_each_surface_inside_one_monitor() {
+        let mut app = test_app();
+        app.displays = vec![
+            DisplayInfo {
+                id: "left".into(),
+                name: "Left".into(),
+                frame: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 1_920,
+                    height: 1_200,
+                },
+                visible_frame: Some(Rect {
+                    x: 0,
+                    y: 25,
+                    width: 1_920,
+                    height: 1_175,
+                }),
+                primary: true,
+            },
+            DisplayInfo {
+                id: "right".into(),
+                name: "Right".into(),
+                frame: Rect {
+                    x: 1_920,
+                    y: 0,
+                    width: 1_200,
+                    height: 1_920,
+                },
+                visible_frame: Some(Rect {
+                    x: 1_920,
+                    y: 25,
+                    width: 1_200,
+                    height: 1_895,
+                }),
+                primary: false,
+            },
+        ];
+        app.display_frames = app.displays.iter().map(|display| display.frame).collect();
+        app.selected_display_ids = vec!["left".into(), "right".into()];
+        app.frame = Rect {
+            x: 0,
+            y: 25,
+            width: 3_120,
+            height: 1_895,
+        };
+        app.document.chrome = SurfaceChrome {
+            canvas_padding: 12,
+            surface_gap: 8,
+            ..SurfaceChrome::default()
+        };
+        app.document.surfaces = (0..6)
+            .map(|index| Surface {
+                id: format!("s{index}"),
+                title: format!("Surface {index}"),
+                content: SurfaceContent::Scene {
+                    scene: Scene { nodes: Vec::new() },
+                },
+                presentation: SurfacePresentation::Standard,
+                inputs: Vec::new(),
+            })
+            .collect();
+        app.document.layout = Layout::Canvas {
+            placements: (0..6)
+                .map(|index| Placement {
+                    surface_id: format!("s{index}"),
+                    bounds: NormalizedRect {
+                        x: index as f32 / 6.0,
+                        y: 0.0,
+                        width: 1.0 / 6.0,
+                        height: 1.0,
+                    },
+                    layer: index as i32,
+                })
+                .collect(),
+        };
+
+        let (surfaces, displays, _, changed) =
+            app.tile_across_displays().expect("tile across displays");
+        assert_eq!(surfaces, 6);
+        assert_eq!(displays, 2);
+        assert!(changed);
+
+        let mut per_display = BTreeMap::new();
+        let Layout::Canvas { placements } = &app.document.layout else {
+            panic!("tiling keeps the Canvas layout");
+        };
+        for placement in placements {
+            let bounds = app
+                .surface_screen_bounds_for_target(&placement.surface_id, placement.bounds)
+                .expect("placed surface has screen bounds");
+            let containing = app
+                .displays
+                .iter()
+                .filter(|display| {
+                    let usable = display.usable_frame();
+                    bounds.x >= usable.x
+                        && bounds.y >= usable.y
+                        && bounds.x + bounds.width as i32 <= usable.x + usable.width as i32
+                        && bounds.y + bounds.height as i32 <= usable.y + usable.height as i32
+                })
+                .map(|display| display.id.clone())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                containing.len(),
+                1,
+                "{} must live inside exactly one monitor, got {containing:?} from {bounds:?}",
+                placement.surface_id
+            );
+            *per_display.entry(containing[0].clone()).or_insert(0usize) += 1;
+        }
+        assert_eq!(per_display.len(), 2, "both selected displays get work");
+        assert_eq!(per_display.values().sum::<usize>(), 6);
+
+        let (_, _, _, changed) = app.tile_across_displays().unwrap();
+        assert!(!changed, "tiling the same displays must be stable");
+    }
+
+    #[test]
+    fn display_target_opens_windows_in_the_usable_frames() {
+        let mut app = test_app();
+        app.displays = studio_three_displays();
+        app.display_frames = app.displays.iter().map(|display| display.frame).collect();
+        app.layout_policy = ::canvas::view::LayoutPolicy::Reflow;
+        app.apply_display_target(&DisplayTarget::Exact {
+            display_ids: vec!["left".into(), "middle".into()],
+        })
+        .expect("display target resolves");
+
+        let mut expected = app.selected_display_frames();
+        expected.sort_by_key(|frame| (frame.x, frame.y, frame.width, frame.height));
+        let mut actual = app.windows.values().copied().collect::<Vec<_>>();
+        actual.sort_by_key(|frame| (frame.x, frame.y, frame.width, frame.height));
+        assert_eq!(
+            actual, expected,
+            "host windows must open on the usable frames of the selected displays"
+        );
+        assert_eq!(
+            app.frame,
+            Rect {
+                x: 67,
+                y: 0,
+                width: 3_773,
+                height: 1_200,
+            },
+            "the shared frame is the union of the selected usable frames"
         );
     }
 
@@ -21035,6 +21974,44 @@ mod tests {
     }
 
     #[test]
+    fn brackets_recover_an_overfull_catalog_layout() {
+        let mut app = test_app();
+        app.document.id = "widget-catalog-all".into();
+        app.document.surfaces = (0..26)
+            .map(|index| Surface {
+                id: format!("widget-{index}"),
+                title: format!("Widget {index}"),
+                content: SurfaceContent::Unsupported(serde_json::json!({
+                    "kind": "test_widget"
+                })),
+                presentation: SurfacePresentation::Standard,
+                inputs: Vec::new(),
+            })
+            .collect();
+        let ids = app
+            .document
+            .surfaces
+            .iter()
+            .map(|surface| surface.id.clone())
+            .collect::<Vec<_>>();
+        app.document.layout = Layout::Canvas {
+            placements: ::canvas::compose::grid(&ids, 1, 6),
+        };
+        assert!(app.cycle_widget_catalog_page(1));
+        let Layout::Canvas { placements } = &app.document.layout else {
+            panic!("catalog stays on a canvas")
+        };
+        assert_eq!(placements.len(), 2);
+        assert_eq!(placements[0].surface_id, "widget-24");
+        assert!(app.cycle_widget_catalog_page(-1));
+        let Layout::Canvas { placements } = &app.document.layout else {
+            panic!("catalog stays on a canvas")
+        };
+        assert_eq!(placements.len(), 24);
+        assert_eq!(placements[0].surface_id, "widget-0");
+    }
+
+    #[test]
     fn brackets_page_the_resident_widget_catalog_and_wrap() {
         let mut app = test_app();
         app.document.id = "widget-catalog-all".into();
@@ -21239,7 +22216,11 @@ mod tests {
     fn overlay_fails_closed_without_selected_displays() {
         let mut app = test_app();
         app.selected_display_ids.clear();
-        let any_frame = app.displays[0].frame;
+        let any_frame = app
+            .displays
+            .first()
+            .map(|display| display.frame)
+            .unwrap_or(app.frame);
         assert!(!app.overlay_on_viewport(OverlayTarget::Center, any_frame));
         assert!(!app.overlay_on_viewport(OverlayTarget::Leftmost, any_frame));
         assert!(!app.overlay_on_viewport(OverlayTarget::Rightmost, any_frame));
@@ -21450,9 +22431,12 @@ mod tests {
         };
         assert_eq!(app.document.focused_surface_id.as_deref(), Some("sample"));
         let shell = f64::from(app.shell_bar_height_for(app.frame));
-        let content_height = f64::from(app.frame.height) - shell;
+        let dock = f64::from(app.shell_dock_height_for(app.frame));
+        let content_height = f64::from(app.frame.height) - shell - dock;
         assert_eq!(placements[0].bounds.x, 0.2);
-        assert!((f64::from(placements[0].bounds.y) - (160.0 - shell) / content_height).abs() < 1e-6);
+        assert!(
+            (f64::from(placements[0].bounds.y) - (160.0 - shell) / content_height).abs() < 1e-6
+        );
         assert_eq!(placements[0].bounds.width, 0.4);
         assert!((f64::from(placements[0].bounds.height) - 320.0 / content_height).abs() < 1e-6);
         assert!(app.runtime_revision > before);
@@ -21513,12 +22497,12 @@ mod tests {
             iced::mouse::Event::CursorMoved {
                 position: Point::new(180.0, 180.0),
             },
-            false
+            false,
         );
         let _ = app.handle_mouse(
             window,
             iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left),
-            false
+            false,
         );
         assert_eq!(app.document.focused_surface_id.as_deref(), Some("lower"));
         let Layout::Canvas { placements } = &app.document.layout else {
@@ -21569,12 +22553,12 @@ mod tests {
             iced::mouse::Event::CursorMoved {
                 position: Point::new(200.0, 240.0),
             },
-            false
+            false,
         );
         let _ = app.handle_mouse(
             right,
             iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left),
-            false
+            false,
         );
         assert_eq!(
             app.cursor,
@@ -21637,6 +22621,7 @@ mod tests {
             content: SurfaceContent::Scene {
                 scene: Scene { nodes: Vec::new() },
             },
+            presentation: SurfacePresentation::Standard,
             inputs: Vec::new(),
         });
         app.document.layout = Layout::Canvas {
@@ -21665,11 +22650,7 @@ mod tests {
         };
         let before = app.document.layout.clone();
         app.cursor = Some(grab);
-        app.handle_mouse(
-            window,
-            Event::ButtonPressed(Button::Left),
-            false,
-        );
+        app.handle_mouse(window, Event::ButtonPressed(Button::Left), false);
         assert_eq!(
             app.document.layout, before,
             "a press must not move the window at all"
@@ -21685,7 +22666,10 @@ mod tests {
         app.handle_mouse(
             window,
             Event::CursorMoved {
-                position: iced::Point::new(app.cursor.unwrap().x as f32, app.cursor.unwrap().y as f32),
+                position: iced::Point::new(
+                    app.cursor.unwrap().x as f32,
+                    app.cursor.unwrap().y as f32,
+                ),
             },
             false,
         );
@@ -21730,8 +22714,14 @@ mod tests {
             ..drawn
         };
         let stored = normalize_visible_surface_bounds_with_shell(drawn, frame, chrome, shell);
-        assert!((stored.x - placement.x).abs() < 1e-4, "{stored:?} vs {placement:?}");
-        assert!((stored.y - placement.y).abs() < 1e-4, "{stored:?} vs {placement:?}");
+        assert!(
+            (stored.x - placement.x).abs() < 1e-4,
+            "{stored:?} vs {placement:?}"
+        );
+        assert!(
+            (stored.y - placement.y).abs() < 1e-4,
+            "{stored:?} vs {placement:?}"
+        );
         assert!((stored.width - placement.width).abs() < 1e-4);
         assert!((stored.height - placement.height).abs() < 1e-4);
     }
@@ -21766,9 +22756,9 @@ mod tests {
         let shell = f64::from(app.shell_bar_height_for(app.frame));
         let top = shell + (f64::from(INITIAL_FRAME.height) - shell) * 0.1;
         for (offset, action) in [
-            (8.0, WindowAction::Close),
-            (26.0, WindowAction::Minimize),
-            (44.0, WindowAction::Maximize),
+            (23.0, WindowAction::Close),
+            (45.0, WindowAction::Minimize),
+            (67.0, WindowAction::Maximize),
         ] {
             app.cursor = Some(LogicalPoint {
                 x: left + offset,
@@ -21780,7 +22770,7 @@ mod tests {
             );
         }
         app.cursor = Some(LogicalPoint {
-            x: left + 60.0,
+            x: left + 80.0,
             y: top + 10.0,
         });
         assert_eq!(app.hit_test_surface_control(), None);
@@ -21793,17 +22783,17 @@ mod tests {
 
         let original_layout = app.document.layout.clone();
         app.cursor = Some(LogicalPoint {
-            x: left + 44.0,
+            x: left + 67.0,
             y: top + 10.0,
         });
         let _ = app.handle_mouse(
             window,
             iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left),
-            false
+            false,
         );
         assert!(app.maximized_surfaces.contains("sample"));
         app.cursor = Some(LogicalPoint {
-            x: 44.0,
+            x: 67.0,
             y: shell + 10.0,
         });
         assert_eq!(
@@ -21813,7 +22803,7 @@ mod tests {
         let _ = app.handle_mouse(
             window,
             iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left),
-            false
+            false,
         );
         assert!(!app.maximized_surfaces.contains("sample"));
         assert_eq!(app.document.layout, original_layout);
@@ -21835,7 +22825,7 @@ mod tests {
         app.decoded.clear();
         app.ensure_scene_decoded();
         app.cursor = Some(LogicalPoint {
-            x: left + 8.0,
+            x: left + 23.0,
             y: top + 10.0,
         });
         assert_eq!(
@@ -22442,10 +23432,7 @@ mod tests {
 
     #[test]
     fn hidden_live_sources_suspend_and_reconnect_without_replaying_stale_frames() {
-        let dir = std::env::temp_dir().join(format!(
-            "canvas-live-hidden-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("canvas-live-hidden-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("cam.jpg");
         image::RgbImage::from_pixel(4, 4, image::Rgb([9, 9, 9]))
@@ -22666,6 +23653,7 @@ mod tests {
             INITIAL_FRAME,
             path,
             false,
+            false,
         )
         .unwrap();
 
@@ -22679,24 +23667,41 @@ mod tests {
     }
 
     #[test]
-    fn canvas_window_opens_maximized_with_native_chrome() {
+    fn canvas_window_opens_frameless_at_the_selected_display_frame() {
         let frame = Rect {
             x: 3840,
             y: 0,
             width: 1920,
             height: 1200,
         };
-        let settings = canvas_window_settings(frame, false);
+        let settings = canvas_window_settings(frame, false, false);
         assert_eq!(settings.size, Size::new(1920.0, 1200.0));
         assert!(matches!(
             settings.position,
             iced::window::Position::Specific(Point { x: 3840.0, y: 0.0 })
         ));
-        assert!(settings.decorations);
-        assert!(settings.maximized);
+        assert!(!settings.decorations, "the in-app shell is the chrome");
+        assert!(!settings.maximized, "never let AppKit choose the screen");
         assert!(!settings.fullscreen);
         assert!(!settings.exit_on_close_request);
         assert!(settings.visible);
+    }
+
+    #[test]
+    fn canvas_native_chrome_is_an_explicit_opt_in() {
+        let frame = Rect {
+            x: 0,
+            y: 25,
+            width: 1920,
+            height: 1175,
+        };
+        let settings = canvas_window_settings(frame, false, true);
+        assert!(settings.decorations);
+        assert!(!settings.maximized);
+        assert!(!settings.fullscreen);
+        assert!(native_chrome_from_env(Some("1")));
+        assert!(!native_chrome_from_env(None));
+        assert!(!native_chrome_from_env(Some("true")));
     }
 
     #[test]
@@ -22707,7 +23712,7 @@ mod tests {
             width: 1920,
             height: 1200,
         };
-        let settings = canvas_window_settings(frame, true);
+        let settings = canvas_window_settings(frame, true, false);
         assert!(!settings.decorations);
         assert!(settings.fullscreen);
         assert!(!settings.maximized);
@@ -22765,13 +23770,13 @@ mod tests {
             iced::mouse::Event::CursorMoved {
                 position: Point::new(200.0, 200.0),
             },
-            false
+            false,
         );
 
         let _ = app.handle_mouse(
             window,
             iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left),
-            false
+            false,
         );
         assert!(app.desktop_press.is_some());
         assert_ne!(app.status, "Zoomed the Canvas window.");
@@ -22779,7 +23784,7 @@ mod tests {
         let _ = app.handle_mouse(
             window,
             iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left),
-            false
+            false,
         );
         assert_eq!(app.status, "Zoomed the Canvas window.");
         assert!(app.desktop_press.is_none());
@@ -22796,13 +23801,13 @@ mod tests {
             iced::mouse::Event::CursorMoved {
                 position: Point::new(200.0, 200.0),
             },
-            false
+            false,
         );
         for _ in 0..2 {
             let _ = app.handle_mouse(
                 window,
                 iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left),
-            false
+                false,
             );
         }
         assert_ne!(app.status, "Zoomed the Canvas window.");

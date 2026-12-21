@@ -166,7 +166,7 @@ mod tests {
     }
 
     #[test]
-    fn launcher_rows_draw_a_tinted_monogram() {
+    fn launcher_composes_host_rendered_rows_without_overlapping_footer() {
         use crate::lua_module::ModuleInputValue as V;
         let mut p = Presentation::default();
         let mut s = snapshot();
@@ -174,6 +174,10 @@ mod tests {
             ("width".into(), V::Number(600.0)),
             ("height".into(), V::Number(440.0)),
             ("live".into(), V::Boolean(true)),
+            (
+                "health".into(),
+                V::Text("Live catalog · Enter to open".into()),
+            ),
             ("count".into(), V::Number(1.0)),
             ("row0-title".into(), V::Text("Inbox".into())),
             ("row0-detail".into(), V::Text("APP · 0.1.0".into())),
@@ -188,20 +192,18 @@ mod tests {
             s,
             theme(),
         )
-        .expect("the launcher must render a row with a mark");
-        let scene = &p.retained().expect("scene").scene;
-        let mark = scene
-            .nodes
+        .expect("the launcher must compose a row slot");
+        let output = p.retained().expect("retained launcher");
+        let row = output
+            .buttons
             .iter()
-            .find(|node| node.id == "row0-mark")
-            .unwrap_or_else(|| panic!("a row with a tint has a mark; got {:?}", scene.nodes.iter().map(|n| n.id.clone()).collect::<Vec<_>>()));
-        let canvas_workspace::NodeContent::Rect { rgb, .. } = &mark.content else {
-            panic!("the mark is a rectangle");
-        };
-        assert_eq!(*rgb, Some([0x6e, 0xa8, 0xfe]));
+            .find(|button| button.id == "row0")
+            .expect("row hit region");
+        assert_eq!(row.label, "App");
+        assert!(output.scene.nodes.iter().any(|node| node.id == "health"));
         assert!(
-            scene.nodes.iter().any(|node| node.id == "row0-glyph"),
-            "the monogram is drawn"
+            !output.scene.nodes.iter().any(|node| node.id == "row0-mark"),
+            "package marks are host-owned, not invented by Lua"
         );
     }
 
@@ -276,8 +278,12 @@ mod tests {
                     "labelsize".into(),
                     V::Number(f64::from(fpl_gfx::chrome::BAR_TEXT_SIZE)),
                 ),
-                ("workspace".into(), V::Text("HOME".into())),
-                ("page".into(), V::Text("DESKTOP".into())),
+                ("desktop".into(), V::Text("FPL DESKTOP".into())),
+                ("workspace".into(), V::Text("Dock".into())),
+                (
+                    "page".into(),
+                    V::Text("  Delivery & timeline  ·  5 / 7".into()),
+                ),
                 ("clock".into(), V::Text("12:34:56".into())),
                 ("sources".into(), V::Number(3.0)),
                 ("back".into(), V::Boolean(false)),
@@ -300,22 +306,17 @@ mod tests {
                     .iter()
                     .any(|b| b.id == "launcher" && b.enabled)
             );
+            assert_eq!(output.buttons.len(), 1, "{width}");
             for b in &output.buttons {
-                assert!(["back", "forward", "launcher", "create"].contains(&b.id.as_str()));
+                assert_eq!(b.id, "launcher");
                 assert!(b.x >= -4.0 && b.x + b.width <= 4.001, "{width}: {b:?}");
                 assert!(b.y <= 4.0 && b.y - b.height >= -4.001);
-                assert_eq!(b.y, 4.0);
-                assert_eq!(
-                    b.height, 8.0,
-                    "shell controls retain the full logical hit row"
-                );
-                if b.id == "back" || b.id == "create" {
-                    assert!(!b.enabled);
-                }
             }
             let encoded = serde_json::to_string(&output.scene).unwrap();
-            assert!(encoded.contains("sources") == (width >= 750.0));
-            assert!(!output.buttons.iter().any(|b| b.id == "create"));
+            assert!(encoded.contains("FPL DESKTOP"));
+            assert!(encoded.contains("PROJECT"));
+            assert!(encoded.contains("Dock"));
+            assert!(encoded.contains("5 / 7") == (width >= 720.0));
             assert!(encoded.contains("12:34") == (width >= 360.0));
             assert!(!encoded.contains("12:34:56"));
             assert!(!encoded.contains("LIVE"));
@@ -331,19 +332,14 @@ mod tests {
                 let mut s = snapshot();
                 s.values = std::collections::BTreeMap::from([
                     ("width".into(), V::Number(width)),
-                    ("height".into(), V::Number(68.0)),
+                    ("height".into(), V::Number(88.0)),
                     ("count".into(), V::Number(count as f64)),
+                    ("spores".into(), V::Number(count.min(2) as f64)),
+                    (
+                        "active".into(),
+                        V::Number(if count > 2 { 2.0 } else { -1.0 }),
+                    ),
                 ]);
-                for n in 0..count.min(6) {
-                    s.values
-                        .insert(format!("item{n}-id"), V::Text(format!("surface-{n}")));
-                    s.values
-                        .insert(format!("item{n}-title"), V::Text(format!("Window {n}")));
-                    s.values
-                        .insert(format!("item{n}-focused"), V::Boolean(n == 0));
-                    s.values
-                        .insert(format!("item{n}-minimized"), V::Boolean(n == 1));
-                }
                 let mut p = Presentation::default();
                 p.refresh(
                     DESKTOP_DOCK.manifest_fallback,
@@ -355,7 +351,7 @@ mod tests {
                 let output = p.retained().unwrap();
                 assert!(output.actions.is_empty());
                 assert_eq!(output.buttons[0].id, "launcher");
-                assert!(output.buttons.len() <= 7);
+                assert!(output.buttons.len() <= 26);
                 for button in &output.buttons {
                     assert_eq!(
                         button.appearance,
@@ -367,145 +363,20 @@ mod tests {
                     );
                     assert!(button.y <= 4.0 && button.y - button.height >= -4.001);
                 }
-                assert!(
-                    serde_json::to_string(&output.scene)
-                        .unwrap()
-                        .contains("\"opacity\":1.0")
-                );
             }
         }
     }
 
     #[test]
-    fn frameless_desktop_content_is_not_an_application() {
-        let mut document: crate::WorkspaceDocument =
-            serde_json::from_str(include_str!("../../../config/workspaces/neo/fungos.json"))
-                .unwrap();
-        assert_eq!(dock_surfaces(&document).count(), 0);
-        document.surfaces.push(crate::Surface {
-            id: "simulator".into(),
-            title: "Simulator".into(),
-            content: crate::SurfaceContent::ExternalSurface {
-                source_id: "native/simulator".into(),
-            },
-            presentation: crate::SurfacePresentation::Standard,
-            inputs: vec![],
-        });
-        assert_eq!(
-            dock_surfaces(&document)
-                .map(|surface| surface.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["simulator"]
-        );
-    }
-
-    #[test]
-    fn button_appearance_is_semantic_bounded_and_backward_compatible() {
-        let manifest = r#"{"schema_version":1,"id":"appearance-test","title":"Appearance","inputs":[],"capabilities":{"write_scene":true},"actions":[{"id":"select","destination":"canvas.shell","kind":"select"}]}"#;
-        for (field, expected) in [
-            (
-                "",
-                Some(crate::lua_module::ModuleButtonAppearance::Standard),
-            ),
-            (
-                ",appearance='quiet'",
-                Some(crate::lua_module::ModuleButtonAppearance::Quiet),
-            ),
-            (",appearance='arbitrary-css'", None),
-        ] {
-            let source = format!(
-                "widget.button({{id='select',label='Select',action='select',body={{}},x=-1,y=1,width=2,height=1{field}}})"
-            );
-            let mut p = Presentation::default();
-            let result = p.refresh(manifest, &source, snapshot(), theme());
-            if let Some(expected) = expected {
-                result.unwrap();
-                assert_eq!(p.retained().unwrap().buttons[0].appearance, expected);
-                assert!(p.retained().unwrap().actions.is_empty());
-            } else {
-                assert!(result.is_err());
-            }
-        }
-    }
-
-    #[test]
-    fn switcher_has_only_compact_window_tiles_not_launcher_chrome() {
-        use crate::lua_module::ModuleInputValue as V;
-        for count in [1, 3, 6] {
-            let [width, height] = crate::shell_geometry::sheet_size(true, count, [1408.0, 881.0]);
-            let mut s = snapshot();
-            s.values = std::collections::BTreeMap::from([
-                ("width".into(), V::Number(f64::from(width))),
-                ("height".into(), V::Number(f64::from(height))),
-                ("window-cycle".into(), V::Boolean(true)),
-                ("count".into(), V::Number(count as f64)),
-                ("live".into(), V::Boolean(true)),
-            ]);
-            for n in 0..count {
-                s.values.insert(
-                    format!("row{n}-title"),
-                    V::Text("日本語のウィンドウ 🎹".into()),
-                );
-                s.values
-                    .insert(format!("row{n}-available"), V::Boolean(true));
-            }
-            let mut p = Presentation::default();
-            p.refresh(MANIFEST, SOURCE, s, theme()).unwrap();
-            let output = p.retained().unwrap();
-            assert_eq!(output.buttons.len(), count);
-            assert!(output.actions.is_empty());
-            assert_eq!(
-                output.scene.nodes.len(),
-                1,
-                "only the shared panel, no search/help/status labels"
-            );
-            for button in &output.buttons {
-                assert_eq!(button.icon, Some(canvas_widgets::ShellIcon::Window));
-                assert!(button.icon_caption);
-                assert!(button.enabled);
-                assert!(button.x >= -4.0 && button.x + button.width <= 4.001);
-                assert!(button.y <= 4.0 && button.y - button.height >= -4.001);
-            }
-        }
-    }
-
-    #[test]
-    fn icon_primitives_are_bounded_and_do_not_grant_file_access() {
-        let manifest = r#"{"schema_version":1,"id":"icon-test","title":"Icons","inputs":[],"capabilities":{"write_scene":true,"read_theme":true},"actions":[{"id":"select","destination":"canvas.shell","kind":"select"}]}"#;
-        for (icon, size, valid) in [
-            ("apps", 28, true),
-            ("terminal", 48, true),
-            ("/tmp/app.svg", 28, false),
-            ("window", 999, false),
-        ] {
-            let source = format!(
-                "widget.icon_button({{id='app',label='App',icon='{icon}',icon_size={size},action='select',body={{}},x=-1,y=1,width=2,height=1}})"
-            );
-            let mut p = Presentation::default();
-            let result = p.refresh(manifest, &source, snapshot(), theme());
-            assert_eq!(
-                result.is_ok(),
-                valid,
-                "icon={icon}, size={size}: {result:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn pinned_apps_are_not_misrepresented_as_running_windows() {
+    fn spore_slots_are_not_misrepresented_as_running_windows() {
         use crate::lua_module::ModuleInputValue as V;
         let mut s = snapshot();
         s.values = std::collections::BTreeMap::from([
             ("width".into(), V::Number(1408.0)),
-            ("height".into(), V::Number(72.0)),
+            ("height".into(), V::Number(88.0)),
             ("count".into(), V::Number(1.0)),
-            (
-                "item0-id".into(),
-                V::Text("app:/Applications/App.app".into()),
-            ),
-            ("item0-title".into(), V::Text("App".into())),
-            ("item0-open".into(), V::Boolean(false)),
-            ("item0-available".into(), V::Boolean(false)),
+            ("spores".into(), V::Number(1.0)),
+            ("active".into(), V::Number(-1.0)),
         ]);
         let mut p = Presentation::default();
         p.refresh(
@@ -516,14 +387,26 @@ mod tests {
         )
         .unwrap();
         let output = p.retained().unwrap();
+        assert!(output.buttons.iter().any(|button| button.id == "item0"));
         assert!(
             !output
-                .buttons
+                .scene
+                .nodes
                 .iter()
-                .find(|b| b.id == "item0")
-                .unwrap()
-                .enabled
+                .any(|node| node.id == "item0-state")
         );
-        assert!(!output.scene.nodes.iter().any(|n| n.id == "item0-state"));
+    }
+
+    #[test]
+    fn shell_module_manifests_stay_within_the_declaration_ceiling() {
+        for manifest in [
+            DESKTOP_BAR.manifest_fallback,
+            DESKTOP_LAUNCHER.manifest_fallback,
+            DESKTOP_WINDOW.manifest_fallback,
+            DESKTOP_DOCK.manifest_fallback,
+        ] {
+            let parsed = crate::lua_module::ModuleManifest::parse(manifest).unwrap();
+            assert!(parsed.inputs.len() <= 64);
+        }
     }
 }

@@ -78,7 +78,7 @@ pub struct DisplayPolicy {
 impl Default for DisplayPolicy {
     fn default() -> Self {
         Self {
-            target: DisplayTarget::All,
+            target: DisplayTarget::Primary,
             overlays: OverlaySettings::default(),
         }
     }
@@ -98,7 +98,7 @@ impl DisplayPolicy {
                     }
                 }
             }
-            DisplayTarget::All => {}
+            DisplayTarget::Primary | DisplayTarget::All => {}
             DisplayTarget::Ordinals { ordinals } => {
                 for ordinal in ordinals {
                     if *ordinal > display_ids.len() {

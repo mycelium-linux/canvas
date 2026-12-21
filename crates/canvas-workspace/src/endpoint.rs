@@ -191,6 +191,17 @@ impl Endpoint {
             "document":self.session.as_ref().and_then(Workspaces::document),
             "sessions":self.sessions.projection(now_ms())
         });
+        if let Some(visual) = self
+            .session
+            .as_ref()
+            .and_then(|session| session.visual_theme().ok().flatten())
+        {
+            snapshot["surface_raised"] = serde_json::json!(visual.surface_raised);
+            snapshot["surface_accent"] = serde_json::json!(visual.surface_accent);
+            snapshot["panel_opacity"] = serde_json::json!(visual.panel_opacity);
+            snapshot["radius_lg"] = serde_json::json!(visual.metrics.radius_lg);
+            snapshot["radius_sm"] = serde_json::json!(visual.metrics.radius_sm);
+        }
         snapshot["observer"] =
             serde_json::to_value(self.observer.current(std::time::Instant::now()))
                 .unwrap_or(serde_json::Value::Null);

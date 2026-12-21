@@ -6,6 +6,8 @@ pub mod background_picker;
 pub mod briefing;
 pub mod bus;
 pub mod chart;
+#[cfg(feature = "lua-scenes")]
+pub mod chrome_regions;
 pub mod compose;
 pub mod control;
 pub mod display;
@@ -39,9 +41,9 @@ pub mod screensaver;
 pub mod shell_dock;
 pub mod shell_geometry;
 pub mod shell_launcher;
-pub mod spore_catalog;
 #[cfg(feature = "lua-scenes")]
 pub mod shell_presentation;
+pub mod spore_catalog;
 #[cfg(feature = "lua-scenes")]
 pub mod stream_binding;
 pub mod stream_contract;
@@ -54,4 +56,11 @@ pub mod workspace_mirror;
 pub mod workspace_store;
 
 pub const DESKTOP_BAR_HEIGHT: u32 = fpl_gfx::chrome::BAR_HEIGHT;
+
+/// The same sans family the Android shell resolves (`sans-serif` /
+/// `sans-serif-medium`): Roboto, bundled into desktop Canvas so macOS does not
+/// fall back to San Francisco and split the shared visual system.
+pub const UI_FONT_FAMILY: &str = "Roboto";
+pub const UI_FONT: iced::Font = iced::Font::with_name(UI_FONT_FAMILY);
+
 pub use canvas_workspace::*;

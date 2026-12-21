@@ -842,7 +842,7 @@ impl TextMeasurer for CanvasTextMeasurer {
         buffer.set_text(
             font_system.raw(),
             text,
-            &iced_text::to_attributes(iced::Font::default()),
+            &iced_text::to_attributes(crate::UI_FONT),
             cosmic_text::Shaping::Advanced,
             None,
         );
@@ -1602,7 +1602,7 @@ fn validate_retained_output(
 }
 
 impl ModuleInputValue {
-    fn kind(&self) -> InputKind {
+    pub(crate) fn kind(&self) -> InputKind {
         match self {
             Self::Number(_) => InputKind::Number,
             Self::Text(_) => InputKind::Text,

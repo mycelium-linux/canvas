@@ -2102,6 +2102,7 @@ mod tests {
                 content: SurfaceContent::ProjectResource {
                     resource_id: "docs".into(),
                 },
+                presentation: crate::SurfacePresentation::Standard,
                 inputs: Vec::new(),
             }],
             layout: Layout::Surface {
@@ -2196,6 +2197,7 @@ mod tests {
                 content: SurfaceContent::ProjectResource {
                     resource_id: "invoice".into(),
                 },
+                presentation: crate::SurfacePresentation::Standard,
                 inputs: Vec::new(),
             }],
             bindings: Vec::new(),

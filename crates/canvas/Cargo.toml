@@ -35,7 +35,7 @@ canvas-widgets = { path = "../canvas-widgets", features = ["live"] }
 canvas-model-viewer = { path = "../canvas-model-viewer" }
 anyhow.workspace = true
 canvas-core.workspace = true
-iced = { version = "0.14", default-features = false, features = ["wgpu", "tokio", "canvas", "image-without-codecs", "x11", "wayland", "markdown", "highlighter"] }
+iced = { version = "0.14", default-features = false, features = ["wgpu", "tokio", "canvas", "image-without-codecs", "svg", "x11", "wayland", "markdown", "highlighter"] }
 iced_runtime = "0.14"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 libc = "0.2"

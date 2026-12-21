@@ -558,7 +558,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn std::er
         Err(error) => return Err(format!("appearance.json rejected: {error}").into()),
     }
     let (receiver, socket_guard, _wake) = start_server()?;
-    let mut app = App::new(receiver, socket_guard, initial_frame, store_path, false)?;
+    let mut app = App::new(receiver, socket_guard, initial_frame, store_path, false, false)?;
     if let Ok(path) = std::env::var("CANVAS_QUALIFY_PRELOAD_UNDERGROWTH") {
         let path = PathBuf::from(path);
         let (handle, media_type, source_px) = decode_image(&path).map_err(|failure| failure.message)?;
