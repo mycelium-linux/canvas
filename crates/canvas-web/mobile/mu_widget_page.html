@@ -11,12 +11,12 @@
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent; color: #f2f6fa; overflow: hidden; }
   body { font: 14px/1.28 "Noto Sans", "Roboto", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
   #tile { height: 100%; width: 100%; display: flex; flex-direction: column; padding: 9px 12px 10px;
-    background: linear-gradient(180deg, rgba(10,17,25,0.84), rgba(5,10,16,0.80));
+    background: linear-gradient(180deg, rgba(7,13,20,0.97), rgba(4,8,13,0.96));
     border: 2px solid rgba(104, 226, 199, 0.38); border-radius: 12px; overflow: hidden;
     box-shadow: 0 6px 18px rgba(0,0,0,0.22); }
   #tile.focused { border-color: #68e2c7; box-shadow: 0 0 0 2px rgba(104,226,199,.20) inset, 0 6px 18px rgba(0,0,0,.26); }
   .tile-head { flex: 0 0 auto; display: flex; align-items: flex-start; margin-bottom: 4px; }
-  .tile-title { flex: 1 1 auto; min-width: 0; font-size: 20px; line-height: 1.1; font-weight: 750; color: #f7fafc;
+  .tile-title { flex: 1 1 auto; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 20px; line-height: 1.1; font-weight: 750; color: #f7fafc;
     white-space: normal; overflow-wrap: anywhere; letter-spacing: -0.015em; }
   #tile.tile-large .tile-title, #tile.tile-hero .tile-title { font-size: 26px; }
   #tile.tile-wide.tile-short .tile-title { font-size: 18px; }
@@ -49,10 +49,10 @@
   .dot.warning { background: #ffd166; }
   .dot.critical { background: #ff7c7c; }
   .node-label { font-weight: 700; font-size: 13px; line-height: 1.16; color: #f0f5f9; overflow-wrap: anywhere; }
-  .node-detail { grid-column: 2; color: #b2c2d0; font-size: 10.5px; line-height: 1.18; overflow-wrap: anywhere;
+  .node-detail { grid-column: 2; color: #c3d2df; font-size: 10.5px; line-height: 1.18; overflow-wrap: anywhere;
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .node.dense { padding: 1px 0; }
-  .node.dense .node-detail { white-space: nowrap; text-overflow: ellipsis; display: block; }
+  .node.dense .node-detail { white-space: nowrap; text-overflow: ellipsis; display: block; -webkit-line-clamp: 1; }
   .node.dense .node-label { font-size: 12px; }
   .tile-short .node, .tile-small .node { padding: 1px 0; column-gap: 5px; }
   .tile-short .node-detail { white-space: nowrap; text-overflow: ellipsis; display: block; }
@@ -63,14 +63,14 @@
   #tile.tile-large .node-label { font-size: 19px; line-height: 1.18; }
   #tile.tile-large .node-detail { font-size: 13px; line-height: 1.22; -webkit-line-clamp: 2; }
   #tile.tile-large .node.dense .node-label { font-size: 17px; }
-  #tile.tile-large .node.dense .node-detail { font-size: 12.5px; }
+  #tile.tile-large .node.dense .node-detail { font-size: 12.5px; white-space: nowrap; text-overflow: ellipsis; display: block; -webkit-line-clamp: 1; }
   .bars { display: flex; flex-direction: column; gap: 2px; height: 100%; justify-content: center; }
-  .bar-row { display: grid; grid-template-columns: minmax(54px, 0.85fr) minmax(0, 2fr) 44px; gap: 6px; align-items: center; font-size: 11px; line-height: 1.12; }
+  .bar-row { display: grid; grid-template-columns: minmax(150px, 1.65fr) minmax(70px, 0.75fr) 38px; gap: 8px; align-items: center; font-size: 12px; line-height: 1.15; }
   .bar-label { color: #e6eef5; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bar-track { display: block; height: 8px; background: #1a2631; border-radius: 4px; overflow: hidden; }
   .bar-fill { display: block; height: 100%; background: linear-gradient(90deg, #2f6fed, #59b9f5); border-radius: 5px; }
   .bar-value { text-align: right; color: #b8c8d6; font-variant-numeric: tabular-nums; font-weight: 600; }
-  .card-body { color: #d6e1ea; font-size: 13px; line-height: 1.32; overflow: hidden; overflow-wrap: anywhere; }
+  .card-body { color: #dbe6ef; font-size: 13px; display: -webkit-box; -webkit-line-clamp: 12; -webkit-box-orient: vertical; line-height: 1.32; overflow: hidden; overflow-wrap: anywhere; }
   .md-h { margin: 2px 0 4px; color: #f4f8fb; font-weight: 750; line-height: 1.14; letter-spacing: -0.01em; }
   .md-h1 { font-size: 22px; } .md-h2 { font-size: 18px; } .md-h3 { font-size: 15px; }
   .md-h4, .md-h5, .md-h6 { font-size: 13px; color: #c9d8e5; }
@@ -89,12 +89,16 @@
   .diff-line { display: block; font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
   .diff-add { color: #7af0cf; background: rgba(20,80,60,.25); }
   .diff-del { color: #ff9e9e; background: rgba(90,25,25,.25); }
-  .event { display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: 6px; padding: 2px 0; border-bottom: 1px solid rgba(52,72,90,.45); font-size: 11.5px; }
+  .event { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; padding: 3px 0; border-bottom: 1px solid rgba(52,72,90,.45); font-size: 12px; line-height: 1.2; }
+  .event-message { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   .event-time { color: #93a9bb; font-variant-numeric: tabular-nums; }
-  .kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 5px; height: 100%; }
+  .kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(52px, 1fr); align-content: start; gap: 6px; height: 100%; overflow: hidden; }
+  .kpis.kpis-many { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #tile.tile-wide .kpis.kpis-many { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #tile.tile-wide.tile-short .kpis.kpis-many { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   #tile.tile-wide.tile-short .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .kpi { background: rgba(18,27,37,.80); border: 1px solid rgba(54,76,94,.85); border-radius: 8px; padding: 3px 7px 4px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-start; min-height: 0; }
-  .kpi-label { font-size: 11px; color: #b9ccdc; white-space: normal; overflow-wrap: anywhere; line-height: 1.16; padding: 0; margin: 0; flex: 0 0 auto; }
+  .kpi { background: rgba(15,24,34,.96); border: 1px solid rgba(54,76,94,.85); border-radius: 8px; padding: 3px 7px 4px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-start; min-height: 0; }
+  .kpi-label { font-size: 11px; color: #c9d8e5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.16; padding: 0; margin: 0; flex: 0 0 auto; }
   .kpi-value { font-size: 22px; font-weight: 750; color: #f7fafc; font-variant-numeric: tabular-nums; line-height: 1.06; margin-top: 1px; flex: 0 0 auto; }
   #tile.tile-wide.tile-short .kpi-value { font-size: 21px; }
   .kpi-track { height: 4px; background: #1a2631; border-radius: 4px; overflow: hidden; margin-top: 2px; flex: 0 0 auto; }

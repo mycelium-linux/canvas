@@ -2156,6 +2156,7 @@ public final class TvActivity extends Activity {
                 else { lastProjection=""; refreshWorkspace(); }
             }
         });
+        button.setSingleLine(true); button.setEllipsize(android.text.TextUtils.TruncateAt.END); button.setMaxWidth(dp(190));
         button.setMinHeight(0); button.setMinimumHeight(0);
         LinearLayout.LayoutParams bounds=new LinearLayout.LayoutParams(-2,dp(ShellChrome.controlHeight()));
         bounds.setMargins(dp(4),0,0,0); selector.addView(button,bounds);
@@ -2198,26 +2199,17 @@ public final class TvActivity extends Activity {
         }
         if(!selected.equals(menuProject)) {
             menuProject=selected; menuSection=""; menuExpanded=false;
-            for(int i=0;i<items.length();i++) {
-                JSONObject item=items.getJSONObject(i);
-                if(item.has("children") && menuContains(item,selected)) menuSection=item.getString("id");
-            }
         }
         View focused=selector.getFocusedChild();
         String focusedTag=focused != null && focused.getTag()!=null ? focused.getTag().toString() : "";
         selector.removeAllViews();
         String desktopLabel=DesktopIdentity.label(desktopId);
-        TextView identity=new TextView(this); identity.setText(DesktopIdentity.barLabel(desktopId));
+        TextView identity=new TextView(this); identity.setText(DesktopIdentity.label(desktopId));
         identity.setTextSize(Math.max(10, ShellChrome.textSize()-1)); identity.setTextColor(Color.parseColor(palette.getString("text_muted")));
         identity.setIncludeFontPadding(false); identity.setLetterSpacing(0.08f);
         identity.setGravity(Gravity.CENTER_VERTICAL); identity.setPadding(0,0,dp(ShellChrome.barPadding()),0);
         identity.setContentDescription("Desktop " + desktopLabel);
         selector.addView(identity,new LinearLayout.LayoutParams(-2,barHeight()));
-        TextView projectTag=new TextView(this); projectTag.setText("PROJECT");
-        projectTag.setTextSize(Math.max(10, ShellChrome.textSize()-1)); projectTag.setTextColor(Color.parseColor(palette.getString("text_muted")));
-        projectTag.setIncludeFontPadding(false); projectTag.setLetterSpacing(0.08f);
-        projectTag.setGravity(Gravity.CENTER_VERTICAL); projectTag.setPadding(dp(ShellChrome.barPadding()),0,dp(4),0);
-        selector.addView(projectTag,new LinearLayout.LayoutParams(-2,barHeight()));
         String selectedName=selected;
         JSONArray catalogProjects=catalog.getJSONArray("projects");
         for(int i=0;i<catalogProjects.length();i++) if(catalogProjects.getJSONObject(i).getString("id").equals(selected)) selectedName=catalogProjects.getJSONObject(i).getString("name");
@@ -2255,13 +2247,6 @@ public final class TvActivity extends Activity {
             wireWorkspaceFocus();
             return;
         }
-        TextView desktopTag=new TextView(this); desktopTag.setText("DESKTOP");
-        desktopTag.setTextSize(Math.max(10, ShellChrome.textSize()-1));
-        desktopTag.setTextColor(Color.parseColor(palette.getString("text_muted")));
-        desktopTag.setIncludeFontPadding(false); desktopTag.setLetterSpacing(0.08f);
-        desktopTag.setGravity(Gravity.CENTER_VERTICAL);
-        desktopTag.setPadding(dp(ShellChrome.barPadding()),0,dp(4),0);
-        selector.addView(desktopTag,new LinearLayout.LayoutParams(-2,barHeight()));
         for (String candidate : DesktopIdentity.IDS) {
             final String choice = candidate;
             Button desktopButton=new Button(this);
@@ -2294,20 +2279,6 @@ public final class TvActivity extends Activity {
             Button library=new Button(this);library.setText("Library");library.setTextSize(ShellChrome.textSize());
             styleControl(library,palette,libraryScreen!=null);library.setOnClickListener(v -> showLibrary());
             selector.addView(library,new LinearLayout.LayoutParams(-2,barHeight()));
-        }
-        JSONArray pages=projection.getJSONObject("document").optJSONArray("pages");
-        if(pages != null && pages.length()>0) for(int i=0;i<=pages.length();i++) {
-            final int page=i; Button button=new Button(this);
-            button.setText(i==0 ? "Overview" : pages.getJSONObject(i-1).getString("name"));button.setTextSize(ShellChrome.textSize());
-            styleControl(button,palette,i==projection.getJSONObject("document").optInt("active_page",0));
-            button.setOnClickListener(v -> {
-                pageRotation.defer(android.os.SystemClock.uptimeMillis(), rotationInterval);
-                String error=nativeSelectPage(page);
-                if(error == null || !error.isEmpty()) showStatus("View switch failed: "+error);
-                else {lastProjection="";refreshWorkspace();}
-            });
-            button.setMinHeight(0);button.setMinimumHeight(0);
-            selector.addView(button,new LinearLayout.LayoutParams(-2,barHeight()));
         }
         wireWorkspaceFocus();
     }

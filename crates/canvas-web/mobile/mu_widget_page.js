@@ -64,6 +64,15 @@
   function normalizeText(value) {
     return String(value == null ? '' : value).trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   }
+  function cleanBarLabel(label) {
+    return String(label == null ? '' : label).replace(/^[0-9a-f]{7,40}\s*[·:-]\s*/i, '');
+  }
+  function fitRows(rows, rowPx, reservePx) {
+    var h = window.innerHeight || 0;
+    if (!h) return rows;
+    var max = Math.max(1, Math.floor((h - (reservePx || 64)) / rowPx));
+    return rows.slice(0, max);
+  }
   function mdToHtml(markdown, title) {
     var source = String(markdown == null ? '' : markdown).replace(/\r\n?/g, '\n');
     var lines = source.split('\n');
@@ -153,9 +162,9 @@
       raw.forEach(function (p) { max = Math.max(max, Number(p.y) || 0); });
       if (max <= 0) max = 1;
       var caption = (xLabel || yLabel) ? '<div class="bars-axis"><span>' + esc(xLabel) + '</span><span>' + esc(yLabel) + '</span></div>' : '';
-      return '<div class="bars">' + caption + raw.map(function (p) {
+      return '<div class="bars">' + caption + fitRows(raw, 24, 72).map(function (p) {
         var value = Number(p.y) || 0;
-        var label = p.label != null ? p.label : (p.id != null ? p.id : p.x);
+        var label = cleanBarLabel(p.label != null ? p.label : (p.id != null ? p.id : p.x));
         return '<div class="bar-row"><span class="bar-label">' + esc(label) + '</span>'
           + '<span class="bar-track"><span class="bar-fill" style="width:' + Math.min(100, value / max * 100).toFixed(1) + '%"></span></span>'
           + '<span class="bar-value">' + esc(value) + '</span></div>';
@@ -218,7 +227,7 @@
   function statusList(nodes, title) {
     if (!Array.isArray(nodes) || !nodes.length) return '<div class="empty">no nodes</div>';
     var dense = nodes.length > 4 ? ' dense' : '';
-    return nodes.map(function (n) {
+    return fitRows(nodes, dense ? 34 : 44, 64).map(function (n) {
       var label = String(n.label || '');
       if (title && normalizeText(label) === normalizeText(title)) label = 'Status';
       var detail = dedupeDetail(n.label, n.detail);
@@ -233,9 +242,9 @@
     var max = 0;
     bars.forEach(function (b) { max = Math.max(max, Number(b.value) || 0); });
     if (max <= 0) max = 1;
-    return '<div class="bars">' + bars.map(function (b) {
+    return '<div class="bars">' + fitRows(bars, 24, 64).map(function (b) {
       var value = Number(b.value) || 0;
-      return '<div class="bar-row"><span class="bar-label">' + esc(b.label || '') + '</span>'
+      return '<div class="bar-row"><span class="bar-label">' + esc(cleanBarLabel(b.label || '')) + '</span>'
         + '<span class="bar-track"><span class="bar-fill" style="width:' + Math.min(100, value / max * 100).toFixed(1) + '%"></span></span>'
         + '<span class="bar-value">' + esc(value) + (unit ? ' ' + esc(unit) : '') + '</span></div>';
     }).join('') + '</div>';
@@ -243,7 +252,7 @@
   function metricBoard(spec) {
     var metrics = Array.isArray(spec.metrics) ? spec.metrics : [];
     if (!metrics.length) return '<div class="empty">no metrics</div>';
-    return '<div class="kpis">' + metrics.map(function (m) {
+    return '<div class="kpis' + (metrics.length > 4 ? ' kpis-many' : '') + '">' + metrics.map(function (m) {
       var max = Number(m.max) || 1;
       var value = Number(m.value) || 0;
       var pct = Math.max(0, Math.min(100, value / max * 100));
@@ -370,9 +379,9 @@
     if (kind === 'event_log') {
       var entries = Array.isArray(spec.entries) ? spec.entries : [];
       if (!entries.length) return '<div class="empty">no events</div>';
-      return entries.map(function (e) {
+      return fitRows(entries, 38, 64).map(function (e) {
         return '<div class="event"><span class="event-time">' + esc(e.timestamp || '') + '</span><span>'
-          + '<span class="dot ' + stateClass(e.level) + '" style="display:inline-block;margin-right:6px"></span>'
+          + '<span class="event-message"><span class="dot ' + stateClass(e.level) + '" style="display:inline-block;margin-right:6px"></span>'
           + esc(e.message || '') + '</span></div>';
       }).join('');
     }
