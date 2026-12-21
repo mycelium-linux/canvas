@@ -466,7 +466,7 @@ impl SwitchTransition {
 /// surfaces, not plain lists: each card carries identity, provenance,
 /// freshness, and the intent it offers. Envelope identity is
 /// `(project_id, page_id, widget_id)` exactly, per MuPageIdentity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct RichWidgetDef {
     pub widget_id: &'static str,
     pub title: &'static str,
