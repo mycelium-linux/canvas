@@ -46,6 +46,9 @@ LAYOUTS = {
     "binary-agents": {"name": "Directors / workers + transcript", "slots": [
         [0.015, 0.075, 0.33, 0.91], [0.365, 0.075, 0.62, 0.36],
         [0.365, 0.455, 0.62, 0.53]]},
+    "binary-watching": {"name": "MRU Watching + live diagram + note", "slots": [
+        [0.015, 0.075, 0.50, 0.91], [0.53, 0.075, 0.455, 0.47],
+        [0.53, 0.56, 0.455, 0.425]]},
     "binary-timeline": {"name": "KPI side + delivery, events, fleet", "slots": [
         [0.015, 0.075, 0.24, 0.91], [0.275, 0.075, 0.71, 0.34],
         [0.275, 0.435, 0.35, 0.55], [0.645, 0.435, 0.34, 0.55]]},
@@ -567,7 +570,7 @@ def project_gallery(pid, project_rec, issues, vfs_rows, vfs_root, agents_data, f
     w["project-note"] = {"spec": {
         "schema_version": 2, "id": "project-note", "kind": "rich_card", "title": "Canonical model",
         "format": "markdown",
-        "body": f"# {name}\n\n`{pid}` is a canonical `marbles.project@1` record from `fpl/avery/marbles`.\n\n```json\n{{\"project_id\":\"{pid}\",\"issues\":{total},\"pages\":7}}\n```\n\n- **Tracker**: {open_n} open · {review_n} review · {blocked_n} blocked · {closed_n} closed\n- **Files**: {len(images)} VFS images · {len(docs)} docs · {len(repos)} repo refs\n- **Live**: refreshed {read_at}",
+        "body": f"# {name}\n\n`{pid}` is a canonical `marbles.project@1` record from `fpl/avery/marbles`.\n\n```json\n{{\"project_id\":\"{pid}\",\"issues\":{total},\"pages\":8}}\n```\n\n- **Tracker**: {open_n} open · {review_n} review · {blocked_n} blocked · {closed_n} closed\n- **Files**: {len(images)} VFS images · {len(docs)} docs · {len(repos)} repo refs\n- **Live**: refreshed {read_at}",
         "data": data(detail=f"Canonical project {pid}")}}
 
     # Resources: VFS images / VFS files / repositories / recent docs+receipts.
@@ -706,6 +709,69 @@ def project_gallery(pid, project_rec, issues, vfs_rows, vfs_root, agents_data, f
         "data": data(detail=f"{len(worker_rows)} readable worker rows of {total_agents} observed agents · refreshed {read_at}")}}
     w["agent-transcript"] = {"spec": transcript}
 
+    # MRU Watching page: freshest agent-generated widgets/artifacts + a live
+    # typed diagram spec rendered by Mu (network_topology SVG).
+    mru_nodes = []
+    for i in recent_issues[:2]:
+        mru_nodes.append({"label": str(i.get("title") or i.get("id"))[:54],
+                          "state": "good" if i.get("status") in ("review", "in_progress") else "neutral",
+                          "detail": f"widget · {pid} · {i.get('id')} · {pt(i.get('updated_at'))}"})
+    for a in [a for a in sorted(theseus_agents_raw, key=lambda a: int(a.get("updated") or a.get("_updated") or 0), reverse=True)
+              if str(a.get("status")) != "rejected"][:2]:
+        task = str(a.get("task") or a.get("name") or "")
+        issue = issue_by_id.get(task)
+        title = str(issue.get("title")) if issue and issue.get("title") else human_id(task)
+        mru_nodes.append({"label": title[:54],
+                          "state": "good" if a.get("status") in ("done", "running") else "warning",
+                          "detail": f"transcript · {human_id(str(a.get('parent') or '').removeprefix('director:'))} · {a.get('status')} · {pt(a.get('updated') or a.get('_updated'))}"})
+    for r in sorted(matched_vfs, key=lambda x: x["updated"], reverse=True)[:3]:
+        kind = "image" if r["media_type"].startswith("image/") else "file"
+        mru_nodes.append({"label": r["path"].rsplit("/", 1)[-1][:54],
+                          "state": "good",
+                          "detail": f"{kind} · VFS · {size_mb(r['size'])} · {hms(r['updated'])}"})
+    if not mru_nodes:
+        mru_nodes = [{"label": "No agent artifacts yet", "state": "warning", "detail": "MRU is empty for this project"}]
+    mru_nodes = mru_nodes[:7]
+    w["mru-list"] = {"spec": {
+        "schema_version": 2, "id": "mru-list", "kind": "status_list",
+        "title": "MRU \u00b7 freshest agent artifacts", "nodes": mru_nodes,
+        "data": data(detail=f"{len(mru_nodes)} freshest widgets, transcripts, files, diagrams")}}
+
+    dir0 = director_rows[0] if director_rows else {"label": "Director", "state": "neutral", "detail": "no director"}
+    work0 = worker_rows[0] if worker_rows else {"label": "Worker", "state": "neutral", "detail": "no worker"}
+    task0 = recent_issues[0] if recent_issues else None
+    art0 = sorted(matched_vfs, key=lambda x: x["updated"], reverse=True)
+    art_name = art0[0]["path"].rsplit("/", 1)[-1] if art0 else "No VFS artifact"
+    diagram_nodes = [
+        {"id": "director", "label": str(dir0["label"])[:18], "kind": "host", "segments": ["live"], "sites": ["fleet"],
+         "state": dir0.get("state", "good"), "detail": str(dir0["detail"].split(" \u00b7 ")[0])[:40]},
+        {"id": "worker", "label": str(work0["label"])[:20], "kind": "device", "segments": ["live"], "sites": ["fleet"],
+         "state": work0.get("state", "good"), "detail": str(work0["detail"].split(" \u00b7 ")[0])[:40]},
+        {"id": "task", "label": str((task0.get("title") if task0 else "No task"))[:20], "kind": "host", "segments": ["live"], "sites": ["fleet"],
+         "state": "good", "detail": str(task0.get("status")) if task0 else "none"},
+        {"id": "artifact", "label": art_name[:20], "kind": "host", "segments": ["live"], "sites": [pid],
+         "state": "good", "detail": "latest project artifact"},
+        {"id": "project", "label": name[:18], "kind": "gateway", "segments": ["live"], "sites": [pid],
+         "state": "good", "detail": "canonical project"},
+    ]
+    diagram_links = [
+        {"from": "director", "to": "worker", "kind": "access", "label": "dispatch", "state": "good"},
+        {"from": "worker", "to": "task", "kind": "uplink", "label": "work", "state": "good" if task0 else "warning"},
+        {"from": "task", "to": "artifact", "kind": "trunk", "label": "output", "state": "good"},
+        {"from": "artifact", "to": "project", "kind": "access", "label": "MRU", "state": "good"},
+        {"from": "director", "to": "project", "kind": "trunk", "label": "canonical", "state": "good"},
+    ]
+    w["agent-diagram"] = {"spec": {
+        "schema_version": 2, "id": "agent-diagram", "kind": "network_topology",
+        "title": "Agent diagram \u00b7 live widget", "conflicts": 0,
+        "segments": [{"id": "live", "kind": "lan", "label": "Live agent workspace", "site": "fleet"}],
+        "nodes": diagram_nodes, "links": diagram_links,
+        "data": data(detail=f"Typed Mu diagram from live director/worker/task/artifact records")}}
+    w["watch-note"] = {"spec": {
+        "schema_version": 2, "id": "watch-note", "kind": "rich_card", "title": "Watching \u00b7 MRU + streaming", "format": "markdown",
+        "body": f"# Watching {name}\n\nMRU shows the freshest agent-generated **widgets, diagrams, transcripts and files** for this project, updated within one refresh.\n\n- **Diagram**: typed Mu network topology spec from live director/worker/task/artifact records.\n- **Transcript**: bounded markdown tail delivered as typed Mu deltas (Streamdown-compatible streaming semantics; no React bundle shipped for armv7 WebView memory).\n- **Pele**: Mermaid/Pele wasm spore not enabled on FireTV armv7; diagram falls back to the canonical Mu SVG topology renderer.\n\nSources: Theseus records + VFS + Marbles · read {read_at}",
+        "data": data(detail="MRU Watching and streaming contract")}}
+
     # Timeline / delivery.
     w["deploy-timeline"] = {"spec": {
         "schema_version": 2, "id": "deploy-timeline", "kind": "span_timeline", "title": "Delivery commits",
@@ -784,6 +850,8 @@ def project_gallery(pid, project_rec, issues, vfs_rows, vfs_root, agents_data, f
          "widgets": ["activity-line", "throughput", "function-flow", "created-closed-scatter"]},
         {"id": "agents", "title": "Agents & transcript", "layout": "binary-agents",
          "widgets": ["directors", "workers", "agent-transcript"]},
+        {"id": "watching", "title": "Watching · MRU", "layout": "binary-watching",
+         "widgets": ["mru-list", "agent-diagram", "watch-note"]},
         {"id": "timeline", "title": "Delivery & timeline", "layout": "binary-timeline",
          "widgets": ["kpi-board", "deploy-timeline", "recent-events", "fleet-status"]},
         {"id": "coverage", "title": "Coverage & controls", "layout": "grid-2x2",

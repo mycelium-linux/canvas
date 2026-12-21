@@ -172,6 +172,9 @@ public final class TvActivity extends Activity {
     private boolean warmingProjects;
 
     private java.util.List<String> warmProjectIds() {
+        // Keep WebView concurrency bounded on FireTV: per-widget disk cache
+        // supplies last-good tiles; no extra hidden project WebViews.
+        if (true) return new java.util.ArrayList<>();
         java.util.ArrayList<String> ids = new java.util.ArrayList<>();
         try {
             JSONArray items = menuDescriptor().getJSONArray("items");
@@ -437,6 +440,7 @@ public final class TvActivity extends Activity {
     private int libraryReturnFocusability;
     private boolean pendingLibraryOpen;
     private int libraryMuteVisibility, libraryChannelVisibility, libraryStatusVisibility;
+    private View appsScreen;
 
     private void openRequestedLibrary() {
         if(!pendingLibraryOpen || frame.getWidth()==0 || frame.getHeight()==0)return;
@@ -482,6 +486,166 @@ public final class TvActivity extends Activity {
             }
         }
         if(libraryReturnFocus!=null && libraryReturnFocus.isAttachedToWindow())libraryReturnFocus.requestFocus();
+    }
+
+    private android.graphics.drawable.GradientDrawable appTileBackground(int surface, int border, boolean focused) {
+        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+        shape.setColor(focused ? Color.argb(255, Math.min(255, Color.red(surface)+28), Math.min(255, Color.green(surface)+28), Math.min(255, Color.blue(surface)+34)) : surface);
+        shape.setCornerRadius(dp(14));
+        shape.setStroke(dp(focused ? 3 : 1), border);
+        return shape;
+    }
+
+    private void showApps() {
+        if (appsScreen != null) return;
+        try {
+            JSONObject palette = sharedPalette(new JSONObject(nativeProjection(frame.getWidth(), frame.getHeight(), barHeight())));
+            int foreground = Color.parseColor(palette.getString("text"));
+            int muted = Color.parseColor(palette.getString("text_muted"));
+            int surface = Color.parseColor(palette.getString("surface"));
+            int surfaceStrong = Color.parseColor(palette.getString("surface_muted"));
+            int border = Color.parseColor(palette.getString("border"));
+            int accent = Color.parseColor(palette.getString("primary"));
+            android.content.pm.PackageManager pm = getPackageManager();
+            java.util.LinkedHashMap<String, android.content.pm.ResolveInfo> byPackage = new java.util.LinkedHashMap<>();
+            Intent leanback = new Intent(Intent.ACTION_MAIN);
+            leanback.addCategory("android.intent.category.LEANBACK_LAUNCHER");
+            for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(leanback, 0)) {
+                if (ri.activityInfo == null) continue;
+                String pkg = ri.activityInfo.packageName;
+                if (pkg == null || pkg.equals(getPackageName())) continue;
+                byPackage.putIfAbsent(pkg, ri);
+            }
+            Intent normal = new Intent(Intent.ACTION_MAIN);
+            normal.addCategory(Intent.CATEGORY_LAUNCHER);
+            for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(normal, 0)) {
+                if (ri.activityInfo == null) continue;
+                String pkg = ri.activityInfo.packageName;
+                if (pkg == null || pkg.equals(getPackageName())) continue;
+                byPackage.putIfAbsent(pkg, ri);
+            }
+            String[] pinned = {"com.netflix.ninja", "com.plexapp.android", "com.amazon.firetv.youtube", "com.limelight", "com.jellyfin.androidtv"};
+            java.util.ArrayList<android.content.pm.ResolveInfo> apps = new java.util.ArrayList<>();
+            for (String pkg : pinned) {
+                android.content.pm.ResolveInfo ri = byPackage.remove(pkg);
+                if (ri != null) apps.add(ri);
+            }
+            java.util.ArrayList<android.content.pm.ResolveInfo> rest = new java.util.ArrayList<>(byPackage.values());
+            rest.sort((a, b) -> String.valueOf(a.loadLabel(pm)).compareToIgnoreCase(String.valueOf(b.loadLabel(pm))));
+            apps.addAll(rest);
+            if (apps.size() > 30) apps = new java.util.ArrayList<>(apps.subList(0, 30));
+
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setPadding(dp(20), dp(12), dp(20), dp(12));
+            GradientDrawable glass = new GradientDrawable();
+            glass.setColors(new int[]{Color.argb(248, Color.red(surfaceStrong), Color.green(surfaceStrong), Color.blue(surfaceStrong)),
+                                      Color.argb(248, Color.red(surface), Color.green(surface), Color.blue(surface))});
+            glass.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
+            root.setBackground(glass);
+            LinearLayout heading = new LinearLayout(this);
+            heading.setGravity(Gravity.CENTER_VERTICAL);
+            TextView title = new TextView(this);
+            title.setText("Apps \u00b7 " + apps.size() + " installed");
+            title.setTextColor(foreground); title.setTextSize(27); title.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+            heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView hint = new TextView(this);
+            hint.setText("D-pad select  \u00b7  OK launches  \u00b7  Back returns to Canvas");
+            hint.setTextColor(muted); hint.setTextSize(15);
+            heading.addView(hint, new LinearLayout.LayoutParams(-2, -2));
+            root.addView(heading, new LinearLayout.LayoutParams(-1, dp(46)));
+            TextView subtitle = new TextView(this);
+            subtitle.setText("Installed leanback apps discovered from PackageManager \u00b7 pinned Netflix, Plex, YouTube, Moonlight" + (apps.isEmpty() ? " \u00b7 no apps found" : ""));
+            subtitle.setTextColor(muted); subtitle.setTextSize(13); subtitle.setPadding(0, 0, 0, dp(8));
+            root.addView(subtitle, new LinearLayout.LayoutParams(-1, -2));
+
+            ScrollView scroll = new ScrollView(this);
+            scroll.setFocusable(false);
+            android.widget.GridLayout grid = new android.widget.GridLayout(this);
+            grid.setColumnCount(5);
+            grid.setAlignmentMode(android.widget.GridLayout.ALIGN_BOUNDS);
+            grid.setUseDefaultMargins(false);
+            grid.setPadding(dp(4), dp(4), dp(4), dp(4));
+            View firstTile = null;
+            for (int i = 0; i < apps.size(); i++) {
+                final android.content.pm.ResolveInfo ri = apps.get(i);
+                final String pkg = ri.activityInfo.packageName;
+                final String activityName = ri.activityInfo.name;
+                String rawLabel = String.valueOf(ri.loadLabel(pm));
+                final String label = rawLabel.trim().isEmpty() ? pkg : rawLabel;
+                LinearLayout tile = new LinearLayout(this);
+                tile.setOrientation(LinearLayout.VERTICAL);
+                tile.setGravity(Gravity.CENTER);
+                tile.setFocusable(true); tile.setFocusableInTouchMode(true); tile.setClickable(true);
+                tile.setPadding(dp(8), dp(10), dp(8), dp(8));
+                tile.setBackground(appTileBackground(surfaceStrong, border, false));
+                tile.setContentDescription("Launch " + label);
+                ImageView icon = new ImageView(this);
+                try {
+                    android.graphics.drawable.Drawable drawable = ri.loadIcon(pm);
+                    if (drawable != null) icon.setImageDrawable(drawable);
+                } catch (Exception ignored) {}
+                icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                tile.addView(icon, new LinearLayout.LayoutParams(dp(76), dp(76)));
+                TextView name = new TextView(this);
+                name.setText(label); name.setTextColor(foreground); name.setTextSize(17);
+                name.setGravity(Gravity.CENTER); name.setMaxLines(2); name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                name.setPadding(0, dp(6), 0, 0);
+                tile.addView(name, new LinearLayout.LayoutParams(-1, -2));
+                tile.setOnFocusChangeListener((v, focused) -> {
+                    v.setBackground(appTileBackground(surfaceStrong, focused ? accent : border, focused));
+                    v.animate().scaleX(focused ? 1.04f : 1f).scaleY(focused ? 1.04f : 1f).setDuration(110).start();
+                });
+                tile.setOnClickListener(v -> launchInstalledApp(ri, pkg, activityName, label));
+                android.widget.GridLayout.LayoutParams lp = new android.widget.GridLayout.LayoutParams();
+                lp.width = dp(345); lp.height = dp(176);
+                lp.setMargins(dp(5), dp(5), dp(5), dp(5));
+                grid.addView(tile, lp);
+                if (firstTile == null) firstTile = tile;
+            }
+            scroll.addView(grid, new ScrollView.LayoutParams(-1, -2));
+            root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+            appsScreen = root;
+            FrameLayout.LayoutParams bounds = new FrameLayout.LayoutParams(-1, -1);
+            bounds.topMargin = barHeight();
+            frame.addView(appsScreen, bounds);
+            appsScreen.bringToFront();
+            if (firstTile != null) firstTile.requestFocus();
+            else root.requestFocus();
+            android.util.Log.i("CanvasApps", "apps page shown count=" + apps.size());
+        } catch (Exception error) {
+            showStatus("Apps unavailable: " + error.getMessage());
+        }
+    }
+
+    private void launchInstalledApp(android.content.pm.ResolveInfo ri, String pkg, String activityName, String label) {
+        closeApps();
+        Intent launch = null;
+        try { launch = getPackageManager().getLeanbackLaunchIntentForPackage(pkg); } catch (Exception ignored) {}
+        if (launch == null) { try { launch = getPackageManager().getLaunchIntentForPackage(pkg); } catch (Exception ignored) {} }
+        if (launch == null && activityName != null) {
+            launch = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(pkg, activityName);
+        }
+        if (launch == null && ri != null && ri.activityInfo != null) {
+            launch = new Intent(Intent.ACTION_MAIN);
+            launch.setClassName(ri.activityInfo.packageName, ri.activityInfo.name);
+        }
+        if (launch == null) { showStatus("Launch unavailable: " + pkg); return; }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        try {
+            startActivity(launch);
+            android.util.Log.i("CanvasApps", "launched pkg=" + pkg + " activity=" + activityName + " label=" + label);
+        } catch (Exception error) {
+            showStatus("Launch failed: " + error.getMessage());
+        }
+    }
+
+    private void closeApps() {
+        if (appsScreen == null) return;
+        frame.removeView(appsScreen);
+        appsScreen = null;
+        if (selector != null) selector.requestFocus();
+        android.util.Log.i("CanvasApps", "apps page closed");
     }
     private HorizontalScrollView workspaceSelector;
     private final ArrayList<View> widgets = new ArrayList<>();
@@ -1362,6 +1526,7 @@ public final class TvActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if(appsScreen!=null) { closeApps(); return; }
         if(libraryScreen!=null) { if(!libraryScreen.goBack())closeLibrary(); return; }
         if(channelScreen!=null) { closeChannels(); return; }
         if(menuExpanded) { closeWorkspaceMenu(); return; }
@@ -2398,6 +2563,12 @@ public final class TvActivity extends Activity {
                 page.setSingleLine(true);page.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 selector.addView(page,new LinearLayout.LayoutParams(-2,barHeight()));
             }
+            Button appsButton=new Button(this); appsButton.setText("Apps"); appsButton.setTextSize(ShellChrome.textSize());
+            styleControl(appsButton,palette,appsScreen!=null);
+            appsButton.setContentDescription("Open installed apps");
+            appsButton.setOnClickListener(v -> showApps());
+            appsButton.setMinHeight(0); appsButton.setMinimumHeight(0);
+            selector.addView(appsButton,new LinearLayout.LayoutParams(-2,barHeight()));
             View flexible=new View(this);selector.addView(flexible,new LinearLayout.LayoutParams(0,barHeight(),1));
             android.widget.TextClock clock=new android.widget.TextClock(this);clock.setFormat12Hour("HH:mm");clock.setFormat24Hour("HH:mm");clock.setTextSize(ShellChrome.textSize());clock.setGravity(Gravity.CENTER_VERTICAL);clock.setTextColor(Color.parseColor(palette.getString("text")));
             selector.addView(clock,new LinearLayout.LayoutParams(-2,barHeight()));
@@ -2439,6 +2610,9 @@ public final class TvActivity extends Activity {
                 addMenuChoice(expanded.getJSONObject(i),projection,focusedTag);
             }
         }
+        Button appsMenuButton=new Button(this); appsMenuButton.setText("Apps"); appsMenuButton.setTextSize(ShellChrome.textSize());
+        styleControl(appsMenuButton,palette,appsScreen!=null); appsMenuButton.setOnClickListener(v -> { menuExpanded=false; showApps(); });
+        selector.addView(appsMenuButton,new LinearLayout.LayoutParams(-2,barHeight()));
         if(!libraryEndpoint.isEmpty() && (menu.optString("library_project").isEmpty() || menu.optString("library_project").equals(selected))) {
             Button library=new Button(this);library.setText("Library");library.setTextSize(ShellChrome.textSize());
             styleControl(library,palette,libraryScreen!=null);library.setOnClickListener(v -> showLibrary());
@@ -2600,7 +2774,7 @@ public final class TvActivity extends Activity {
                 if (panelCache.containsValue(widget)) {
                     if (desiredPanels.stream().anyMatch(key -> panelCache.get(key) == widget)) continue;
                     widget.animate().cancel();
-                    if (crossfade) widget.animate().alpha(0).setDuration(450).withEndAction(() -> widget.setVisibility(View.GONE)).start();
+                    if (crossfade) widget.animate().alpha(0).setDuration(260).withEndAction(() -> widget.setVisibility(View.GONE)).start();
                     else widget.setVisibility(View.GONE);
                     continue;
                 }
@@ -2636,7 +2810,7 @@ public final class TvActivity extends Activity {
                     cached.animate().cancel(); cached.setVisibility(View.VISIBLE);
                     cached.setLayoutParams(geometry);
                     if (crossfade && !previousPanels.contains(cached)) {
-                        cached.setAlpha(0); cached.animate().alpha(1).setDuration(450).start();
+                        cached.setAlpha(0); cached.animate().alpha(1).setDuration(260).start();
                     } else cached.setAlpha(1);
                     widgets.add(cached);
                     if (cached instanceof RichCardView) {
@@ -2808,7 +2982,17 @@ public final class TvActivity extends Activity {
                 if (!cacheKey.isEmpty() && widgets.size() > beforeWidgets && panelCache.size() < 12) {
                     View panel = widgets.get(widgets.size() - 1);
                     panelCache.put(cacheKey, panel);
-                    if (crossfade) { panel.setAlpha(0); panel.animate().alpha(1).setDuration(450).start(); }
+                    if (crossfade) { panel.setAlpha(0); panel.animate().alpha(1).setDuration(260).start(); }
+                }
+                if (widgets.size() > beforeWidgets) {
+                    View fresh = widgets.get(widgets.size() - 1);
+                    if (!(fresh instanceof MuWidgetHost)) {
+                        fresh.setTranslationY(dp(16));
+                        fresh.animate().translationY(0f).alpha(1f).setDuration(260).setStartDelay(Math.min(6, i) * 18L).start();
+                    } else {
+                        fresh.setTranslationY(dp(14));
+                        fresh.animate().translationY(0f).setDuration(260).setStartDelay(Math.min(6, i) * 18L).start();
+                    }
                 }
             }
             if (usePreloadedMu) {

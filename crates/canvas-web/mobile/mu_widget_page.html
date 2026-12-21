@@ -96,8 +96,8 @@
   .kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 6px; height: 100%; }
   #tile.tile-large .kpis, #tile.tile-hero .kpis { gap: 8px; }
   #tile.tile-wide.tile-short .kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .kpi { background: rgba(18,27,37,.80); border: 1px solid rgba(54,76,94,.85); border-radius: 8px; padding: 5px 9px 6px; overflow: hidden; display: flex; flex-direction: column; justify-content: center; min-height: 0; }
-  .kpi-label { font-size: 13px; color: #b9ccdc; white-space: normal; overflow-wrap: anywhere; line-height: 1.16; padding: 0; margin: 0; flex: 0 0 auto; }
+  .kpi { background: rgba(18,27,37,.80); border: 1px solid rgba(54,76,94,.85); border-radius: 8px; padding: 5px 9px 6px; overflow: hidden; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; min-height: 0; }
+  .kpi-label { font-size: 12px; color: #b9ccdc; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; word-break: break-word; line-height: 1.14; padding: 0; margin: 0; flex: 0 0 auto; }
   #tile.tile-large .kpi-label { font-size: 16px; }
   #tile.tile-wide.tile-short .kpi-label { font-size: 12px; }
   .kpi-value { font-size: 28px; font-weight: 750; color: #f7fafc; font-variant-numeric: tabular-nums; line-height: 1.04; margin-top: 2px; flex: 0 0 auto; }

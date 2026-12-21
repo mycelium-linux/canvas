@@ -1153,8 +1153,8 @@ mod tests {
         .unwrap();
         assert_eq!(document.id, "mycelium");
         assert_eq!(document.project_id, "mycelium");
-        assert_eq!(document.pages.len(), 6);
-        assert_eq!(document.surfaces.len(), 24);
+        assert_eq!(document.pages.len(), 7);
+        assert_eq!(document.surfaces.len(), 27);
         let mut kinds = BTreeSet::new();
         for surface in &document.surfaces {
             let SurfaceContent::Widget { spec } = &surface.content else {

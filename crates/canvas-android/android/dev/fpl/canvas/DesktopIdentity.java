@@ -20,7 +20,7 @@ import java.util.Locale;
  * Undergrowth remain offline fallbacks only.
  */
 final class DesktopIdentity {
-    static final String DEFAULT_ID = "fpl";
+    static final String DEFAULT_ID = "mycelium";
     static final String[] IDS = {"fpl", "mycelium", "ohm", "puget", "personal"};
 
     private DesktopIdentity() {}

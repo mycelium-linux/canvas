@@ -1,33 +1,5 @@
 {
   "schema_version": 1,
-  "desktop_id": "fpl",
-  "desktops": [
-    {
-      "id": "fpl",
-      "label": "FPL",
-      "background": "desktop-backgrounds/fpl.png"
-    },
-    {
-      "id": "mycelium",
-      "label": "Mycelium",
-      "background": "desktop-backgrounds/mycelium.png"
-    },
-    {
-      "id": "ohm",
-      "label": "Ohm",
-      "background": "desktop-backgrounds/ohm.png"
-    },
-    {
-      "id": "puget",
-      "label": "Puget Audio",
-      "background": "desktop-backgrounds/puget.png"
-    },
-    {
-      "id": "personal",
-      "label": "Personal",
-      "background": "desktop-backgrounds/personal.png"
-    }
-  ],
   "page_rotation_ms": {
     "mycelium": 12000,
     "dock": 12000,
@@ -79,5 +51,6 @@
       "label": "Transmog",
       "project_id": "transmog"
     }
-  ]
+  ],
+  "desktop_label": "Studio Desktop"
 }
