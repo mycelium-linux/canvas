@@ -12,9 +12,12 @@ import java.util.Locale;
  * Audio, plus personal. Ohm and Puget are not registered yet, so selecting
  * them changes identity/background only; it grants no data access.
  *
- * Background convention, keyed by desktop id: packaged asset
- * {@code assets/desktop-backgrounds/<id>.png} (or .jpg), else drawable
- * {@code desktop_<id>}, else the bundled Undergrowth theme wallpaper.
+ * Backgrounds live in VFS, not in the APK (Avery, 2026-12-20): canonical
+ * brand assets are ingested to {@code vfs://fpl/brand/} (FPL logo SVG path +
+ * font versions) and per-desktop backgrounds to
+ * {@code vfs://fpl/canvas/backgrounds/<id>.png}, fetched over the overlay
+ * from hysteresis.myc and cached on device. Packaged assets / drawables /
+ * Undergrowth remain offline fallbacks only.
  */
 final class DesktopIdentity {
     static final String DEFAULT_ID = "fpl";
@@ -68,5 +71,15 @@ final class DesktopIdentity {
 
     static String backgroundDrawable(String id) {
         return "desktop_" + normalize(id);
+    }
+
+    /** Canonical VFS path for this desktop's background image. */
+    static String backgroundVfsPath(String id) {
+        return "canvas/backgrounds/" + normalize(id) + ".png";
+    }
+
+    /** Overlay URL serving the VFS background (hysteresis VFS route). */
+    static String backgroundVfsUrl(String id) {
+        return "https://hysteresis.myc/vfs/fpl/" + backgroundVfsPath(id);
     }
 }
