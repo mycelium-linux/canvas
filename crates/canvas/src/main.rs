@@ -9,7 +9,7 @@ use ::canvas::control::{
 };
 use ::canvas::display::{
     DisplayInfo, DisplayRegion, DisplayTarget, DisplayTopology, ResolvedDisplayTarget,
-    cover_desk_crop, project_to_viewport,
+    cover_focal_crop, primary_display, project_to_viewport,
 };
 use ::canvas::hud;
 use ::canvas::interaction::{
@@ -1380,6 +1380,10 @@ struct App {
     hovered_module_target: Option<(String, Option<String>)>,
     focus_emphasis_started: Option<Instant>,
     primary_pointer_down: bool,
+    /// A bump landed while a pointer gesture was captured, so its heavy side
+    /// effects (shell Lua refresh, workspace mirror publish) were deferred
+    /// until the gesture ends. See `bump`.
+    deferred_bump: bool,
     desktop_press: Option<(Instant, LogicalPoint)>,
     kiosk: bool,
     minimized_surfaces: BTreeSet<String>,
@@ -1911,6 +1915,7 @@ impl App {
             hovered_module_target: None,
             focus_emphasis_started: None,
             primary_pointer_down: false,
+            deferred_bump: false,
             desktop_press: None,
             kiosk,
             minimized_surfaces: BTreeSet::new(),
@@ -2620,6 +2625,7 @@ impl App {
             Message::ControlWake => self.drain_commands(),
             Message::HotkeyWake => return self.update_inner(Message::Tick),
             Message::Tick => {
+                self.flush_deferred_bump();
                 if self.expire_voice_indicator(Instant::now()) {
                     self.bump();
                 }
@@ -4076,6 +4082,19 @@ impl App {
         }
     }
 
+    /// The OS primary display Canvas is on, if the inventory has one.
+    fn primary_display(&self) -> Option<&DisplayInfo> {
+        primary_display(&self.displays, &self.selected_display_ids)
+    }
+
+    /// Frame centred-on things anchor to: the primary display, never the
+    /// combined desk (whose centre is the seam between two equal displays).
+    fn focal_frame(&self) -> Rect {
+        self.primary_display()
+            .map(|display| display.frame)
+            .unwrap_or(self.frame)
+    }
+
     fn apply_display_target(
         &mut self,
         target: &DisplayTarget,
@@ -5059,7 +5078,13 @@ impl App {
         {
             widths.insert(display.usable_frame().width.max(1));
         }
-        widths.insert(self.frame.width.max(1));
+        // Only a single-display desk has a host window as wide as the frame.
+        // On multiple displays `self.frame` is the combined desk, and
+        // composing a bar+dock Lua scene at that width on every bump built a
+        // presentation no window ever shows.
+        if self.selected_display_ids.len() <= 1 {
+            widths.insert(self.frame.width.max(1));
+        }
         widths
     }
 
@@ -8375,7 +8400,11 @@ impl App {
                 {
                     self.module_hover(cursor);
                 }
-                if let Some(cursor) = self.cursor {
+                // Building every surface's geometry per mouse move to discover
+                // there is no spore under the pointer was hover-rate waste.
+                if !self.spores.is_empty()
+                    && let Some(cursor) = self.cursor
+                {
                     let surfaces = self.interaction_surfaces();
                     self.handle_spore_pointer("move", cursor, &surfaces);
                 }
@@ -8395,7 +8424,9 @@ impl App {
             Event::CursorLeft => {
                 #[cfg(feature = "lua-scenes")]
                 self.clear_module_hover();
-                if let Some(cursor) = self.cursor {
+                if !self.spores.is_empty()
+                    && let Some(cursor) = self.cursor
+                {
                     let surfaces = self.interaction_surfaces();
                     self.handle_spore_pointer("leave", cursor, &surfaces);
                 }
@@ -8432,6 +8463,7 @@ impl App {
                         self.snap_preview = preview;
                         self.bump();
                     }
+                    self.flush_deferred_bump();
                     return Task::none();
                 } else {
                     self.cursor = None;
@@ -8441,6 +8473,18 @@ impl App {
             }
             _ => None,
         };
+        // Plain hover (no button, no wheel) only matters to a terminal's
+        // mouse reporting or a focused HID target. Otherwise building every
+        // surface's geometry and hit-testing it per mouse move is the whole
+        // cost of moving the pointer across the desktop.
+        if phase.is_none()
+            && matches!(event, Event::CursorMoved { .. } | Event::CursorLeft)
+            && std::env::var_os("CANVAS_INPUT_TRACE").is_none()
+            && !self.has_terminal()
+            && self.focused_hid_target().is_none()
+        {
+            return Task::none();
+        }
         let surfaces = self.interaction_surfaces();
         if std::env::var_os("CANVAS_INPUT_TRACE").is_some()
             && let Some(position) = self.cursor
@@ -8598,6 +8642,8 @@ impl App {
             }
             Err(error) => self.status = format!("Canvas pointer rejected: {error}"),
         }
+        // Release ends the capture; settle whatever the drag deferred.
+        self.flush_deferred_bump();
         Task::none()
     }
 
@@ -9658,11 +9704,30 @@ impl App {
         if let Some(id) = self.document.focused_surface_id.as_deref() {
             self.window_cycle.observe_focus(id);
         }
+        self.runtime_revision = self.runtime_revision.saturating_add(1);
+        // A drag move bumps once per mouse event. Running the full side
+        // effects each time — desktop bar/dock and per-surface window chrome
+        // Lua refresh, wanted-video publish, and a full workspace document
+        // clone + JSON serialize + socket write to the mirror — made the
+        // pointer path do document-scale work at mouse rate, which is the
+        // click/drag lag on the desktop. None of it is visible mid-gesture
+        // (the bar's clock/focus and the mirror only need the settled
+        // state), so defer it to gesture end; the revision above still
+        // advances so the view redraws the moving surface every move.
+        if self.interaction.captured_pointer().is_some() {
+            self.deferred_bump = true;
+            return;
+        }
+        self.bump_side_effects();
+    }
+
+    /// The heavy half of `bump`: shell chrome refresh and outbound publishes.
+    fn bump_side_effects(&mut self) {
+        self.deferred_bump = false;
         #[cfg(feature = "lua-scenes")]
         self.refresh_desktop_bar(false);
         #[cfg(feature = "lua-scenes")]
         self.refresh_window_chrome(false);
-        self.runtime_revision = self.runtime_revision.saturating_add(1);
         // Every document change lands here, which is the only place that sees
         // all of them: applying a board, switching project and paging all
         // change what is on screen, and hooking them individually missed the
@@ -9676,6 +9741,15 @@ impl App {
                 .map(str::to_owned);
             self.workspace_mirror
                 .publish_if_changed(&self.document, assigned_output.as_deref());
+        }
+    }
+
+    /// Flush side effects deferred during a pointer gesture. Called when the
+    /// gesture ends and, as a safety net, on every tick once nothing is
+    /// captured, so a lost release cannot strand the mirror/bar stale.
+    fn flush_deferred_bump(&mut self) {
+        if self.deferred_bump && self.interaction.captured_pointer().is_none() {
+            self.bump_side_effects();
         }
     }
 
@@ -14116,9 +14190,20 @@ impl App {
 
         // One field across the desk rather than one copy per display: this
         // window shows the slice of the shader that starts where it sits.
+        // The field is anchored to the primary display, not the combined
+        // desk: shaders centre their subject at uv 0.5, and with two equal
+        // displays the desk centre is the seam, so the bullseye sat split
+        // across both screens. Anchored to the primary, uv runs 0..1 over
+        // that screen and continues past 1 (or below 0) on the others, so
+        // the field stays continuous across the seam with its centre on
+        // one physical display.
+        let focal = self.focal_frame();
         let desk = screensaver::Field::Desk {
-            origin: [viewport_x as f32, viewport_y as f32],
-            extent: [self.frame.width as f32, self.frame.height as f32],
+            origin: [
+                (viewport.x - focal.x) as f32,
+                (viewport.y - focal.y) as f32,
+            ],
+            extent: [focal.width as f32, focal.height as f32],
         };
 
         let mut layers: Vec<Element<'_, Message>> = Vec::new();
@@ -14146,7 +14231,7 @@ impl App {
                             && matches!(fit, BackgroundFit::Cover)
                         {
                             self.background_sizes.get(&asset.sha256).and_then(|source| {
-                                cover_desk_crop(*source, self.frame, viewport)
+                                cover_focal_crop(*source, self.frame, self.focal_frame(), viewport)
                             })
                         } else {
                             None
@@ -14173,7 +14258,7 @@ impl App {
                         .width(Length::Fill)
                         .height(Length::Fill);
                     let sliced = if self.selected_display_ids.len() > 1 {
-                        cover_desk_crop(default_background::SOURCE_PX, self.frame, viewport)
+                        cover_focal_crop(default_background::SOURCE_PX, self.frame, self.focal_frame(), viewport)
                     } else {
                         None
                     };
@@ -14503,8 +14588,15 @@ impl App {
             ]
             .spacing(fpl_gfx::chrome::BAR_PADDING)
             .align_y(iced::Alignment::Center);
+            let primary_tag = if self.selected_display_ids.len() > 1
+                && self.overlay_on_viewport(OverlayTarget::Center, viewport)
+            {
+                "PRIMARY · "
+            } else {
+                ""
+            };
             let health = row![
-                text(format!("{live_sources} SOURCES"))
+                text(format!("{primary_tag}{live_sources} SOURCES"))
                     .size(10)
                     .color(Color { a: 0.72, ..primary }),
                 text(clock.chars().take(5).collect::<String>())
@@ -14833,6 +14925,7 @@ impl App {
             layers.push(hud::view(
                 &self.metrics,
                 mesh_nodes,
+                &self.displays,
                 hud::HudPalette {
                     panel: Color {
                         a: 0.94,
@@ -14980,7 +15073,7 @@ impl App {
                     && matches!(fit, BackgroundFit::Cover)
                 {
                     self.background_sizes.get(&asset.sha256).and_then(|source| {
-                        cover_desk_crop(*source, self.frame, viewport)
+                        cover_focal_crop(*source, self.frame, self.focal_frame(), viewport)
                     })
                 } else {
                     None
@@ -15001,7 +15094,7 @@ impl App {
                     .width(Length::Fill)
                     .height(Length::Fill);
                 let sliced = if self.selected_display_ids.len() > 1 {
-                    cover_desk_crop(default_background::SOURCE_PX, self.frame, viewport)
+                    cover_focal_crop(default_background::SOURCE_PX, self.frame, self.focal_frame(), viewport)
                 } else {
                     None
                 };
@@ -15149,33 +15242,28 @@ impl App {
                 .min()
                 .is_some_and(|x| viewport.x == x),
             OverlayTarget::Center => {
-                let frames = selected.collect::<Vec<_>>();
-                if frames.is_empty() {
-                    false
-                } else {
-                    let left = frames
-                        .iter()
-                        .map(|frame| frame.x)
-                        .min()
-                        .unwrap_or(viewport.x);
-                    let right = frames
-                        .iter()
-                        .map(|frame| frame.x + frame.width as i32)
-                        .max()
-                        .unwrap_or(viewport.x + viewport.width as i32);
-                    let center = f64::from(left + right) / 2.0;
-                    frames
-                        .into_iter()
-                        .min_by(|first, second| {
-                            let first_center = f64::from(first.x) + f64::from(first.width) / 2.0;
-                            let second_center = f64::from(second.x) + f64::from(second.width) / 2.0;
-                            (first_center - center)
-                                .abs()
-                                .total_cmp(&(second_center - center).abs())
-                                .then_with(|| first.x.cmp(&second.x))
-                        })
-                        .is_none_or(|frame| frame == viewport)
+                // "Center" is the OS primary display. Nearest-to-combined-
+                // centre tied at the seam between two equal displays and
+                // broke the tie leftmost, which is neither the primary nor
+                // centred. The host window may be the display's usable
+                // frame rather than its full frame, so match by containing
+                // the primary's centre, not by exact frame equality.
+                if self.selected_display_ids.is_empty() {
+                    return false;
                 }
+                let Some(primary) = self
+                    .primary_display()
+                    .filter(|display| self.selected_display_ids.contains(&display.id))
+                else {
+                    return false;
+                };
+                let centre_x = f64::from(primary.frame.x) + f64::from(primary.frame.width) / 2.0;
+                let centre_y =
+                    f64::from(primary.frame.y) + f64::from(primary.frame.height) / 2.0;
+                centre_x >= f64::from(viewport.x)
+                    && centre_x < f64::from(viewport.x) + f64::from(viewport.width)
+                    && centre_y >= f64::from(viewport.y)
+                    && centre_y < f64::from(viewport.y) + f64::from(viewport.height)
             }
             OverlayTarget::Rightmost => selected
                 .map(|frame| frame.x)
@@ -16926,7 +17014,7 @@ fn set_wallpaper(
 }
 
 mod platform {
-    use ::canvas::display::DisplayInfo;
+    use ::canvas::display::{DisplayInfo, primary_display};
     use canvas_core::desktop::WallpaperRequest;
     use canvas_core::layout::Rect;
 
@@ -17008,14 +17096,6 @@ mod platform {
     }
 
     #[cfg(target_os = "macos")]
-    pub fn display_frames() -> Result<Vec<Rect>, String> {
-        Ok(displays()?
-            .into_iter()
-            .map(|display| display.frame)
-            .collect())
-    }
-
-    #[cfg(target_os = "macos")]
     pub(super) fn canvas_collection_behavior(
         kiosk: bool,
     ) -> objc2_app_kit::NSWindowCollectionBehavior {
@@ -17055,18 +17135,13 @@ mod platform {
         virtual_displays().unwrap_or_else(|| Ok(Vec::new()))
     }
 
-    #[cfg(not(target_os = "macos"))]
-    pub fn display_frames() -> Result<Vec<Rect>, String> {
-        Ok(Vec::new())
-    }
-
     pub fn preferred_canvas_frame(fallback: Rect) -> Rect {
-        display_frames()
+        // The OS primary display, not the rightmost one: this frame seeds
+        // the first window and every fallback that asks "which screen".
+        displays()
             .ok()
-            .and_then(|frames| {
-                frames
-                    .into_iter()
-                    .max_by_key(|frame| i64::from(frame.x) + i64::from(frame.width))
+            .and_then(|displays| {
+                primary_display(&displays, &[]).map(|display| display.frame)
             })
             .unwrap_or(fallback)
     }
@@ -21233,6 +21308,69 @@ mod tests {
         assert!(!app.shell_chrome_visible(app.displays[0].frame));
         assert_eq!(app.shell_bar_height_for(app.displays[0].frame), 0);
         assert_eq!(app.shell_dock_height_for(app.displays[0].frame), 0);
+    }
+
+    #[test]
+    fn center_overlay_anchors_to_the_primary_display_not_the_seam() {
+        // Two equal displays, primary on the right. Combined-centre logic
+        // tied at the seam (x=1920) and broke left; Center must follow the
+        // OS primary, and the focal frame must be that display so centred
+        // backgrounds do not split across the seam.
+        let mut app = test_app();
+        app.displays = vec![
+            DisplayInfo {
+                id: "left".into(),
+                name: "Left".into(),
+                frame: Rect { x: 0, y: 0, width: 1_920, height: 1_200 },
+                visible_frame: None,
+                primary: false,
+            },
+            DisplayInfo {
+                id: "right".into(),
+                name: "Right".into(),
+                frame: Rect { x: 1_920, y: 0, width: 1_920, height: 1_200 },
+                visible_frame: None,
+                primary: true,
+            },
+        ];
+        app.selected_display_ids = vec!["left".into(), "right".into()];
+        assert!(!app.overlay_on_viewport(OverlayTarget::Center, app.displays[0].frame));
+        assert!(app.overlay_on_viewport(OverlayTarget::Center, app.displays[1].frame));
+        // A usable-frame host window on the primary still counts.
+        let usable = Rect { x: 1_920, y: 25, width: 1_920, height: 1_100 };
+        assert!(app.overlay_on_viewport(OverlayTarget::Center, usable));
+        assert_eq!(app.focal_frame(), app.displays[1].frame);
+        assert_eq!(app.primary_display().unwrap().id, "right");
+    }
+
+    #[test]
+    fn bump_defers_heavy_side_effects_until_the_drag_ends() {
+        let mut app = test_app();
+        // Simulate a captured drag: bump must advance the revision (so the
+        // view redraws) but defer shell/mirror work, then flush on release.
+        let surfaces = vec![SurfaceGeometry {
+            surface_id: "drag-me".into(),
+            bounds: LogicalRect { x: 100.0, y: 100.0, width: 400.0, height: 300.0 },
+            z_order: 0,
+        }];
+        let _ = app.interaction.handle(
+            PointerEvent {
+                pointer_id: 0,
+                phase: PointerPhase::Press,
+                position: LogicalPoint { x: 200.0, y: 200.0 },
+            },
+            &surfaces,
+        );
+        assert!(app.interaction.captured_pointer().is_some());
+        let revision = app.runtime_revision;
+        app.bump();
+        assert_eq!(app.runtime_revision, revision + 1);
+        assert!(app.deferred_bump, "drag bump must defer side effects");
+        app.flush_deferred_bump();
+        assert!(app.deferred_bump, "no flush while still captured");
+        let _ = app.interaction.force_release();
+        app.flush_deferred_bump();
+        assert!(!app.deferred_bump, "release flushes deferred work");
     }
 
     #[test]

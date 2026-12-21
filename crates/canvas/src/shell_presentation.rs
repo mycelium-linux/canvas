@@ -53,6 +53,12 @@ pub struct Presentation {
     key: Option<[u8; 32]>,
     retained: Option<RetainedModuleScene>,
     current: Option<(std::sync::Arc<str>, std::sync::Arc<str>)>,
+    /// Digest of the last accepted `(manifest, source)`. `refresh` runs on
+    /// every Canvas bump — every drag move included — and hashing the full
+    /// Lua source (JSON-escaped) per surface per move was pure waste when
+    /// the artifact had not changed. The snapshot/theme part is small and
+    /// still hashed every time.
+    artifact_digest: Option<[u8; 32]>,
 }
 
 impl Presentation {
@@ -116,9 +122,29 @@ impl Presentation {
         snapshot: ModuleInputSnapshot,
         theme: ModuleThemeTokens,
     ) -> crate::Result<bool> {
-        let encoded = serde_json::to_vec(&(manifest, source, &snapshot, theme))
+        // Reuse the artifact digest when manifest+source are byte-identical
+        // to the last accepted pair; only the small snapshot/theme encoding
+        // is hashed on the hot path.
+        let artifact_digest = match (&self.current, self.artifact_digest) {
+            (Some((current_manifest, current_source)), Some(digest))
+                if &**current_manifest == manifest && &**current_source == source =>
+            {
+                digest
+            }
+            _ => {
+                let mut hasher = Sha256::new();
+                hasher.update(manifest.as_bytes());
+                hasher.update([0u8]);
+                hasher.update(source.as_bytes());
+                hasher.finalize().into()
+            }
+        };
+        let encoded = serde_json::to_vec(&(&snapshot, theme))
             .map_err(|e| crate::Error(e.to_string()))?;
-        let key: [u8; 32] = Sha256::digest(encoded).into();
+        let mut hasher = Sha256::new();
+        hasher.update(artifact_digest);
+        hasher.update(&encoded);
+        let key: [u8; 32] = hasher.finalize().into();
         if self.key == Some(key) {
             return Ok(false);
         }
@@ -138,6 +164,7 @@ impl Presentation {
         }
         self.retained = Some(candidate.retained().clone());
         self.current = Some((manifest.into(), source.into()));
+        self.artifact_digest = Some(artifact_digest);
         self.key = Some(key);
         Ok(true)
     }

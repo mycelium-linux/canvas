@@ -31,6 +31,33 @@ impl DisplayInfo {
     }
 }
 
+/// The OS primary display among the displays Canvas is actually on.
+///
+/// `primary` is the host's own designation (AppKit screen 0 on macOS), never
+/// "leftmost" or "nearest the middle of the combined desk": with two equal
+/// displays the combined centre is the seam between them, so anything centred
+/// on the desk — a shader bullseye, a cover image's focal point, a centred
+/// overlay — lands half on each screen. Centring on the primary display
+/// instead keeps the focal point on one physical screen.
+///
+/// Falls back to the first selected display when the inventory carries no
+/// primary flag (virtual topologies, older control clients), then to the
+/// primary/first display overall, so callers always get a focal frame when
+/// any display exists.
+pub fn primary_display<'a>(
+    displays: &'a [DisplayInfo],
+    selected_ids: &[String],
+) -> Option<&'a DisplayInfo> {
+    let selected = |display: &&DisplayInfo| selected_ids.iter().any(|id| id == &display.id);
+    displays
+        .iter()
+        .filter(selected)
+        .find(|display| display.primary)
+        .or_else(|| displays.iter().find(selected))
+        .or_else(|| displays.iter().find(|display| display.primary))
+        .or_else(|| displays.first())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
@@ -255,26 +282,56 @@ pub struct SourceCrop {
 /// round that shared edge with the same expression, so their crops abut exactly:
 /// no diagonal gap and no double-painted column at a display seam.
 pub fn cover_desk_crop(source_px: [u32; 2], desk: Rect, viewport: Rect) -> Option<SourceCrop> {
+    cover_focal_crop(source_px, desk, desk, viewport)
+}
+
+/// Like [`cover_desk_crop`], but the image's centre is anchored to the centre
+/// of `focal` (the primary display) instead of the centre of the combined
+/// desk. With two equal displays the desk centre is the seam, so a centred
+/// subject — rings, a mark, a face — was split across both screens.
+///
+/// The image is scaled up just enough that, centred on `focal`, it still
+/// covers the whole desk, so adjacent viewports keep abutting exactly and no
+/// viewport falls off the image edge. When `focal` is the desk this is
+/// exactly the old desk-centred cover.
+pub fn cover_focal_crop(
+    source_px: [u32; 2],
+    desk: Rect,
+    focal: Rect,
+    viewport: Rect,
+) -> Option<SourceCrop> {
     let source_width = f64::from(source_px[0]);
     let source_height = f64::from(source_px[1]);
-    let desk_width = f64::from(desk.width);
-    let desk_height = f64::from(desk.height);
     if source_width <= 0.0
         || source_height <= 0.0
         || desk.width == 0
         || desk.height == 0
+        || focal.width == 0
+        || focal.height == 0
         || viewport.width == 0
         || viewport.height == 0
     {
         return None;
     }
 
-    // Cover folds the image uniformly until it covers the desk, then centers it.
-    let scale = (desk_width / source_width).max(desk_height / source_height);
+    // Desk-space centre the image is centred on, and the span around it the
+    // rendered image must cover so every part of the desk has image under it.
+    let centre_x = f64::from(focal.x) + f64::from(focal.width) / 2.0;
+    let centre_y = f64::from(focal.y) + f64::from(focal.height) / 2.0;
+    let desk_left = f64::from(desk.x);
+    let desk_top = f64::from(desk.y);
+    let desk_right = desk_left + f64::from(desk.width);
+    let desk_bottom = desk_top + f64::from(desk.height);
+    let needed_width = 2.0 * (centre_x - desk_left).max(desk_right - centre_x);
+    let needed_height = 2.0 * (centre_y - desk_top).max(desk_bottom - centre_y);
+
+    // Cover folds the image uniformly until it covers that span, then the
+    // focal centre and the image centre coincide.
+    let scale = (needed_width / source_width).max(needed_height / source_height);
     let rendered_width = source_width * scale;
     let rendered_height = source_height * scale;
-    let offset_x = (desk_width - rendered_width) / 2.0;
-    let offset_y = (desk_height - rendered_height) / 2.0;
+    let offset_x = centre_x - desk_left - rendered_width / 2.0;
+    let offset_y = centre_y - desk_top - rendered_height / 2.0;
 
     let left = (f64::from(viewport.x - desk.x) - offset_x) / scale;
     let top = (f64::from(viewport.y - desk.y) - offset_y) / scale;
@@ -651,6 +708,51 @@ mod tests {
             DisplayRegion::Full
                 .normalized_bounds(right, desktop, 700)
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn primary_display_is_the_os_primary_among_selected_not_the_leftmost() {
+        // Primary on the right: leftmost/centre-of-desk heuristics would both
+        // pick the wrong screen (the desk centre is the seam at x=1920).
+        let mut right = display("right", 1920, 0);
+        right.primary = true;
+        let displays = vec![display("left", 0, 0), right];
+        let both = vec!["left".to_string(), "right".to_string()];
+        assert_eq!(primary_display(&displays, &both).unwrap().id, "right");
+        // A primary Canvas is not on does not steal the focal point.
+        assert_eq!(
+            primary_display(&displays, &["left".to_string()]).unwrap().id,
+            "left"
+        );
+        // No primary flag anywhere: first selected, never a seam guess.
+        let unflagged = vec![display("left", 0, 0), display("right", 1920, 0)];
+        assert_eq!(primary_display(&unflagged, &both).unwrap().id, "left");
+        assert!(primary_display(&[], &both).is_none());
+    }
+
+    #[test]
+    fn cover_focal_crop_centres_the_image_on_the_primary_not_the_seam() {
+        // Two equal displays; primary is the left one. Desk-centred cover
+        // would put the image centre at x=1920, the seam. Focal cover puts
+        // it at x=960, the primary's centre, and still covers both screens.
+        let desk = Rect { x: 0, y: 0, width: 3_840, height: 1_200 };
+        let primary = Rect { x: 0, y: 0, width: 1_920, height: 1_200 };
+        let secondary = Rect { x: 1_920, ..primary };
+        let source = [1_920, 1_200];
+        let left = cover_focal_crop(source, desk, primary, primary).unwrap();
+        let right = cover_focal_crop(source, desk, primary, secondary).unwrap();
+        // Image centre (960, 600) is the primary viewport's centre.
+        assert_eq!(left.x + left.width / 2, 960);
+        assert_eq!(left.y + left.height / 2, 600);
+        // Slices still abut at the seam and together stay inside the source.
+        assert_eq!(left.x + left.width, right.x);
+        assert!(right.x + right.width <= source[0]);
+        assert!(left.y + left.height <= source[1]);
+        // Focal == desk is the old desk-centred behaviour, byte for byte.
+        assert_eq!(
+            cover_focal_crop(source, desk, desk, primary),
+            cover_desk_crop(source, desk, primary)
         );
     }
 

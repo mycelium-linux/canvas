@@ -49,6 +49,7 @@ pub struct LocalMetrics {
 pub fn view<'a, Message: 'a>(
     local: &'a LocalMetrics,
     nodes: &'a [MeshNode],
+    displays: &'a [crate::display::DisplayInfo],
     palette: HudPalette,
 ) -> Element<'a, Message> {
     let (clock, date) = now_local();
@@ -128,6 +129,34 @@ pub fn view<'a, Message: 'a>(
         local_column = local_column
             .push(text("top").size(13).color(palette.muted))
             .push(column(processes).spacing(2));
+    }
+    if !displays.is_empty() {
+        // Name the OS primary explicitly: with two displays there was no
+        // surface anywhere that said which one Canvas centres on.
+        let lines = displays
+            .iter()
+            .map(|display| {
+                let primary = if display.primary { " · PRIMARY" } else { "" };
+                text(format!(
+                    "{} {}×{} @ {},{}{primary}",
+                    display.name,
+                    display.frame.width,
+                    display.frame.height,
+                    display.frame.x,
+                    display.frame.y
+                ))
+                .size(13)
+                .color(if display.primary {
+                    palette.primary
+                } else {
+                    palette.text
+                })
+                .into()
+            })
+            .collect::<Vec<Element<'a, Message>>>();
+        local_column = local_column
+            .push(text("displays").size(13).color(palette.muted))
+            .push(column(lines).spacing(2));
     }
 
     let mut rows: Vec<Element<'a, Message>> = Vec::new();
