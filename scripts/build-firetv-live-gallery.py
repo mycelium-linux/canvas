@@ -526,8 +526,6 @@ def project_gallery(pid, project_rec, issues, vfs_rows, vfs_root, agents_data, f
             {"label": "Open", "value": open_n, "max": max(1, total), "state": "warning"},
             {"label": "Review", "value": review_n, "max": max(1, total), "state": "good"},
             {"label": "Blocked", "value": blocked_n, "max": max(1, total), "state": "warning"},
-            {"label": "Active", "value": inprog_n, "max": max(1, total), "state": "good"},
-            {"label": "Closed", "value": closed_n, "max": max(1, total), "state": "good"},
         ],
         "data": data(detail=f"{total} canonical project issues")}}
 
