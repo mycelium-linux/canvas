@@ -254,13 +254,10 @@ pub fn parse_bring_up(utterance: &str) -> Option<String> {
     let text = utterance.trim().trim_end_matches(['.', '!', '?']).to_ascii_lowercase();
     for prefix in ["bring up ", "pull up ", "show me ", "show ", "open ", "focus "] {
         if let Some(rest) = text.strip_prefix(prefix) {
-            let rest = rest
-                .strip_prefix("the ")
-                .unwrap_or(rest)
-                .strip_suffix(" lane")
-                .unwrap_or(rest.strip_prefix("the ").unwrap_or(rest))
-                .strip_suffix(" project")
-                .unwrap_or(rest.strip_prefix("the ").unwrap_or(rest));
+            let mut rest = rest.strip_prefix("the ").unwrap_or(rest);
+            for suffix in [" lane", " project"] {
+                rest = rest.strip_suffix(suffix).unwrap_or(rest);
+            }
             let slug = rest.trim().replace(' ', "-");
             if !slug.is_empty() {
                 return Some(slug);
