@@ -547,6 +547,13 @@ impl Launcher {
             .flat_map(|c| &c.entries)
             .filter(|e| self.scope.includes(&e.choice))
             .filter(|e| {
+                // A Spore may declare an owning workspace. Its app row still
+                // belongs to the app launcher; the project switcher lists only
+                // actual workspace records, never disabled "needs its
+                // workspace" app rows beside them.
+                self.scope != Scope::Workspaces || e.id.starts_with("workspace:")
+            })
+            .filter(|e| {
                 if self.scope == Scope::Canvas
                     && self.targets[self.target].id == "local"
                     && let (Some(ids), Choice::Surface { id }) =
@@ -929,6 +936,29 @@ mod tests {
         launcher.loading = false;
         launcher.observed = 1_000;
         launcher
+    }
+
+    #[test]
+    fn the_workspace_scope_lists_workspace_records_not_app_fallbacks() {
+        let mut launcher = launcher_with(vec![
+            Entry::new(
+                "workspace:dock",
+                "Dock",
+                "WORKSPACE · current",
+                true,
+                Choice::Workspace { id: "dock".into() },
+            ),
+            Entry::new(
+                "app:dev.fungos.unibus",
+                "Inbox",
+                "APP · 0.1.0 · needs its workspace",
+                false,
+                Choice::Workspace { id: "inbox".into() },
+            ),
+        ]);
+        launcher.scope = Scope::Workspaces;
+        let rows: Vec<_> = launcher.matches().into_iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(rows, vec!["workspace:dock"]);
     }
 
     #[test]

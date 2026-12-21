@@ -1580,7 +1580,7 @@ impl App {
             Err(error) => {
                 shortcut_errors.push(format!("Display target unresolved: {error}"));
                 DisplayTopology::new(displays.clone())
-                    .and_then(|topology| topology.resolve(&DisplayTarget::All))
+                    .and_then(|topology| topology.resolve(&DisplayTarget::Primary))
                     .map(|resolved| resolved.display_ids)
                     .unwrap_or_else(|_| {
                         displays
@@ -4286,7 +4286,11 @@ impl App {
             .collect::<Vec<Task<Message>>>();
         self.windows.clear();
         for frame in frames {
-            let (window, open) = iced::window::open(canvas_window_settings(frame, self.kiosk, self.native_chrome));
+            let (window, open) = iced::window::open(canvas_window_settings(
+                frame,
+                self.kiosk,
+                self.native_chrome,
+            ));
             self.windows.insert(window, frame);
             tasks.push(open.map(Message::WindowReady));
         }
@@ -4322,12 +4326,8 @@ impl App {
     ) -> Result<(ResolvedDisplayTarget, Task<Message>), Failure> {
         let topology = DisplayTopology::new(self.displays.clone()).map_err(Failure::platform)?;
         let resolved = topology.resolve(target).map_err(Failure::invalid)?;
-        let frames = resolved
-            .display_ids
-            .iter()
-            .filter_map(|id| topology.get(id).map(|display| display.frame))
-            .collect::<Vec<_>>();
         self.selected_display_ids = resolved.display_ids.clone();
+        let frames = self.selected_display_frames();
         // Persist the resolved display policy so it survives restart.
         self.workspaces
             .set_display_policy(workspace_store::DisplayPolicy {
@@ -4340,7 +4340,7 @@ impl App {
         // it. Without this the frame stays the full desktop and selecting one
         // display shows a slice of a wider arrangement rather than fitting it.
         if self.layout_policy == ::canvas::view::LayoutPolicy::Reflow {
-            self.frame = resolved.frame;
+            self.frame = occupied_frame_of(frames.iter().copied()).unwrap_or(resolved.frame);
         }
         self.bump();
         self.status = format!(
@@ -4381,7 +4381,8 @@ impl App {
         self.display_frames = self.displays.iter().map(|display| display.frame).collect();
         // Keep the displays the operator had selected where they survived the
         // change; a selection that is entirely gone — including the startup case
-        // where there were none — falls back to the whole desktop.
+        // where there were none — falls back to the primary display, never to a
+        // desktop stretched across every monitor.
         let surviving = self
             .selected_display_ids
             .iter()
@@ -4389,7 +4390,7 @@ impl App {
             .cloned()
             .collect::<Vec<_>>();
         let target = if surviving.is_empty() {
-            DisplayTarget::All
+            DisplayTarget::Primary
         } else {
             DisplayTarget::Exact {
                 display_ids: surviving,
@@ -5367,7 +5368,7 @@ impl App {
         let loader = ::canvas::chrome_regions::Loader::installed();
         let mut refused = None;
         for width in &widths {
-            let values = BTreeMap::from([
+            let mut values = BTreeMap::from([
                 ("width".into(), Value::Number(f64::from(*width))),
                 (
                     "height".into(),
@@ -5382,22 +5383,19 @@ impl App {
                     Value::Number(f64::from(shell_chrome_text_size(&visual))),
                 ),
                 (
-                    "workspace".into(),
-                    Value::Text(
-                        workspace_identity_name(&self.catalog, &self.document.project_id)
-                            .chars()
-                            .take(24)
-                            .collect::<String>(),
-                    ),
+                    "desktop".into(),
+                    Value::Text(desktop_bar_identity().to_string()),
                 ),
                 (
-                    "page".into(),
+                    "workspace".into(),
                     Value::Text(
-                        self.document
-                            .active_page_name()
-                            .chars()
-                            .take(20)
-                            .collect::<String>(),
+                        desktop_project_display(workspace_identity_name(
+                            &self.catalog,
+                            &self.document.project_id,
+                        ))
+                        .chars()
+                        .take(24)
+                        .collect::<String>(),
                     ),
                 ),
                 (
@@ -5418,6 +5416,10 @@ impl App {
                 ),
                 ("create".into(), Value::Boolean(creator)),
             ]);
+            let page = self.desktop_page_indicator();
+            if !page.is_empty() {
+                values.insert("page".into(), Value::Text(page));
+            }
             let snapshot = ModuleInputSnapshot {
                 revision: 1,
                 now_ms: (now_unix_ms() / 1000 * 1000).max(1),
@@ -5453,6 +5455,28 @@ impl App {
         }
         self.desktop_bar.retain(|width, _| widths.contains(width));
         self.refresh_desktop_dock(poll_files);
+    }
+
+    /// The page readout the APK/FireTV top bar uses: Overview is page 1 of
+    /// `pages + 1`, and named pages show their own label without inventing a
+    /// different numbering scheme on the desk.
+    fn desktop_page_indicator(&self) -> String {
+        if self.document.pages.is_empty() {
+            return String::new();
+        }
+        let active = self.document.active_page_index();
+        let count = self.document.pages.len() + 1;
+        let name = if active == 0 {
+            "Overview"
+        } else {
+            self.document.active_page_name()
+        };
+        format!(
+            "  {}  ·  {} / {}",
+            name.chars().take(32).collect::<String>(),
+            active + 1,
+            count
+        )
     }
 
     #[cfg(feature = "lua-scenes")]
@@ -9902,10 +9926,10 @@ impl App {
                 content_frame,
                 shell_height,
             );
-            // Drawing places every surface below the desktop bar; hit-testing
-            // has to add the same offset or the traffic lights are 44px above
-            // where they appear.
-            let top = bounds.y + f64::from(shell_height);
+            // `presented_surface_geometry` already places the surface below
+            // the desktop bar. Adding shell_height again shifted every hit
+            // target down by 44 px whenever the in-app chrome was visible.
+            let top = bounds.y;
             let bottom = top + titlebar_height;
             let left = bounds.x;
             let right_edge = bounds.x + bounds.width;
@@ -13304,7 +13328,7 @@ impl App {
         let title_size = (visual_theme.metrics.small * 0.72).clamp(12.0, 15.0);
         let title_font = iced::Font {
             weight: iced::font::Weight::Medium,
-            ..iced::Font::DEFAULT
+            ..::canvas::UI_FONT
         };
         let centred_title: Element<'_, Message> = if show_title {
             container(
@@ -16029,6 +16053,30 @@ fn workspace_identity_name<'a>(catalog: &'a Catalog, project_id: &'a str) -> &'a
         .unwrap_or(project_id)
 }
 
+/// The same Desktop roster the APK/FireTV top bar renders. This is a label for
+/// the host's current tenant, never an application name or a host name.
+fn desktop_bar_identity() -> &'static str {
+    let raw = std::env::var("CANVAS_DESKTOP_ID").unwrap_or_default();
+    let id = raw.trim().to_ascii_lowercase().replace('_', "-");
+    match id.as_str() {
+        "mycelium" => "MYCELIUM DESKTOP",
+        "ohm" | "ohm-os" | "ohmos" => "OHM DESKTOP",
+        "puget" | "puget-audio" => "PUGET AUDIO DESKTOP",
+        "personal" => "PERSONAL DESKTOP",
+        _ => "FPL DESKTOP",
+    }
+}
+
+/// APK/FireTV title-cases the first character of a project label. Doing the
+/// same here keeps one catalog id readable as `Dock` on both shells.
+fn desktop_project_display(name: &str) -> String {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
 fn rgba(value: [u8; 4]) -> Color {
     Color::from_rgba8(value[0], value[1], value[2], f32::from(value[3]) / 255.0)
 }
@@ -17966,7 +18014,9 @@ fn canvas_window_settings(frame: Rect, kiosk: bool, native_chrome: bool) -> iced
     iced::window::Settings {
         size: Size::new(frame.width as f32, frame.height as f32),
         position: iced::window::Position::Specific(Point::new(frame.x as f32, frame.y as f32)),
-        maximized: !kiosk,
+        // Never open maximized: AppKit picks the active screen for a window
+        // created already maximized, ignoring the display we just targeted.
+        maximized: false,
         fullscreen: kiosk,
         decorations: native_chrome && !kiosk,
         exit_on_close_request: false,
@@ -18218,7 +18268,7 @@ fn spore_badge_mark(badge: String, tint: [u8; 3], size: f32) -> Element<'static,
             .size((size * 0.38).clamp(11.0, 22.0))
             .font(iced::Font {
                 weight: iced::font::Weight::Semibold,
-                ..iced::Font::DEFAULT
+                ..::canvas::UI_FONT
             })
             .color(Color::WHITE),
     )
@@ -18675,6 +18725,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ])
     })
     .title(|app: &App, _| format!("Canvas · {}", app.document.project_id))
+    .font(include_bytes!("../assets/fonts/Roboto-Regular.ttf"))
+    .font(include_bytes!("../assets/fonts/Roboto-Medium.ttf"))
+    .font(include_bytes!("../assets/fonts/Roboto-Bold.ttf"))
+    .default_font(::canvas::UI_FONT)
     .theme(daemon_theme)
     .antialiasing(true)
     .run()?;
@@ -19092,6 +19146,7 @@ mod tests {
                 ))
                 .join("workspaces.json"),
             false,
+            false,
         )
         .unwrap();
         app.frame = INITIAL_FRAME;
@@ -19174,6 +19229,7 @@ mod tests {
             },
             INITIAL_FRAME,
             store_path,
+            false,
             false,
         )
         .unwrap();
@@ -20827,13 +20883,13 @@ mod tests {
 
         assert_eq!(app.displays.len(), 3, "the new topology must be adopted");
         assert_eq!(
-            app.selected_display_ids.len(),
-            3,
-            "no surviving selection falls back to the whole desktop"
+            app.selected_display_ids,
+            vec!["display-0".to_owned()],
+            "no surviving selection falls back to the primary display"
         );
         assert_eq!(
-            app.frame.width, 5_760,
-            "the frame must become the desktop that now exists"
+            app.frame.width, 1_920,
+            "the frame must fit only the primary display"
         );
         assert_eq!(app.display_frames.len(), 3);
     }
@@ -22565,6 +22621,7 @@ mod tests {
             content: SurfaceContent::Scene {
                 scene: Scene { nodes: Vec::new() },
             },
+            presentation: SurfacePresentation::Standard,
             inputs: Vec::new(),
         });
         app.document.layout = Layout::Canvas {
@@ -23596,6 +23653,7 @@ mod tests {
             INITIAL_FRAME,
             path,
             false,
+            false,
         )
         .unwrap();
 
@@ -23609,7 +23667,7 @@ mod tests {
     }
 
     #[test]
-    fn canvas_window_opens_maximized_with_native_chrome() {
+    fn canvas_window_opens_frameless_at_the_selected_display_frame() {
         let frame = Rect {
             x: 3840,
             y: 0,
@@ -23622,11 +23680,28 @@ mod tests {
             settings.position,
             iced::window::Position::Specific(Point { x: 3840.0, y: 0.0 })
         ));
-        assert!(settings.decorations);
-        assert!(settings.maximized);
+        assert!(!settings.decorations, "the in-app shell is the chrome");
+        assert!(!settings.maximized, "never let AppKit choose the screen");
         assert!(!settings.fullscreen);
         assert!(!settings.exit_on_close_request);
         assert!(settings.visible);
+    }
+
+    #[test]
+    fn canvas_native_chrome_is_an_explicit_opt_in() {
+        let frame = Rect {
+            x: 0,
+            y: 25,
+            width: 1920,
+            height: 1175,
+        };
+        let settings = canvas_window_settings(frame, false, true);
+        assert!(settings.decorations);
+        assert!(!settings.maximized);
+        assert!(!settings.fullscreen);
+        assert!(native_chrome_from_env(Some("1")));
+        assert!(!native_chrome_from_env(None));
+        assert!(!native_chrome_from_env(Some("true")));
     }
 
     #[test]

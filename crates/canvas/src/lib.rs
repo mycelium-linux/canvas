@@ -56,4 +56,11 @@ pub mod workspace_mirror;
 pub mod workspace_store;
 
 pub const DESKTOP_BAR_HEIGHT: u32 = fpl_gfx::chrome::BAR_HEIGHT;
+
+/// The same sans family the Android shell resolves (`sans-serif` /
+/// `sans-serif-medium`): Roboto, bundled into desktop Canvas so macOS does not
+/// fall back to San Francisco and split the shared visual system.
+pub const UI_FONT_FAMILY: &str = "Roboto";
+pub const UI_FONT: iced::Font = iced::Font::with_name(UI_FONT_FAMILY);
+
 pub use canvas_workspace::*;

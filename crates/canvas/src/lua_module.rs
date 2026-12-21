@@ -842,7 +842,7 @@ impl TextMeasurer for CanvasTextMeasurer {
         buffer.set_text(
             font_system.raw(),
             text,
-            &iced_text::to_attributes(iced::Font::default()),
+            &iced_text::to_attributes(crate::UI_FONT),
             cosmic_text::Shaping::Advanced,
             None,
         );

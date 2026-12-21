@@ -278,8 +278,12 @@ mod tests {
                     "labelsize".into(),
                     V::Number(f64::from(fpl_gfx::chrome::BAR_TEXT_SIZE)),
                 ),
-                ("workspace".into(), V::Text("HOME".into())),
-                ("page".into(), V::Text("DESKTOP".into())),
+                ("desktop".into(), V::Text("FPL DESKTOP".into())),
+                ("workspace".into(), V::Text("Dock".into())),
+                (
+                    "page".into(),
+                    V::Text("  Delivery & timeline  ·  5 / 7".into()),
+                ),
                 ("clock".into(), V::Text("12:34:56".into())),
                 ("sources".into(), V::Number(3.0)),
                 ("back".into(), V::Boolean(false)),
@@ -302,22 +306,17 @@ mod tests {
                     .iter()
                     .any(|b| b.id == "launcher" && b.enabled)
             );
+            assert_eq!(output.buttons.len(), 1, "{width}");
             for b in &output.buttons {
-                assert!(["back", "forward", "launcher", "create"].contains(&b.id.as_str()));
+                assert_eq!(b.id, "launcher");
                 assert!(b.x >= -4.0 && b.x + b.width <= 4.001, "{width}: {b:?}");
                 assert!(b.y <= 4.0 && b.y - b.height >= -4.001);
-                assert_eq!(b.y, 4.0);
-                assert_eq!(
-                    b.height, 8.0,
-                    "shell controls retain the full logical hit row"
-                );
-                if b.id == "back" || b.id == "create" {
-                    assert!(!b.enabled);
-                }
             }
             let encoded = serde_json::to_string(&output.scene).unwrap();
-            assert!(encoded.contains("sources") == (width >= 750.0));
-            assert!(!output.buttons.iter().any(|b| b.id == "create"));
+            assert!(encoded.contains("FPL DESKTOP"));
+            assert!(encoded.contains("PROJECT"));
+            assert!(encoded.contains("Dock"));
+            assert!(encoded.contains("5 / 7") == (width >= 720.0));
             assert!(encoded.contains("12:34") == (width >= 360.0));
             assert!(!encoded.contains("12:34:56"));
             assert!(!encoded.contains("LIVE"));

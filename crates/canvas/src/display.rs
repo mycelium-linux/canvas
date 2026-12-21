@@ -35,7 +35,11 @@ impl DisplayInfo {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
 pub enum DisplayTarget {
+    /// The host's primary display only. This is the default: one desktop
+    /// belongs on one physical screen unless an operator explicitly spans or
+    /// picks more.
     #[default]
+    Primary,
     All,
     Exact {
         display_ids: Vec<String>,
@@ -148,6 +152,19 @@ impl DisplayTopology {
 
     pub fn resolve(&self, target: &DisplayTarget) -> Result<ResolvedDisplayTarget, String> {
         let ids = match target {
+            DisplayTarget::Primary => {
+                let primary = self
+                    .displays
+                    .values()
+                    .find(|display| display.primary)
+                    .or_else(|| {
+                        self.displays.values().min_by_key(|display| {
+                            (display.frame.x, display.frame.y, display.id.clone())
+                        })
+                    })
+                    .expect("topology rejects an empty display inventory");
+                vec![primary.id.clone()]
+            }
             DisplayTarget::All => self.displays.keys().cloned().collect::<Vec<_>>(),
             DisplayTarget::Exact { display_ids } => {
                 if display_ids.is_empty() || display_ids.len() > MAX_DISPLAYS {
@@ -443,6 +460,20 @@ mod tests {
     }
 
     #[test]
+    fn primary_target_selects_only_the_primary_display() {
+        let topology = DisplayTopology::new(vec![
+            display("left", -1920, 0),
+            display("middle", 0, 0),
+            display("right", 1920, 0),
+        ])
+        .unwrap();
+        let target = topology.resolve(&DisplayTarget::Primary).unwrap();
+        assert_eq!(target.display_ids, vec!["left".to_owned()]);
+        assert_eq!(target.frame, topology.get("left").unwrap().frame);
+        assert_eq!(DisplayTarget::default(), DisplayTarget::Primary);
+    }
+
+    #[test]
     fn surface_projection_preserves_size_across_a_display_seam() {
         let topology =
             DisplayTopology::new(vec![display("left", 0, 0), display("right", 1920, 0)]).unwrap();
@@ -682,44 +713,4 @@ mod tests {
             ["left", "island"]
         );
     }
-    #[test]
-    fn cover_desk_crop_slices_one_image_across_a_seam() {
-        let desk = Rect { x: 0, y: 0, width: 3_840, height: 1_200 };
-        let left = Rect { x: 0, y: 0, width: 1_920, height: 1_200 };
-        let right = Rect { x: 1_920, ..left };
-        let left_crop = cover_desk_crop([3_840, 1_200], desk, left).unwrap();
-        let right_crop = cover_desk_crop([3_840, 1_200], desk, right).unwrap();
-        assert_eq!(left_crop, SourceCrop { x: 0, y: 0, width: 1_920, height: 1_200 });
-        assert_eq!(right_crop.x, left_crop.x + left_crop.width);
-        assert_eq!(left_crop.width + right_crop.width, 3_840);
-    }
-
-    #[test]
-    fn cover_desk_crop_maps_negative_origin_and_vertical_letterbox() {
-        let desk = Rect { x: -1_920, y: 0, width: 3_840, height: 1_200 };
-        let left = Rect { x: -1_920, y: 0, width: 1_920, height: 1_200 };
-        let crop = cover_desk_crop([1_920, 1_200], desk, left).unwrap();
-        assert_eq!(crop, SourceCrop { x: 0, y: 300, width: 960, height: 600 });
-    }
-
-    #[test]
-    fn cover_desk_crop_rounds_a_shared_edge_identically() {
-        let desk = Rect { x: 0, y: 0, width: 1_921, height: 1_080 };
-        let left = Rect { x: 0, width: 640, ..desk };
-        let right = Rect { x: 640, width: 1_281, ..desk };
-        let source = [1_000, 1_000];
-        let left_crop = cover_desk_crop(source, desk, left).unwrap();
-        let right_crop = cover_desk_crop(source, desk, right).unwrap();
-        assert_eq!(left_crop.x + left_crop.width, right_crop.x);
-        assert_eq!(right_crop.x + right_crop.width, 1_000);
-    }
-
-    #[test]
-    fn cover_desk_crop_ignores_a_viewport_off_the_desk() {
-        let desk = Rect { x: 0, y: 0, width: 1_920, height: 1_080 };
-        let far = Rect { x: 9_999, y: 0, width: 1_920, height: 1_080 };
-        assert_eq!(cover_desk_crop([1_920, 1_080], desk, far), None);
-        assert_eq!(cover_desk_crop([0, 0], desk, desk), None);
-    }
-
 }

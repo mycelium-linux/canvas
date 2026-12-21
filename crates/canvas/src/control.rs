@@ -1141,7 +1141,7 @@ impl ControlRequest {
             }
             Command::SetFrame { frame } => validate_frame(*frame)?,
             Command::SetDisplayTarget { target } => match target {
-                DisplayTarget::All => {}
+                DisplayTarget::Primary | DisplayTarget::All => {}
                 DisplayTarget::Exact { display_ids } => {
                     if display_ids.is_empty() || display_ids.len() > crate::display::MAX_DISPLAYS {
                         return Err("display target must contain 1-16 IDs".into());
@@ -1745,12 +1745,17 @@ pub mod text {
                 })
             }
             "display-target" | "displays-use" => {
-                req(tokens, 2, "display-target <all|display-id...>")?;
+                req(tokens, 2, "display-target <primary|all|display-id...>")?;
                 let target = if tokens[1] == "all" {
                     if tokens.len() != 2 {
                         return Err("display-target all takes no display IDs".into());
                     }
                     DisplayTarget::All
+                } else if tokens[1] == "primary" {
+                    if tokens.len() != 2 {
+                        return Err("display-target primary takes no display IDs".into());
+                    }
+                    DisplayTarget::Primary
                 } else {
                     DisplayTarget::Exact {
                         display_ids: tokens[1..].to_vec(),
@@ -2604,6 +2609,12 @@ mod tests {
             parse_line("display-target all").unwrap().command,
             Command::SetDisplayTarget {
                 target: DisplayTarget::All
+            }
+        );
+        assert_eq!(
+            parse_line("display-target primary").unwrap().command,
+            Command::SetDisplayTarget {
+                target: DisplayTarget::Primary
             }
         );
         assert_eq!(
