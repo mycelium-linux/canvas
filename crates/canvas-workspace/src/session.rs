@@ -164,6 +164,19 @@ impl Workspaces {
             .transpose()
     }
 
+    /// The same resolved theme the desktop renderer uses, so native platform
+    /// adapters share raised surfaces, panel opacity and shape tokens.
+    pub fn visual_theme(&self) -> Result<Option<canvas_core::VisualTheme>, String> {
+        self.document()
+            .map(|document| {
+                document
+                    .resolved_theme(&self.catalog)
+                    .map(|theme| theme.visual_theme())
+                    .map_err(|error| error.to_string())
+            })
+            .transpose()
+    }
+
     pub fn retained_projection(&self) -> serde_json::Value {
         serde_json::json!({"catalog":self.catalog,
             "documents":self.documents.values().collect::<Vec<_>>(), "selected":self.selected()})

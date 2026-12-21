@@ -140,6 +140,8 @@ pub enum Command {
     SetDisplayTarget {
         target: DisplayTarget,
     },
+    /// Retile the active Canvas layout across the selected physical displays.
+    TileDisplays,
     PlaceSurface {
         surface_id: String,
         display_ordinal: usize,
@@ -863,6 +865,11 @@ pub enum Receipt {
         width: u32,
         height: u32,
     },
+    DisplaysTiled {
+        surfaces: usize,
+        displays: usize,
+        changed: bool,
+    },
     SurfaceScene {
         surface_id: String,
         title: String,
@@ -1338,6 +1345,7 @@ impl ControlRequest {
             }
             Command::ApplyDocument { .. }
             | Command::ApplyPatch { .. }
+            | Command::TileDisplays
             | Command::Inspect
             | Command::ShellCatalog
             | Command::ShellDockPins
@@ -1744,6 +1752,7 @@ pub mod text {
                     },
                 })
             }
+            "tile-displays" | "tile-across-displays" => Ok(Command::TileDisplays),
             "display-target" | "displays-use" => {
                 req(tokens, 2, "display-target <all|display-id...>")?;
                 let target = if tokens[1] == "all" {
@@ -2119,6 +2128,13 @@ pub mod text {
                     Receipt::SurfaceScene { surface_id, .. } => {
                         format!("surface scene={surface_id}")
                     }
+                    Receipt::DisplaysTiled {
+                        surfaces,
+                        displays,
+                        changed,
+                    } => format!(
+                        "tiled={surfaces} displays={displays} changed={changed}"
+                    ),
                     Receipt::SurfaceActivated {
                         surface_id,
                         target_id,
@@ -2605,6 +2621,10 @@ mod tests {
             Command::SetDisplayTarget {
                 target: DisplayTarget::All
             }
+        );
+        assert_eq!(
+            parse_line("tile-displays").unwrap().command,
+            Command::TileDisplays
         );
         assert_eq!(
             parse_line("display-target left right").unwrap().command,

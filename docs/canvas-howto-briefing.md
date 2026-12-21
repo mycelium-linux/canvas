@@ -4,7 +4,7 @@
 
 `canvas` is a Rust + iced (WebGPU/Metal) GUI that renders **workspace documents** — versioned JSON specs describing surfaces, layouts, backgrounds, themes, and live data bindings. It's controlled via an owner-local **Unix domain socket** (`~/Library/Application Support/Dock/canvas/control.sock`).
 
-Canvas runs as a borderless, multi-display daemon. It is the visualization/presentation layer, not the project-selector GUI.
+Canvas runs as a borderless, multi-display daemon. It is the visualization/presentation layer, not the project-selector GUI. Each selected physical display gets its own frameless host window; the in-app shell bar and dock are the only chrome. Set `CANVAS_NATIVE_CHROME=1` only when you explicitly want the native macOS title bar for windowed debugging.
 
 ---
 
@@ -78,11 +78,18 @@ explicit `0 0` returns to flush, welded edges.
 ### 3. Layouts
 
 ```sh
+echo 'tile displays'     | canvasctl   # monitor-local tiling on every selected display
 echo 'tile grid 2 2'     | canvasctl   # explicit rows x cols grid
 echo 'tile golden'       | canvasctl   # phi:1 mosaic, prime cell first
 echo 'tile monocle'      | canvasctl   # stack all surfaces, one fills the wall
 echo 'tile next'         | canvasctl   # cycle focus through the stack
 ```
+
+`tile displays` (also the `Ctrl-Option-F` fit shortcut) plans each selected
+display's usable area separately, reserves that display's shell bar and dock,
+and assigns every surface wholly to one display before tiling it. Surfaces no
+longer straddle a monitor seam or appear as a clipped slice on a portrait
+display, and wider displays receive proportionally more work.
 
 `tile golden` and the fresh-stack default share one deterministic algorithm
 (`canvas::compose`): repeatedly split the largest cell at the golden ratio, so

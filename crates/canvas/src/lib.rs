@@ -6,6 +6,8 @@ pub mod background_picker;
 pub mod briefing;
 pub mod bus;
 pub mod chart;
+#[cfg(feature = "lua-scenes")]
+pub mod chrome_regions;
 pub mod compose;
 pub mod control;
 pub mod display;
@@ -39,9 +41,9 @@ pub mod screensaver;
 pub mod shell_dock;
 pub mod shell_geometry;
 pub mod shell_launcher;
-pub mod spore_catalog;
 #[cfg(feature = "lua-scenes")]
 pub mod shell_presentation;
+pub mod spore_catalog;
 #[cfg(feature = "lua-scenes")]
 pub mod stream_binding;
 pub mod stream_contract;
