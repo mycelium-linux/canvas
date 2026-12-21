@@ -75,7 +75,14 @@ final class DesktopIdentity {
 
     /** Canonical VFS path for this desktop's background image. */
     static String backgroundVfsPath(String id) {
-        return "canvas/backgrounds/" + normalize(id) + ".png";
+        String normalized = normalize(id);
+        // Puget treeline at puget.png was rejected (Avery, 2026-12-20);
+        // VFS writes are create-only, so the pointer moves to the
+        // replacement mixing-desk image instead of overwriting in place.
+        if (normalized.equals("puget")) {
+            return "canvas/backgrounds/puget-mixing-desk.png";
+        }
+        return "canvas/backgrounds/" + normalized + ".png";
     }
 
     /** Overlay URL serving the VFS background (hysteresis VFS route). */

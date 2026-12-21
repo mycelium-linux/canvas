@@ -28,7 +28,7 @@ public final class DesktopIdentityTest {
         expect(DesktopIdentity.backgroundVfsPath("fpl")
             .equals("canvas/backgrounds/fpl.png"));
         expect(DesktopIdentity.backgroundVfsPath("puget-audio")
-            .equals("canvas/backgrounds/puget.png"));
+            .equals("canvas/backgrounds/puget-mixing-desk.png"));
         expect(DesktopIdentity.backgroundVfsUrl("ohm")
             .equals("https://hysteresis.myc/vfs/fpl/canvas/backgrounds/ohm.png"));
         System.out.println("DesktopIdentityTest ok");
