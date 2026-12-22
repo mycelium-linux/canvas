@@ -1,4 +1,5 @@
 //! Verified immutable map assets and shared projection, never network fetching.
+//! LEGACY native fallback (frozen, bugfix-only): FireTV legacy native geo_map raster helper (Mu map page gap). Frozen: bugfix-only.
 use fpl_gfx::{geo_map::Map, Rect};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};

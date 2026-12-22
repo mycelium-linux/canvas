@@ -13,6 +13,8 @@ import java.util.ArrayList;
 import java.util.concurrent.*;
 
 /** Remote surface only. Rust talks to playback/matrix owners; no shell or audio logic. */
+@Deprecated
+/** LEGACY native fallback for retained library/records workspace (Mu media gap). Frozen: bugfix-only. */
 final class ReferenceControls extends LinearLayout {
     private static native String request(String origin,String action,String id);
     private final Activity host;

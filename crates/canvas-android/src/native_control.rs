@@ -306,10 +306,12 @@ pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeObserverState(
     let value = value.map(|frame| {
         let popup = crate::reactor::popup_descriptor(frame.activity, frame.caption.as_deref());
         let mut value = serde_json::to_value(frame).expect("display observation is serializable");
-        value
-            .as_object_mut()
-            .expect("display observation is an object")
-            .insert("popup".into(), popup);
+        if !popup.is_null() {
+            value
+                .as_object_mut()
+                .expect("display observation is an object")
+                .insert("popup".into(), popup);
+        }
         value
     });
     string(
@@ -873,6 +875,28 @@ pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeSelectWorkspace(
             }
         });
     string(&mut env, result.err().unwrap_or_default())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeMuSurfaceIntent(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    raw: jni::objects::JString,
+) -> jni::sys::jstring {
+    let result = env
+        .get_string(&raw)
+        .map(String::from)
+        .map_err(|_| "Cannot read Mu intent".to_string())
+        .and_then(|raw| {
+            let mut endpoint = endpoint()
+                .lock()
+                .map_err(|_| "Presentation state unavailable".to_string())?;
+            endpoint.mu_surface_intent(&raw)
+        })
+        .unwrap_or_else(|error| {
+            serde_json::json!({"accepted":false,"error":error})
+        });
+    string(&mut env, result.to_string())
 }
 
 #[unsafe(no_mangle)]

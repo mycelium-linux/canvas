@@ -1,0 +1,54 @@
+# Hysteresis: installable presentation Spore for the canonical Mycelium project.
+# The static web surface carries the same asset-safe Mu tile program and the
+# Jarvis briefing fallback, so a Loam node can serve hysteresis.myc even when a
+# separate canary process is restarting. Dynamic project data is pushed by the
+# authorized host; the Spore never fetches or invents project data.
+schema = 1
+
+[spore]
+id = "dev.fpl.hysteresis"
+name = "hysteresis"
+title = "Hysteresis"
+version = "0.1.0"
+license = "MIT"
+summary = "Hysteresis presentation surface and offline assets for the Mycelium kiosk"
+description = "The Hysteresis presentation Spore: an installable static web surface with the Mu tile program, mobile surface page, and Jarvis briefing assets. Placement is a Loam decision on Agora, Batty and Pris; Mycelium publishes an application-owner lease only while a healthy endpoint serves the surface."
+homepage = "https://github.com/FuturePresentLabs/canvas"
+
+[docs]
+man = "README.md"
+
+[catalog]
+categories = ["system", "productivity"]
+keywords = ["hysteresis", "canvas", "mycelium", "firetv", "mu", "presentation"]
+
+[engine]
+soil = ">=0.1"
+target = "wasm32-wasip2"
+
+[ui]
+entry = "ui/index.lua"
+jit = true
+hot_reload = true
+
+[launch]
+default = "hysteresis"
+surfaces = ["web"]
+
+[[surfaces]]
+name = "hysteresis"
+kind = "web"
+entry = "web/index.html"
+
+[anycast]
+name = "hysteresis"
+kind = "hysteresis"
+alpns = ["soil/http/1"]
+ttl_secs = 240
+
+[grants]
+"wasi:http" = "answer the hysteresis.myc route when Loam serves the static surface"
+
+[denied]
+"soil:spore.install" = ["installing and placement remain the host's authority"]
+"soil:http" = ["the host pushes typed data; the Spore never fetches project data"]

@@ -324,11 +324,15 @@ cargo build --manifest-path crates/canvas-android/Cargo.toml \
   --bin canvas-tvctl --features shared-workspaces
 printf 'inspect\n' | canvas-tvctl 192.168.2.97:5555
 printf 'workspace install config/deploy/firetv/workspaces.json\n' | canvas-tvctl 192.168.2.97:5555
+printf 'hysteresis /path/to/hysteresis-projection.json\n' | canvas-tvctl 192.168.2.97:5555
 printf 'workspace switch clock\n' | canvas-tvctl 192.168.2.97:5555
 printf 'workspace switch television\n' | canvas-tvctl 192.168.2.97:5555
 ```
 
-The source `canvasctl --android ADB_SERIAL` delegates to this controller.
+`hysteresis PATH` translates the canonical `fpl.hysteresis.workspace@1` Mu
+bundle into a workspace document and sends one revision-bound
+`workspace_import`; see `docs/firetv-hysteresis-projection.md`. The source
+`canvasctl --android ADB_SERIAL` delegates to this controller.
 Existing installed desktop CLIs must be upgraded before using that option;
 the standalone controller is installed on Neo and avoids any local-catalog
 fallback. Text mutations inspect the same explicit TV target first. JSON
@@ -475,3 +479,41 @@ The descriptor is bounded to 64 KiB, with at most 32 top-level items and 32
 children per section. An APK without a descriptor retains the flat catalog menu;
 an invalid descriptor surfaces an explicit menu error rather than silently
 inventing navigation. Menu labels do not rename or delete shared projects.
+
+### Desktop identity and backgrounds (2026-12-20)
+
+The top bar names a desktop (tenant), never a host: "Studio" is the Mac
+Studio, not a desktop. Registered desktops via MCP `desktops_list` on
+2026-12-20 are `fpl`, `mycelium`, and `personal`; `ohm` and `puget` are
+planned tenants. Identity resolves from the `desktop_id` intent extra, then
+the persisted choice, then `desktop_id` in the menu descriptor, then `fpl`.
+The expanded menu carries a DESKTOP switcher (FPL / Mycelium / Ohm / Puget
+Audio / Personal); switching changes identity and background only and grants
+no data access to unregistered desktops.
+
+Background follows desktop id by filename convention. Package the per-desktop
+images alongside the menu descriptor before zipalign/signing:
+
+```sh
+mkdir -p "$tv_package/assets/desktop-backgrounds"
+cp -f desktop-backgrounds/fpl.png desktop-backgrounds/mycelium.png \
+      desktop-backgrounds/ohm.png desktop-backgrounds/puget.png \
+      "$tv_package/assets/desktop-backgrounds/"
+(cd "$tv_package" && zip -q unsigned.apk assets/desktop-backgrounds/*.png)
+```
+
+Lookup order at runtime: `assets/desktop-backgrounds/<id>.png`, then `.jpg`,
+then drawable `desktop_<id>`, then the bundled Undergrowth wallpaper. A
+missing per-desktop image therefore degrades to Undergrowth with a
+`CanvasDesktop` log line, never to a black screen.
+
+### Empty Mu tiles are a visible waiting state
+
+A Mu tile with no deliverable payload shows its title and the exact reason
+(no page published, payload identity mismatch, snapshot missing the widget,
+or the hysteresis fetch error) instead of an empty black panel. The data
+path is: publisher pushes `canvas.mu_surface@1` envelopes to the TV native
+endpoint; tile HTML/program is fetched live from `https://hysteresis.myc`
+over the overlay VPN + anycast DNS (`fd7a:115c:a1f0::53`) + mTLS; payload
+identity must match the tile's project/page/widget exactly. Template fetch
+is keyed to the tile's own project id.
