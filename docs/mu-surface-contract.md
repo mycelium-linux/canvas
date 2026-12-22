@@ -64,13 +64,24 @@ authorized by the Rust ACL. No bundled Mu assets are packaged in the APK.**
 - `freshness.state` is `live`, `stale` or `unavailable`. `live` cannot carry
   `stale: true`; stale/unavailable must carry `stale: true` and a bounded reason.
   `transport_dropped()` retains last-good widgets and labels them stale.
-- Payload contracts reuse existing code rather than a parallel schema:
-  `soil.mu.status_list.v1`, `soil.mu.plot.v1` (`bars`/`line`/`scatter`/
-  `function`), and `canvas.widget.v2` (validated by `canvas_widgets::WidgetSpec`).
-  Unknown contracts fail validation. Page and widget keys preserve the web Mu
-  identities (`hysteresis/page-key`, `hysteresis/surface-key`).
-- Envelope/widget/revision/size bounds are enforced; transport encryption, TLS
-  hostname validation and auth remain host responsibilities.
+- The host validates **bounds and provenance, not taxonomy**. It keeps no list
+  of contracts it recognises. A contract names itself in `contract`, and a
+  self-describing spec must agree with that name; the contract that defines a
+  shape owns checking it. `canvas.widget.v2` remains a *delegation* to
+  `canvas_widgets::WidgetSpec`, which carries its own kind list and its own rule
+  that a kind from a newer Canvas degrades to a placeholder while a typo fails
+  loudly. Page and widget keys preserve the web Mu identities
+  (`hysteresis/page-key`, `hysteresis/surface-key`).
+- Consequently an unheard-of contract — a Spore's own, say — is accepted rather
+  than refused, and the renderer degrades it to a labelled empty state instead
+  of failing the surface. A widget can therefore ship without a Canvas release.
+  What this does **not** relax: a spec whose `schema` contradicts its `contract`
+  is still refused, because that is how a widget silently renders as something
+  else.
+- Envelope/widget/revision/size bounds are enforced and do not depend on the
+  contract — bounded identifiers, an object spec, `MAX_VALUE_BYTES`,
+  `MAX_WIDGETS`. Transport encryption, TLS hostname validation and auth remain
+  host responsibilities.
 
 ## Page -> host intents
 

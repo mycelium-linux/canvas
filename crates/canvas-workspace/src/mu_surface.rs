@@ -2,9 +2,19 @@
 //!
 //! The surface host (desktop Canvas or the FireTV shell) owns transport,
 //! credentials, placement and ACLs. A Mu page owns presentation only and
-//! receives typed, versioned revisions over the host IPC bridge. The widget
-//! payloads deliberately reuse the existing `soil.mu.*` / Canvas widget
-//! contracts instead of introducing another dashboard schema.
+//! receives typed, versioned revisions over the host IPC bridge.
+//!
+//! The host validates bounds and provenance, not taxonomy. It does not keep a
+//! list of widget contracts it recognises: a contract names itself, a
+//! self-describing spec must agree with that name, and the contract that
+//! defines a shape is the thing that owns checking it. A Spore can therefore
+//! contribute a widget without a Canvas release, and an unrecognised contract
+//! reaches the renderer, which degrades it to a labelled empty state.
+//!
+//! What the host *does* enforce is everything that protects the surface: bounded
+//! identifiers, a bounded object spec, a bounded widget count, freshness that
+//! cannot claim to be live while stale, and an intent allowlist. None of those
+//! depend on knowing what a widget is.
 
 use canvas_widgets::WidgetSpec;
 use serde::{Deserialize, Serialize};
@@ -375,30 +385,33 @@ pub fn validate_widget(widget: &MuWidget) -> Result<(), String> {
         return Err("Mu widget spec exceeds size bound".into());
     }
     match widget.contract.as_str() {
-        "soil.mu.plot.v1" => {
-            if object.get("schema").and_then(Value::as_str) != Some("soil.mu.plot.v1") {
-                return Err("soil.mu.plot.v1 widget spec schema mismatch".into());
-            }
-            let kind = object
-                .get("kind")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if !matches!(kind, "bars" | "line" | "scatter" | "function") {
-                return Err("Unsupported soil.mu.plot.v1 kind".into());
-            }
-        }
-        "soil.mu.status_list.v1" => {
-            if object.get("schema").and_then(Value::as_str) != Some("soil.mu.status_list.v1") {
-                return Err("soil.mu.status_list.v1 widget spec schema mismatch".into());
-            }
-            if !object.get("nodes").is_some_and(Value::is_array) {
-                return Err("soil.mu.status_list.v1 widget spec needs nodes".into());
-            }
-        }
+        // `canvas.widget.v2` is a delegation, not a taxonomy: the name says
+        // "validate this with the Canvas widget library", and that library owns
+        // its own kind list and its own documented rule that a kind from a newer
+        // Canvas degrades to a placeholder while a typo fails loudly.
         "canvas.widget.v2" => {
             WidgetSpec::from_json(&encoded).map_err(|error| error.to_string())?;
         }
-        _ => return Err("Unsupported Mu widget contract".into()),
+        // Every other contract is validated by the invariant that holds for it
+        // whether or not this host has heard of it: a self-describing spec must
+        // name the contract it implements. Shape belongs to the contract that
+        // defines it, so a Spore can contribute a widget without this host
+        // learning its name.
+        //
+        // This is safe to open because the renderer already degrades an
+        // unrecognised contract to a labelled empty state rather than failing,
+        // and because the bounds that actually protect the surface are the ones
+        // above — bounded tokens, an object spec, and MAX_VALUE_BYTES — none of
+        // which depend on knowing the contract.
+        other => {
+            if let Some(declared) = object.get("schema").and_then(Value::as_str) {
+                if declared != other {
+                    return Err(format!(
+                        "Mu widget spec schema {declared:?} does not name its contract {other:?}"
+                    ));
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -571,6 +584,118 @@ mod tests {
         env.freshness.state = MuFreshnessState::Stale;
         assert!(validate_envelope(&env).is_ok());
         env.freshness.stale = false;
+        assert!(validate_envelope(&env).is_err());
+    }
+
+    /// A contract this host has never heard of is accepted on the strength of
+    /// the bounds, not refused for being unfamiliar. This is what lets a Spore
+    /// ship a widget without a Canvas release.
+    #[test]
+    fn an_unheard_of_contract_is_accepted_when_it_names_itself() {
+        let env = MuSurfaceEnvelope {
+            widgets: vec![MuWidget {
+                id: "burndown".into(),
+                key: "fpl/mycelium/project/overview/burndown".into(),
+                contract: "acme:marbles/burndown.v1".into(),
+                spec: json!({
+                    "schema": "acme:marbles/burndown.v1",
+                    "kind": "whatever-the-spore-invented",
+                    "nodes": [],
+                }),
+            }],
+            ..snapshot(1)
+        };
+        assert!(validate_envelope(&env).is_ok());
+    }
+
+    /// Opening the taxonomy must not open the door to a spec that contradicts
+    /// its own label: that is how a widget silently renders as something else.
+    #[test]
+    fn a_self_describing_spec_must_agree_with_its_contract() {
+        let env = MuSurfaceEnvelope {
+            widgets: vec![MuWidget {
+                id: "lies".into(),
+                key: "fpl/mycelium/project/overview/lies".into(),
+                contract: "acme:marbles/burndown.v1".into(),
+                spec: json!({
+                    "schema": "acme:marbles/some-other-thing.v1",
+                    "nodes": [],
+                }),
+            }],
+            ..snapshot(1)
+        };
+        let error = validate_envelope(&env).unwrap_err();
+        assert!(error.contains("does not name its contract"), "{error}");
+    }
+
+    /// A spec that does not self-describe is still bounded, just not shape-
+    /// checked: `canvas.widget.v2` is the existing case, and a Spore may write
+    /// the same way.
+    #[test]
+    fn a_spec_without_a_schema_field_is_still_bounded() {
+        let env = MuSurfaceEnvelope {
+            widgets: vec![MuWidget {
+                id: "opaque".into(),
+                key: "fpl/mycelium/project/overview/opaque".into(),
+                contract: "acme:opaque.v1".into(),
+                spec: json!({ "schema_version": 2, "id": "opaque" }),
+            }],
+            ..snapshot(1)
+        };
+        assert!(validate_envelope(&env).is_ok());
+    }
+
+    /// The shape rules that used to be hardcoded for `soil.mu.plot.v1` are
+    /// gone, so a kind this host does not know is no longer a host error. The
+    /// renderer degrades it to a labelled empty state instead.
+    #[test]
+    fn host_no_longer_enforces_a_contract_s_own_kind_list() {
+        let env = MuSurfaceEnvelope {
+            widgets: vec![MuWidget {
+                id: "plot".into(),
+                key: "fpl/mycelium/project/overview/plot".into(),
+                contract: "soil.mu.plot.v1".into(),
+                spec: json!({
+                    "schema": "soil.mu.plot.v1",
+                    "kind": "sankey",
+                    "series": [],
+                }),
+            }],
+            ..snapshot(1)
+        };
+        assert!(validate_envelope(&env).is_ok());
+    }
+
+    /// `canvas.widget.v2` still delegates, so a malformed Canvas widget spec is
+    /// still refused rather than waved through as an unknown contract.
+    #[test]
+    fn canvas_widget_v2_still_delegates_to_the_widget_library() {
+        let env = MuSurfaceEnvelope {
+            widgets: vec![MuWidget {
+                id: "broken".into(),
+                key: "fpl/mycelium/project/overview/broken".into(),
+                contract: "canvas.widget.v2".into(),
+                spec: json!({ "schema_version": 2, "id": "broken", "kind": "not-a-real-kind" }),
+            }],
+            ..snapshot(1)
+        };
+        assert!(validate_envelope(&env).is_err());
+    }
+
+    /// Bounds survive the opening: an oversized spec is still refused whatever
+    /// contract it claims.
+    #[test]
+    fn the_size_bound_does_not_depend_on_the_contract() {
+        let huge = "x".repeat(MAX_VALUE_BYTES + 1);
+        let env = MuSurfaceEnvelope {
+            widgets: vec![MuWidget {
+                id: "huge".into(),
+                key: "fpl/mycelium/project/overview/huge".into(),
+                contract: "acme:big.v1".into(),
+                spec: json!({ "schema": "acme:big.v1", "blob": huge }),
+            }],
+            ..snapshot(1)
+        };
         assert!(validate_envelope(&env).is_err());
     }
 }
