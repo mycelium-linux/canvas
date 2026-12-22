@@ -1,4 +1,5 @@
 //! Platform adapter: shared catalog client and GFX geometry, no player implementation.
+//! LEGACY native fallback (frozen, bugfix-only): FireTV legacy native library/music helper (Mu media gap). Frozen: bugfix-only.
 use canvas_feeds::music_library::{Album, Library};
 
 pub fn library(origin: &str) -> Result<std::sync::Arc<Library>, String> {

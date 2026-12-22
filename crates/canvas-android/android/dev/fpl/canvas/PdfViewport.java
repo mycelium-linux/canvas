@@ -1,6 +1,8 @@
 package dev.fpl.canvas;
 
 /** Bounded local presentation state; coordinates are viewport pixels. */
+@Deprecated
+/** LEGACY native fallback for asset/PDF content kind (Mu page asset viewer gap). Frozen: bugfix-only. */
 final class PdfViewport {
     int width, height, pageWidth, pageHeight, level;
     float x, y;

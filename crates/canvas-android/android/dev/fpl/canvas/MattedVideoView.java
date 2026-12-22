@@ -23,6 +23,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** Platform decoding/lifecycle only. GFX owns matte contract and shaders. */
+@Deprecated
+/** LEGACY native fallback for matted stream content kind (Mu media surface gap). Frozen: bugfix-only. */
 final class MattedVideoView extends TextureView implements TextureView.SurfaceTextureListener {
     interface Listener { void prepared(); void audioTracks(int availability); void failed(String message); }
     private static native String nativeShaders();

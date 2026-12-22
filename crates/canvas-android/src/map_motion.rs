@@ -1,4 +1,5 @@
 //! Receiver-local geographic presentation; no new observations or network I/O.
+//! LEGACY native fallback (frozen, bugfix-only): FireTV legacy native geo_map motion helper (Mu map page gap). Frozen: bugfix-only.
 use fpl_gfx::geo_map::motion::{Config, Kiosk, Motion};
 use serde_json::Value;
 use std::collections::BTreeMap;

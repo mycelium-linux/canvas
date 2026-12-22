@@ -7,6 +7,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 
 /** Optional platform sonification; no audio focus request or studio routing changes. */
+@Deprecated
+/** LEGACY native fallback for retained library/records workspace (Mu media gap). Frozen: bugfix-only. */
 final class RecordSounds {
     private static native byte[] selectionWav();
     private final SoundPool pool=new SoundPool.Builder().setMaxStreams(1).setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build();

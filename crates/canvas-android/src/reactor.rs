@@ -2,6 +2,7 @@
 use fpl_gfx::reactor::{Activity, Mark, Paint};
 /// Shared native-popup chrome delivered to the platform drawing adapter.
 /// This is presentation metadata, never a workspace or execution command.
+#[cfg(feature = "voice-popup")]
 pub fn popup_descriptor(activity: Activity, caption: Option<&str>) -> serde_json::Value {
     use fpl_gfx::voice_popup as popup;
     serde_json::json!({
@@ -16,6 +17,14 @@ pub fn popup_descriptor(activity: Activity, caption: Option<&str>) -> serde_json
         "dismiss_seconds": popup::DISMISS_SECONDS, "slide": popup::SLIDE
     })
 }
+
+/// The pinned gfx revision does not carry `voice_popup`; omit the optional
+/// capsule rather than inventing a second chrome design.
+#[cfg(not(feature = "voice-popup"))]
+pub fn popup_descriptor(_activity: Activity, _caption: Option<&str>) -> serde_json::Value {
+    serde_json::Value::Null
+}
+
 /// Nine floats per record: kind, x, y, radius/width, stroke/height,
 /// start degrees, sweep degrees, semantic ink, opacity.
 pub fn records(activity: Activity, seconds: f32, level: Option<u16>) -> Vec<f32> {
@@ -102,6 +111,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "voice-popup")]
     #[test]
     fn popup_descriptor_is_the_shared_native_contract_and_never_rewrites_asr() {
         let value = popup_descriptor(Activity::Thinking, Some("Jarvis, opened Safari"));

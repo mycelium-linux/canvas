@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Canvas · Jarvis Briefing</title>
+<style>
+  :root { color-scheme: dark; --ink:#eef7ff; --muted:#9bb3c7; --teal:#6ff2d8; --blue:#5aa8ff; --amber:#ffd166; --violet:#a78bfa; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:#04080e; color:var(--ink);
+    font-family:"Noto Sans","Roboto","Segoe UI",system-ui,sans-serif; }
+  #stage { position:absolute; top:0;right:0;bottom:0;left:0; overflow:hidden;
+    background:
+      radial-gradient(ellipse at 50% 36%, rgba(35,92,138,.48), rgba(4,9,16,.96) 68%),
+      linear-gradient(rgba(108,170,220,.055) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(108,170,220,.055) 1px, transparent 1px);
+    background-size:auto, 64px 64px, 64px 64px; perspective:1600px; }
+  #stage:before { content:""; position:absolute; top:0;right:0;bottom:0;left:0; pointer-events:none;
+    background:radial-gradient(circle at 50% 50%, transparent 52%, rgba(0,0,0,.62)); }
+  #aura { position:absolute; width:72vmax; height:72vmax; left:50%; top:42%; transform:translate(-50%,-50%);
+    background:conic-gradient(from 0deg, rgba(111,242,216,.0), rgba(111,242,216,.13), rgba(90,168,255,.16), rgba(167,139,250,.10), rgba(111,242,216,0));
+    border-radius:50%; filter:blur(28px); opacity:.42; animation:aura 26s linear infinite; pointer-events:none; }
+  @keyframes aura { to { transform:translate(-50%,-50%) rotate(360deg); } }
+  #stars { position:absolute; top:0;right:0;bottom:0;left:0; pointer-events:none; }
+  .star { position:absolute; width:4px; height:4px; border-radius:50%; background:rgba(150,220,255,.65);
+    box-shadow:0 0 8px rgba(111,242,216,.45); animation:twinkle 4.8s ease-in-out infinite; }
+  @keyframes twinkle { 0%,100%{opacity:.18; transform:scale(.7)} 50%{opacity:.85; transform:scale(1.25)} }
+  #scene { position:absolute; top:0;right:0;bottom:0;left:0; transform-origin:50% 46%;
+    transition:transform 1150ms cubic-bezier(.16,.84,.24,1); will-change:transform; }
+  #links { position:absolute; top:0;right:0;bottom:0;left:0; width:100%; height:100%; overflow:visible; }
+  .link { stroke:rgba(110,170,220,.17); stroke-width:2; fill:none; stroke-dasharray:7 11; transition:stroke 650ms ease, opacity 650ms ease, stroke-width 650ms ease; }
+  .link.lit { stroke:rgba(111,242,216,.78); stroke-width:3.2; stroke-dasharray:14 12; animation:flow 1.2s linear infinite; }
+  .link.focus { stroke:rgba(90,168,255,.96); stroke-width:4; filter:drop-shadow(0 0 9px rgba(90,168,255,.62)); }
+  .link-dot { fill:var(--teal); filter:drop-shadow(0 0 8px rgba(111,242,216,.9)); opacity:0; transition:opacity 400ms ease; }
+  .link-dot.lit { opacity:1; }
+  @keyframes flow { to { stroke-dashoffset:-52; } }
+  .node { position:absolute; width:236px; min-height:92px; transform:translate(-50%,-50%) scale(.76) translateY(14px); opacity:0;
+    background:linear-gradient(155deg, rgba(17,34,50,.96), rgba(7,15,25,.94));
+    border:1px solid rgba(107,168,218,.32); border-radius:16px; padding:12px 14px 11px 16px;
+    box-shadow:0 14px 38px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.04);
+    transition:opacity 700ms ease, transform 760ms cubic-bezier(.16,.84,.24,1), border-color 520ms, box-shadow 520ms, filter 520ms;
+    overflow:hidden; }
+  .node:before { content:""; position:absolute; left:0; top:10px; bottom:10px; width:3px; border-radius:2px;
+    background:linear-gradient(180deg,var(--teal),var(--blue)); opacity:.55; }
+  .node.revealed { opacity:1; transform:translate(-50%,-50%) scale(1) translateY(0); }
+  .node.focus { border-color:rgba(111,242,216,.96); z-index:4;
+    box-shadow:0 0 0 2px rgba(111,242,216,.22), 0 0 44px rgba(111,242,216,.26), 0 16px 40px rgba(0,0,0,.45); }
+  .node.focus:after { content:""; position:absolute; top:-20px; right:-20px; bottom:-20px; left:-20px; border-radius:22px;
+    border:1px solid rgba(111,242,216,.42); animation:orbitPulse 2.2s ease-out infinite; pointer-events:none; }
+  @keyframes orbitPulse { 0%{transform:scale(.94);opacity:.55} 100%{transform:scale(1.08);opacity:0} }
+  .node.dim { opacity:.36; filter:saturate(.7); }
+  .node-kind { display:flex; align-items:center; gap:7px; font-size:10px; letter-spacing:.17em; text-transform:uppercase; color:var(--muted); font-weight:700; }
+  .node-glyph { width:18px; height:18px; border-radius:6px; display:grid; place-items:center; color:#06131a; font-size:11px; font-weight:900;
+    background:linear-gradient(135deg,var(--teal),var(--blue)); }
+  .node-label { font-size:22px; font-weight:850; letter-spacing:-.025em; margin-top:5px; line-height:1.08; }
+  .node-detail { font-size:12.5px; color:#b9cee0; line-height:1.24; margin-top:4px; }
+  .node-badge { display:inline-block; margin-top:7px; font-size:10.5px; font-weight:800; color:#07131a; background:var(--teal); border-radius:999px; padding:2px 9px; letter-spacing:.01em; }
+  #rail { position:absolute; left:42px; right:42px; top:26px; display:flex; gap:8px; align-items:center; z-index:8; }
+  .step { flex:1 1 0; display:flex; flex-direction:column; gap:4px; min-width:0; opacity:.42; transition:opacity 420ms ease; }
+  .step.active { opacity:1; }
+  .step.done { opacity:.72; }
+  .step i { display:block; height:4px; border-radius:2px; background:linear-gradient(90deg,var(--blue),var(--teal)); transform-origin:left center; transform:scaleX(.26); transition:transform 600ms cubic-bezier(.16,.84,.24,1); }
+  .step.done i { transform:scaleX(1); opacity:.65; }
+  .step.active i { transform:scaleX(1); box-shadow:0 0 14px rgba(111,242,216,.5); }
+  .step span { font-size:10px; letter-spacing:.14em; text-transform:uppercase; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .step.active span { color:#eaf6ff; font-weight:750; }
+  #hud { position:absolute; left:0; right:0; bottom:0; padding:20px 42px 28px; display:flex; align-items:flex-end; justify-content:space-between; gap:32px;
+    background:linear-gradient(180deg, transparent, rgba(3,8,14,.92) 46%); z-index:6; }
+  #copy { max-width:1200px; }
+  #kicker { font-size:13px; letter-spacing:.19em; text-transform:uppercase; color:var(--teal); font-weight:800; }
+  #caption { font-size:42px; line-height:1.04; font-weight:860; letter-spacing:-.028em; margin-top:5px; text-shadow:0 2px 18px rgba(0,0,0,.55); }
+  #description { font-size:19px; line-height:1.33; color:#c7d9e8; margin-top:7px; min-height:50px; max-width:1120px; transition:opacity 380ms ease, transform 380ms ease; }
+  #meta { text-align:right; color:var(--muted); font-size:13px; line-height:1.35; white-space:nowrap; }
+  #meta strong { color:#f0f8ff; font-weight:800; font-size:19px; display:block; }
+  #meta .chip { display:inline-block; margin:3px 0 0 5px; padding:2px 7px; border:1px solid rgba(111,242,216,.32); border-radius:999px; color:#bdeee4; font-size:11px; }
+  #progress { position:absolute; left:0; right:0; bottom:0; height:5px; background:rgba(120,160,200,.14); z-index:7; }
+  #progress > i { display:block; height:100%; width:0%; background:linear-gradient(90deg,var(--blue),var(--teal)); box-shadow:0 0 14px rgba(111,242,216,.6); transition:width 280ms linear; }
+  #title-card { position:absolute; left:50%; top:46%; transform:translate(-50%,-50%); text-align:center; transition:opacity 700ms ease, transform 900ms cubic-bezier(.16,.84,.24,1); z-index:5; }
+  #title-card.hidden { opacity:0; transform:translate(-50%,-58%) scale(.92); pointer-events:none; }
+  #title-card .eyebrow { font-size:14px; letter-spacing:.28em; text-transform:uppercase; color:var(--teal); font-weight:800; }
+  #title-card h1 { margin:10px 0 0; font-size:86px; letter-spacing:-.05em; line-height:.96; text-shadow:0 10px 42px rgba(0,0,0,.5); }
+  #title-card .sub { margin-top:14px; font-size:22px; color:#c2eff2; letter-spacing:.09em; text-transform:uppercase; }
+  #title-card .stats { display:flex; gap:10px; justify-content:center; margin-top:26px; flex-wrap:wrap; }
+  #title-card .stat { min-width:150px; padding:10px 14px; border:1px solid rgba(107,168,218,.34); border-radius:12px; background:rgba(10,20,31,.62); }
+  #title-card .stat b { display:block; font-size:30px; letter-spacing:-.03em; }
+  #title-card .stat span { font-size:11px; letter-spacing:.13em; text-transform:uppercase; color:var(--muted); }
+  #evidence { position:absolute; right:42px; top:78px; display:flex; flex-direction:column; gap:7px; align-items:flex-end; z-index:5; }
+  .ev { padding:7px 11px; border:1px solid rgba(111,242,216,.28); border-radius:9px; background:rgba(8,18,28,.66); font-size:12.5px; color:#cfe5f1; }
+  .ev b { color:#f3fbff; font-weight:800; }
+  #error-surface { position:absolute; left:80px; right:80px; top:60px; padding:24px 28px; background:rgba(70,14,18,.92); border:2px solid #ff8585; border-radius:14px; color:#ffd6d6;
+    font-size:24px; line-height:1.35; display:none; white-space:pre-wrap; z-index:20; }
+  .paused * { animation-play-state:paused !important; }
+  .paused .link.lit { animation-play-state:paused; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="aura"></div>
+  <div id="stars"></div>
+  <div id="rail"></div>
+  <div id="scene">
+    <svg id="links" viewBox="0 0 1920 1080" preserveAspectRatio="none"></svg>
+    <div id="title-card">
+      <div class="eyebrow">JARVIS · MYCELIUM EXECUTIVE UPDATE</div>
+      <h1 id="brief-title">Mycelium</h1>
+      <div class="sub" id="brief-sub">Executive update</div>
+      <div class="stats">
+        <div class="stat"><b id="stat-issues">388</b><span>canonical issues</span></div>
+        <div class="stat"><b id="stat-open">338</b><span>open</span></div>
+        <div class="stat"><b id="stat-pages">9</b><span>Hysteresis pages</span></div>
+        <div class="stat"><b id="stat-surfaces">36</b><span>live surfaces</span></div>
+      </div>
+    </div>
+  </div>
+  <div id="evidence"></div>
+  <div id="hud">
+    <div id="copy"><div id="kicker">JARVIS · CANVAS BRIEFING</div><div id="caption">Ready</div><div id="description"></div></div>
+    <div id="meta"><strong id="meta-main">Mycelium</strong><span id="meta-sub">real project data</span><div id="meta-beat"></div></div>
+  </div>
+  <div id="progress"><i id="progress-fill"></i></div>
+  <div id="error-surface"></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var manifest = null, nodes = {}, links = [], revealed = {}, beats = [], current = -1;
+  var scene = document.getElementById('scene'), linkRoot = document.getElementById('links');
+  var titleCard = document.getElementById('title-card'), rail = document.getElementById('rail');
+  var driftFrame = 0, beatStarted = 0, pausedFlag = false, camBase = { x: .5, y: .5, scale: 1 };
+  function esc(v) { return String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  function viewport() { return { w: window.innerWidth || 1920, h: window.innerHeight || 1080 }; }
+  function pos(n, i, total) {
+    var v = viewport();
+    if (typeof n.x === 'number' && typeof n.y === 'number') return { x: n.x * v.w, y: n.y * v.h };
+    var angle = (i / Math.max(1,total)) * Math.PI * 2 - Math.PI / 2;
+    var ring = i % 2 === 0 ? 1 : 0.62;
+    return { x: v.w / 2 + Math.cos(angle) * v.w * 0.29 * ring, y: v.h * 0.46 + Math.sin(angle) * v.h * 0.27 * ring };
+  }
+  function glyph(kind) {
+    var map = { desktop:'D', gateway:'G', worker:'W', compositor:'H', tracker:'M', display:'T', surface:'C', receipts:'V' };
+    return map[String(kind || '').toLowerCase()] || '◆';
+  }
+  function curve(a, b) {
+    var dx = b.x - a.x, dy = b.y - a.y;
+    var bow = Math.min(160, Math.max(42, Math.abs(dx) * 0.16 + Math.abs(dy) * 0.12));
+    var mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    var nx = -dy, ny = dx, len = Math.max(1, Math.sqrt(nx*nx + ny*ny));
+    var cx = mx + nx / len * bow, cy = my + ny / len * bow;
+    return 'M' + a.x.toFixed(1) + ',' + a.y.toFixed(1) + ' Q' + cx.toFixed(1) + ',' + cy.toFixed(1) + ' ' + b.x.toFixed(1) + ',' + b.y.toFixed(1);
+  }
+  function addStar(i) {
+    var s = document.createElement('span'); s.className = 'star';
+    var t = (i * 7919 + 13) % 1000, u = (i * 3571 + 41) % 1000;
+    s.style.left = (4 + (t / 1000) * 92).toFixed(2) + '%';
+    s.style.top = (5 + (u / 1000) * 86).toFixed(2) + '%';
+    s.style.animationDelay = ((i * 0.37) % 4.8).toFixed(2) + 's';
+    document.getElementById('stars').appendChild(s);
+  }
+  function buildRail() {
+    rail.innerHTML = '';
+    beats.forEach(function (b, i) {
+      var step = document.createElement('div'); step.className = 'step'; step.id = 'step-' + i;
+      step.innerHTML = '<i></i><span>' + esc(b.kicker || b.id || ('BEAT ' + (i + 1))) + '</span>';
+      rail.appendChild(step);
+    });
+  }
+  function evidenceFor(beat) {
+    var data = (manifest && manifest.data) || {};
+    var chips = [];
+    var id = String(beat && beat.id || '');
+    if (id === 'title') chips = [[data.issues_total || 388, 'canonical issues'], [data.pages || 9, 'pages'], [data.surfaces || 36, 'surfaces']];
+    else if (id === 'core') chips = [['canonical', 'marbles.project@1'], [19, 'preserved workspaces']];
+    else if (id === 'fleet') chips = [['3', 'Loam placements'], ['anycast', 'healthy origin']];
+    else if (id === 'issues') chips = [[data.open || 338, 'open'], [data.review || 39, 'in review'], [data.blocked || 8, 'blocked']];
+    else if (id === 'surfaces') chips = [['9', 'Hysteresis pages'], ['36', 'surfaces'], ['12s', 'rotation']];
+    else if (id === 'receipt') chips = [['sha256', 'CAS audio + screenshots'], ['CID', 'Pris VFS receipts']];
+    var box = document.getElementById('evidence'); box.innerHTML = '';
+    chips.forEach(function (c) { var d = document.createElement('div'); d.className = 'ev'; d.innerHTML = '<b>' + esc(c[0]) + '</b> · ' + esc(c[1]); box.appendChild(d); });
+  }
+  function scheduleDrift() {
+    if (driftFrame) cancelAnimationFrame(driftFrame);
+    driftFrame = 0;
+    if (pausedFlag) return;
+    var frame = function (ts) {
+      if (pausedFlag || !manifest || !current || current < 0) { driftFrame = 0; return; }
+      var t = (ts - beatStarted) / 1000;
+      var scale = camBase.scale + Math.sin(t * 0.42) * 0.012;
+      var v = viewport();
+      var tx = (0.5 - camBase.x) * v.w * 0.22 * camBase.scale + Math.sin(t * 0.31) * v.w * 0.006;
+      var ty = (0.5 - camBase.y) * v.h * 0.22 * camBase.scale + Math.cos(t * 0.36) * v.h * 0.006;
+      scene.style.transform = 'scale(' + scale.toFixed(4) + ') translate(' + tx.toFixed(1) + 'px,' + ty.toFixed(1) + 'px)';
+      driftFrame = requestAnimationFrame(frame);
+    };
+    driftFrame = requestAnimationFrame(frame);
+  }
+  window.__briefingInit = function (m) {
+    manifest = m || {};
+    beats = Array.isArray(manifest.beats) ? manifest.beats : [];
+    document.getElementById('brief-title').textContent = manifest.title || 'Mycelium';
+    document.getElementById('brief-sub').textContent = manifest.subtitle || 'Executive update';
+    document.getElementById('meta-main').textContent = manifest.project_title || manifest.project || 'Mycelium';
+    document.getElementById('meta-sub').textContent = manifest.source_label || 'real canonical project data';
+    var data = manifest.data || {};
+    if (data.issues_total != null) document.getElementById('stat-issues').textContent = data.issues_total;
+    if (data.open != null) document.getElementById('stat-open').textContent = data.open;
+    if (data.pages != null) document.getElementById('stat-pages').textContent = data.pages;
+    if (data.surfaces != null) document.getElementById('stat-surfaces').textContent = data.surfaces;
+    var v = viewport();
+    linkRoot.setAttribute('viewBox', '0 0 ' + v.w + ' ' + v.h);
+    for (var si = 0; si < 28; si++) addStar(si);
+    buildRail();
+    var list = Array.isArray(manifest.nodes) ? manifest.nodes : [];
+    list.forEach(function (n, i) {
+      var p = pos(n, i, list.length);
+      var el = document.createElement('div');
+      el.className = 'node'; el.id = 'node-' + n.id;
+      el.style.left = p.x + 'px'; el.style.top = p.y + 'px';
+      el.style.transitionDelay = (i * 55) + 'ms';
+      el.innerHTML = '<div class="node-kind"><span class="node-glyph">' + esc(glyph(n.kind)) + '</span>' + esc(n.kind || 'system') + '</div>'
+        + '<div class="node-label">' + esc(n.label || n.id) + '</div>'
+        + '<div class="node-detail">' + esc(n.detail || '') + '</div>'
+        + (n.badge ? '<span class="node-badge">' + esc(n.badge) + '</span>' : '');
+      scene.appendChild(el); nodes[n.id] = { el: el, p: p };
+    });
+    links = Array.isArray(manifest.links) ? manifest.links : [];
+    links.forEach(function (l) {
+      var a = nodes[l.from], b = nodes[l.to];
+      if (!a || !b) return;
+      var d = curve(a.p, b.p);
+      var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', d); path.setAttribute('class', 'link'); path.setAttribute('id', 'link-' + l.from + '-' + l.to);
+      linkRoot.appendChild(path);
+      var dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      dot.setAttribute('r', '4.5'); dot.setAttribute('class', 'link-dot'); dot.setAttribute('id', 'dot-' + l.from + '-' + l.to);
+      var anim = document.createElementNS('http://www.w3.org/2000/svg', 'animateMotion');
+      anim.setAttribute('dur', '2.4s'); anim.setAttribute('repeatCount', 'indefinite'); anim.setAttribute('rotate', 'auto');
+      var mp = document.createElementNS('http://www.w3.org/2000/svg', 'mpath'); mp.setAttribute('href', '#link-' + l.from + '-' + l.to);
+      anim.appendChild(mp); dot.appendChild(anim); linkRoot.appendChild(dot);
+    });
+    document.getElementById('caption').textContent = manifest.title || 'Mycelium briefing';
+    document.getElementById('description').textContent = manifest.summary || '';
+    evidenceFor({ id: 'title' });
+  };
+  window.__briefingBeat = function (i) {
+    if (!manifest) return;
+    current = i; beatStarted = performance.now();
+    var beat = beats[i];
+    if (!beat) return;
+    if (i > 0) titleCard.classList.add('hidden');
+    var reveal = Array.isArray(beat.reveal) ? beat.reveal : [];
+    for (var k = 0; k < reveal.length; k++) revealed[reveal[k]] = true;
+    var focus = Array.isArray(beat.focus) ? beat.focus : [];
+    Object.keys(nodes).forEach(function (id) {
+      var n = nodes[id];
+      n.el.classList.toggle('revealed', !!revealed[id]);
+      n.el.classList.toggle('focus', focus.indexOf(id) >= 0);
+      n.el.classList.toggle('dim', revealed[id] && focus.length > 0 && focus.indexOf(id) < 0);
+    });
+    var activeEdges = Array.isArray(beat.links) ? beat.links : [];
+    links.forEach(function (l) {
+      var p = document.getElementById('link-' + l.from + '-' + l.to);
+      var d = document.getElementById('dot-' + l.from + '-' + l.to);
+      if (!p) return;
+      var hit = activeEdges.some(function (e) { return (e.from === l.from && e.to === l.to) || (e.from === l.to && e.to === l.from); });
+      var near = focus.indexOf(l.from) >= 0 || focus.indexOf(l.to) >= 0;
+      p.classList.toggle('lit', hit); p.classList.toggle('focus', near);
+      if (d) d.classList.toggle('lit', hit);
+    });
+    beats.forEach(function (_, j) {
+      var el = document.getElementById('step-' + j);
+      if (el) { el.classList.toggle('done', j < i); el.classList.toggle('active', j === i); }
+    });
+    var cam = beat.camera || {};
+    camBase = { x: Number(cam.x) || 0.5, y: Number(cam.y) || 0.5, scale: Number(cam.scale) || 1 };
+    var v = viewport();
+    var tx = (0.5 - camBase.x) * v.w * 0.22 * camBase.scale;
+    var ty = (0.5 - camBase.y) * v.h * 0.22 * camBase.scale;
+    scene.style.transform = 'scale(' + camBase.scale.toFixed(3) + ') translate(' + tx.toFixed(1) + 'px,' + ty.toFixed(1) + 'px)';
+    scheduleDrift();
+    document.getElementById('kicker').textContent = 'JARVIS · ' + String(beat.kicker || manifest.title || 'BRIEFING').toUpperCase();
+    document.getElementById('caption').textContent = beat.caption || beat.title || '';
+    var desc = document.getElementById('description');
+    desc.style.opacity = '0'; desc.style.transform = 'translateY(7px)';
+    setTimeout(function () { desc.textContent = beat.description || ''; desc.style.opacity = '1'; desc.style.transform = 'translateY(0)'; }, 110);
+    document.getElementById('meta-beat').textContent = 'BEAT ' + (i + 1) + ' / ' + Math.max(1, beats.length);
+    evidenceFor(beat);
+    var pct = ((i + 0.3) / Math.max(1, beats.length)) * 100;
+    document.getElementById('progress-fill').style.width = pct.toFixed(1) + '%';
+  };
+  window.__briefingProgress = function (i, fraction) {
+    var f = Math.max(0, Math.min(1, Number(fraction) || 0));
+    var pct = (((i || 0) + f) / Math.max(1, beats.length)) * 100;
+    document.getElementById('progress-fill').style.width = pct.toFixed(1) + '%';
+  };
+  window.__briefingPause = function (paused) {
+    pausedFlag = !!paused; document.body.classList.toggle('paused', pausedFlag);
+    if (pausedFlag && driftFrame) { cancelAnimationFrame(driftFrame); driftFrame = 0; }
+    else if (!pausedFlag) scheduleDrift();
+  };
+  window.__briefingError = function (message) {
+    var e = document.getElementById('error-surface');
+    e.textContent = String(message || 'Briefing unavailable'); e.style.display = 'block';
+    document.body.classList.remove('paused');
+  };
+  window.__briefingComplete = function () {
+    if (driftFrame) { cancelAnimationFrame(driftFrame); driftFrame = 0; }
+    document.getElementById('progress-fill').style.width = '100%';
+    document.getElementById('kicker').textContent = 'JARVIS · BRIEFING COMPLETE';
+    document.getElementById('caption').textContent = manifest && manifest.title ? manifest.title : 'Complete';
+    document.getElementById('description').textContent = manifest && manifest.summary ? manifest.summary : '';
+    beats.forEach(function (_, j) { var el = document.getElementById('step-' + j); if (el) { el.classList.add('done'); el.classList.remove('active'); } });
+  };
+})();
+</script>
+</body>
+</html>

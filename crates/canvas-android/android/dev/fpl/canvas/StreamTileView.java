@@ -13,6 +13,8 @@ import android.widget.VideoView;
 import org.json.JSONObject;
 
 /** An independently owned platform decoder. Layout changes never restart it. */
+@Deprecated
+/** LEGACY native fallback for stream content kind (Mu media surface gap). Frozen: bugfix-only. */
 final class StreamTileView extends FrameLayout {
     private VideoView video;
     private MattedVideoView matted;

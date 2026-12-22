@@ -122,8 +122,8 @@
     (if (nil? series) (list) (mu/or (field series :points) (list)))))
 
 (defun mu/plot-value (point)
-  (let ((value (field point :y)))
-    (if (nil? value) 0 value)))
+  (let ((value (mu/or (field point :y) (mu/or (field point :value) 0))))
+    value))
 
 (defun mu/plot-label (point)
   (mu/or (field point :label) (mu/or (field point :id) (field point :x))))
@@ -152,14 +152,53 @@
         (el "div" (list (attr :class "mu-bars"))
           (map-with 'mu/bar-row (mu/plot-max points) points)))))
 
+(defun mu/plot-line-point (value index count low high width height)
+  (let ((x (if (<= count 1) (/ width 2.0) (* (/ index (- count 1.0)) width)))
+        (span (- high low))
+        (y (if (<= span 0.0) (/ height 2.0)
+               (- height (* (/ (- value low) span) height)))))
+    (str x "," y)))
+
+(defun mu/plot-line-points (values low high width height count index out)
+  (if (nil? values)
+      (string-join (reverse out) " ")
+      (mu/plot-line-points
+        (rest values) low high width height count (+ index 1)
+        (cons (mu/plot-line-point (first values) index count low high width height) out))))
+
+(defun mu/sparkline (values width height)
+  (let ((low (reduce 'min (first values) (rest values)))
+        (high (reduce 'max (first values) (rest values)))
+        (count (length values)))
+    (el "svg"
+      (list
+        (attr :class "mu-sparkline")
+        (attr :viewBox (str "0 0 " width " " height))
+        (attr :preserveAspectRatio "none")
+        (attr :role "img"))
+      (list
+        (el "polyline"
+          (list
+            (attr :points (mu/plot-line-points values low high width height count 0 nil))
+            (attr :fill "none")
+            (attr :stroke "currentColor")
+            (attr :stroke-width "2")
+            (attr :stroke-linejoin "round"))
+          nil)))))
+
 (defun mu/plot-line-series (series)
   (let ((points (mu/or (field series :points) (list))))
     (if (nil? points)
         nil
-        (list
-          (el "div" (list (attr :class "mu-line-label")) (list (txt (mu/str (field series :name)))))
-          (el "div" (list (attr :class "mu-bars"))
-            (map-with 'mu/bar-row (mu/plot-max points) points))))))
+        (let ((values (map 'mu/plot-value points)))
+          (list
+            (el "div" (list (attr :class "mu-line-label"))
+              (list (txt (mu/str (mu/or (field series :name) (mu/or (field series :label) "series"))))))
+            (mu/sparkline values 1000 120)
+            (el "div" (list (attr :class "mu-line-range"))
+              (list (txt (str (length values) " samples · min "
+                              (reduce 'min (first values) (rest values)) " · max "
+                              (reduce 'max (first values) (rest values)))))))))))
 
 (defun mu/plot-lines (spec)
   (let ((series (mu/plot-series spec)))
@@ -196,8 +235,15 @@
             (ui/table (list "label" "series" "x" "y")
               (map 'mu/table-row-data shown)))))))
 
+(defun mu/ranked-bar (spec)
+  (let ((bars (mu/or (field spec :bars) (list))))
+    (if (nil? bars)
+        (ui/empty "No bars" "The widget returned no bars.")
+        (mu/plot-bars (list (list :series (list (list (list :points bars)))))))))
+
 (defun mu/plot-source (spec)
-  (let ((source (field spec :source)))
+  (let ((source (mu/or (field spec :source)
+                       (field (mu/or (field spec :data) (list)) :source))))
     (if (nil? source)
         nil
         (el "details" (list (attr :class "mu-more"))
@@ -210,7 +256,7 @@
     (ui/card (mu/str (field spec :title)) nil
       (list
         (cond
-          ((= kind "line") (mu/plot-lines spec))
+          ((or (= kind "line") (= kind "function")) (mu/plot-lines spec))
           ((= kind "scatter") (mu/plot-bars spec))
           (else (mu/plot-bars spec)))
         (mu/plot-table spec)
@@ -249,16 +295,15 @@
         ((= kind "status_list") (ui/card title nil (mu/status-list spec)))
         ((= kind "event_log") (ui/card title nil (mu/event-log spec)))
         ((= kind "rich_card") (ui/card title nil (mu/rich-card spec)))
+        ((= kind "time_series") (mu/plot (cons (list :kind "line") spec)))
+        ((= kind "ranked_bar") (ui/card title nil (mu/ranked-bar spec)))
         ((or (= kind "bars") (= kind "line") (= kind "scatter") (= kind "function")) (mu/plot spec))
         (else (ui/card title nil (list (ui/text "Unsupported Mu section." #t))))))))
 
 (defun mu/widget-id (id)
-  (if (member? id '("presence-route" "exceptions" "outcomes" "milestones"
-                    "logs" "decisions" "kpis" "dependencies" "diffs"
-                    "resources" "notes" "scope-summary" "tree" "projects"
-                    "activity" "child" "agents"))
-      id
-      nil))
+  (if (nil? id)
+      nil
+      (if (= (mu/str id) "") nil id)))
 
 (defun mu/widget-at (widgets id desktop project space page)
   (el "section" (list (attr :id (str "surface-" id))
@@ -400,7 +445,8 @@ body { margin:0 auto; max-width:720px; min-height:100dvh; padding:14px max(16px,
 .mu-bar-value { min-width:24px; text-align:right; font-variant-numeric:tabular-nums; }
 .mu-lines { display:flex; flex-direction:column; gap:10px; margin-top:8px; color:var(--accent); }
 .mu-line-label { color:var(--muted); font-size:11px; margin-bottom:2px; }
-.mu-lines .ui-sparkline { width:100%; height:72px; color:var(--accent); }
+.mu-line-range { color:var(--muted); font-size:11px; margin-top:2px; }
+.mu-lines .mu-sparkline { width:100%; height:72px; color:var(--accent); overflow:visible; }
 .mu-more table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:11px; }
 .mu-more th, .mu-more td { text-align:left; padding:4px 3px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
 .mu-selector { margin:0 0 2px; }
@@ -436,6 +482,33 @@ body { background:radial-gradient(110% 55% at 15% 0%,#eef4ef 0%,transparent 58%)
 .mu-more th, .mu-more td { border-bottom-color:var(--line); }
 }
 @media (min-width:700px) { body { padding-left:24px; padding-right:24px; } .ui-card { padding:20px; } }
+@media (min-width:1400px) {
+body { max-width:1660px; padding:16px 28px 64px; font-size:16px; line-height:1.32; }
+.mu-surfaces { grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.mu-selector { display:none; }
+.ui-card { padding:16px 18px; border-radius:14px; }
+.ui-card h2 { font-size:22px; margin-bottom:8px; }
+.ui-stack { gap:10px; }
+.mu-row { padding:6px 0; }
+.mu-row-head strong { font-size:18px; line-height:1.2; }
+.ui-muted { font-size:11px; }
+.mu-more { margin-top:6px; padding:5px 10px; border-radius:10px; }
+.mu-more summary { min-height:28px; font-size:12px; }
+.mu-more table { font-size:12px; }
+.mu-bar-row { font-size:14px; gap:6px; grid-template-columns:minmax(120px,42%) 1fr auto; }
+.mu-bars { gap:4px; margin-top:4px; }
+.mu-bar-track { height:9px; }
+.mu-lines { gap:6px; margin-top:4px; }
+.mu-lines .mu-sparkline { height:64px; }
+.mu-polybar { margin:-16px -28px 10px; padding:8px 28px 6px; }
+.mu-polybar-row { gap:8px; }
+.mu-breadcrumb { font-size:13px; }
+.mu-brand { font-size:15px; }
+.mu-page-tabs { margin-top:4px; }
+.mu-page-tabs a { font-size:13px; min-height:32px; padding:0 10px; }
+.mu-nav { max-width:1660px; padding:4px 12px 5px; }
+.mu-nav a { min-height:34px; font-size:10px; }
+}
 @media (prefers-reduced-motion:reduce) { * { scroll-behavior:auto; } }
 ")
 
@@ -498,6 +571,13 @@ body { background:radial-gradient(110% 55% at 15% 0%,#eef4ef 0%,transparent 58%)
             (list :current current))
           pages))))
 
+(defun mu/page-number (pages id index)
+  (if (nil? pages)
+      (+ index 1)
+      (if (= (mu/str (field (first pages) :id)) id)
+          (+ index 1)
+          (mu/page-number (rest pages) id (+ index 1)))))
+
 (defun mu/polybar (scope project view active-page)
   (let ((desktop (mu/str (mu/or (field view :desktop) "fpl")))
         (space (mu/str (mu/or (field view :space) (if (= scope "project") "project" "desktop"))))
@@ -515,8 +595,11 @@ body { background:radial-gradient(110% 55% at 15% 0%,#eef4ef 0%,transparent 58%)
               (list
                 (txt (str desktop " / " space " / " project-name))
                 (el "span" (list (attr :class "mu-scope"))
-                  (list (txt (str " · " (mu/scope-label scope) " · "
-                                  (mu/str (mu/or (field view :refresh_label) ""))))))))
+                  (list (txt (str " · " (mu/scope-label scope)
+                                  (if (> (mu/count pages) 1)
+                                      (str " · page " (mu/page-number pages active-id 0) "/" (mu/count pages))
+                                      "")
+                                  " · " (mu/str (mu/or (field view :refresh_label) ""))))))))
             (el "a" (list (attr :class "mu-sheet-trigger") (attr :href "#mu-sheet"))
               (list (txt "Margin · Agent · Share")))))
         (mu/page-tabs scope project space view pages active-id)))))

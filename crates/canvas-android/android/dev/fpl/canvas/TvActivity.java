@@ -73,6 +73,7 @@ public final class TvActivity extends Activity {
     private static native String nativeStartControl(String directory);
     private static native String nativeRegisterDecodeProfile(String profile);
     private static native String nativeProjection(int width, int height, int shellHeight);
+    private static native String nativeMuSurfaceIntent(String raw);
     private static native String nativeSelectWorkspace(String project);
     private static native String nativeSelectPage(int index);
     private static native String nativePdfAsset(String asset);
@@ -101,6 +102,8 @@ public final class TvActivity extends Activity {
     }
     private GpuBackground background;
     private ImageView themeWallpaper;
+    private String desktopId = DesktopIdentity.DEFAULT_ID;
+    private String desktopBackgroundApplied = "";
     private VideoView video;
     private TextView status;
     private FrameLayout frame;
@@ -109,10 +112,295 @@ public final class TvActivity extends Activity {
     private final java.util.Map<String, StreamTileView> extraStreams = new java.util.HashMap<>();
     private final PageRotation pageRotation = new PageRotation();
     private int rotationInterval = 5000;
+    private int currentPageCount = 1, currentPageIndex = 0;
+    private long lastKioskRotationRevision = 0;
+    private boolean menuDirty = false;
     private final java.util.Map<String, View> panelCache = new java.util.HashMap<>();
     private String renderedWorkspace = "";
     private int renderedPage = -1;
+    private void disposeMuWidgets() {
+        for (MuWidgetHost host : muWidgetHosts) host.dispose();
+        muWidgetHosts.clear();
+    }
+    private FrameLayout preloadContainer;
+    private final java.util.LinkedHashMap<String, MuWidgetHost> preloadedMuHosts = new java.util.LinkedHashMap<>();
+    private final java.util.LinkedHashMap<String, View> preloadedNativeViews = new java.util.LinkedHashMap<>();
+    private int preloadedPageIndex = -1;
+    private String preloadedWorkspace = "";
+    private String preloadedSignature = "";
+
+    private static final class ProjectPreload {
+        String signature = "";
+        final java.util.LinkedHashMap<String, MuWidgetHost> mu = new java.util.LinkedHashMap<>();
+        final java.util.LinkedHashMap<String, View> nativeViews = new java.util.LinkedHashMap<>();
+    }
+    private final java.util.LinkedHashMap<String, ProjectPreload> projectPreloads = new java.util.LinkedHashMap<>();
+    private final Runnable projectWarmRunnable = new Runnable() {
+        @Override public void run() {
+            if (!resumed || libraryScreen != null || warmingProjects || frame.getWidth() <= 0) return;
+            try {
+                String target = null;
+                java.util.List<String> ids = warmProjectIds();
+                for (String id : ids) {
+                    if (id.equals(currentWorkspaceId) || projectPreloads.containsKey(id)) continue;
+                    target = id; break;
+                }
+                if (target == null) return;
+                warmingProjects = true;
+                String original = currentWorkspaceId;
+                String error = nativeSelectWorkspace(target);
+                if (error == null || error.isEmpty()) {
+                    String raw = nativeProjection(frame.getWidth(), frame.getHeight(), barHeight());
+                    if (raw != null) {
+                        JSONObject p = new JSONObject(raw);
+                        if (!p.has("error") && !p.isNull("document")) storeProjectPreload(target, p);
+                    }
+                }
+                String restored = nativeSelectWorkspace(original);
+                if (restored != null && !restored.isEmpty()) android.util.Log.w("CanvasRetained", "project cache restore failed: " + restored);
+                lastProjection = ""; lastStructure = "";
+                refreshWorkspace();
+                android.util.Log.i("CanvasRetained", "project cache warm target=" + target + " cached=" + projectPreloads.size());
+            } catch (Exception error) {
+                android.util.Log.w("CanvasRetained", "project cache warm failed", error);
+            } finally {
+                warmingProjects = false;
+                if (resumed && libraryScreen == null) updates.postDelayed(this, 250);
+            }
+        }
+    };
+    private boolean warmingProjects;
+
+    private java.util.List<String> warmProjectIds() {
+        // Keep WebView concurrency bounded on FireTV: per-widget disk cache
+        // supplies last-good tiles; no extra hidden project WebViews.
+        if (true) return new java.util.ArrayList<>();
+        java.util.ArrayList<String> ids = new java.util.ArrayList<>();
+        try {
+            JSONArray items = menuDescriptor().getJSONArray("items");
+            for (int i = 0; i < items.length() && ids.size() < 4; i++) {
+                JSONObject item = items.getJSONObject(i);
+                JSONArray children = item.optJSONArray("children");
+                if (children == null) {
+                    String pid = item.optString("project_id", "");
+                    if (!pid.isEmpty()) ids.add(pid);
+                } else {
+                    for (int j = 0; j < children.length() && ids.size() < 4; j++) {
+                        String pid = children.getJSONObject(j).optString("project_id", "");
+                        if (!pid.isEmpty()) ids.add(pid);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return ids;
+    }
+
+    private void disposeProjectPreload(ProjectPreload preload) {
+        if (preload == null) return;
+        for (MuWidgetHost host : preload.mu.values()) {
+            if (host.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup)host.getParent()).removeView(host);
+            host.dispose();
+        }
+        preload.mu.clear();
+        for (View view : preload.nativeViews.values()) {
+            if (view.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup)view.getParent()).removeView(view);
+            if (view instanceof PdfSurface) ((PdfSurface)view).dispose();
+        }
+        preload.nativeViews.clear();
+    }
+
+    private void clearProjectPreloads() {
+        for (ProjectPreload preload : projectPreloads.values()) disposeProjectPreload(preload);
+        projectPreloads.clear();
+    }
+
+    private String projectPreloadSignature(String workspace, JSONObject document, int page, int width, int height, int contentTop) throws Exception {
+        JSONArray placements = pagePlacements(document, page);
+        if (placements == null) return "";
+        return workspace + "|" + page + "|" + width + "x" + height + "@" + contentTop + "|" + placements.toString();
+    }
+
+    private void storeProjectPreload(String workspace, JSONObject projection) throws Exception {
+        if (frame.getWidth() <= 0 || frame.getHeight() <= 0) return;
+        JSONObject document = projection.getJSONObject("document");
+        int page = 0;
+        int width = frame.getWidth(), height = frame.getHeight();
+        int contentTop = projection.optInt("content_top", barHeight());
+        String signature = projectPreloadSignature(workspace, document, page, width, height, contentTop);
+        if (signature.isEmpty()) return;
+        ProjectPreload old = projectPreloads.remove(workspace);
+        if (old != null) disposeProjectPreload(old);
+        JSONArray placements = pagePlacements(document, page);
+        JSONObject palette = projection.getJSONObject("palette");
+        JSONArray surfaces = document.getJSONArray("surfaces");
+        java.util.Map<String, JSONObject> surfaceById = new java.util.HashMap<>();
+        for (int i = 0; i < surfaces.length(); i++) {
+            JSONObject surface = surfaces.getJSONObject(i);
+            surfaceById.put(surface.getString("id"), surface);
+        }
+        ProjectPreload built = new ProjectPreload();
+        built.signature = signature;
+        for (int i = 0; i < placements.length(); i++) {
+            JSONObject placement = placements.getJSONObject(i);
+            JSONObject surface = surfaceById.get(placement.getString("surface_id"));
+            if (surface == null) continue;
+            JSONObject content = surface.optJSONObject("content");
+            if (content == null || !"mu_surface".equals(content.optString("kind"))
+                || content.optString("widget_id", "").isEmpty()) continue;
+            int[] bounds = normalizedPlacementBounds(placement, width, height, contentTop);
+            FrameLayout.LayoutParams geometry = new FrameLayout.LayoutParams(bounds[2], bounds[3], Gravity.TOP | Gravity.LEFT);
+            geometry.leftMargin = bounds[0]; geometry.topMargin = bounds[1];
+            final MuWidgetHost[] holder = new MuWidgetHost[1];
+            holder[0] = new MuWidgetHost(this, content, palette, muIntentCallback(holder));
+            holder[0].update(projection);
+            preloadContainer.addView(holder[0], geometry);
+            built.mu.put(content.optString("page_id") + "|" + content.optString("widget_id"), holder[0]);
+        }
+        if (built.mu.isEmpty()) {
+            disposeProjectPreload(built);
+            return;
+        }
+        projectPreloads.put(workspace, built);
+    }
+
+    private void scheduleProjectWarm() {
+        updates.removeCallbacks(projectWarmRunnable);
+        updates.postDelayed(projectWarmRunnable, 600);
+    }
+
+    private void clearPreloadedMu() {
+        for (MuWidgetHost host : preloadedMuHosts.values()) {
+            if (host.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup)host.getParent()).removeView(host);
+            host.dispose();
+        }
+        preloadedMuHosts.clear();
+        for (View view : preloadedNativeViews.values()) {
+            if (view.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup)view.getParent()).removeView(view);
+            if (view instanceof PdfSurface) ((PdfSurface)view).dispose();
+        }
+        preloadedNativeViews.clear();
+        preloadedPageIndex = -1;
+        preloadedWorkspace = "";
+        preloadedSignature = "";
+    }
+    private MuWidgetHost.Callback muIntentCallback(final MuWidgetHost[] holder) {
+        return intentRaw -> {
+            try {
+                JSONObject result = new JSONObject(nativeMuSurfaceIntent(intentRaw));
+                if (holder[0] != null) holder[0].showReceipt(result);
+                android.util.Log.i("CanvasMuWidget", "intent " + result.toString());
+            } catch (Exception error) {
+                android.util.Log.e("CanvasMuWidget", "intent failed", error);
+                try {
+                    JSONObject failure = new JSONObject();
+                    failure.put("accepted", false);
+                    failure.put("error", String.valueOf(error.getMessage()));
+                    if (holder[0] != null) holder[0].showReceipt(failure);
+                } catch (Exception ignored) {}
+            }
+        };
+    }
+    private JSONArray pagePlacements(JSONObject document, int pageIndex) throws Exception {
+        if (pageIndex == 0) {
+            JSONObject layout = document.optJSONObject("layout");
+            return layout == null ? null : layout.optJSONArray("placements");
+        }
+        JSONArray pages = document.optJSONArray("pages");
+        if (pages == null || pageIndex < 1 || pageIndex > pages.length()) return null;
+        JSONObject layout = pages.getJSONObject(pageIndex - 1).optJSONObject("layout");
+        return layout == null ? null : layout.optJSONArray("placements");
+    }
+    private int[] normalizedPlacementBounds(JSONObject placement, int width, int height, int contentTop) throws Exception {
+        JSONObject b = placement.getJSONObject("bounds");
+        double areaY = contentTop;
+        double areaH = Math.max(1, height - contentTop);
+        double leftRaw = width * b.getDouble("x");
+        double topRaw = areaY + areaH * b.getDouble("y");
+        double rightRaw = leftRaw + width * b.getDouble("width");
+        double bottomRaw = topRaw + areaH * b.getDouble("height");
+        long left = Math.round(leftRaw), top = Math.round(topRaw);
+        long right = Math.round(rightRaw), bottom = Math.round(bottomRaw);
+        return new int[]{(int)left, (int)top, (int)Math.max(1, right - left), (int)Math.max(1, bottom - top)};
+    }
+    /** Pre-render the next page's Mu widgets in a hidden container (warm WebView pool). */
+    private void ensureNextPagePreloaded(JSONObject projection) {
+        if (!resumed || libraryScreen != null || currentPageCount <= 1) return;
+        try {
+            JSONObject document = projection.getJSONObject("document");
+            int page = document.optInt("active_page", 0);
+            if (page < 0 || page >= currentPageCount) return;
+            int next = (page + 1) % currentPageCount;
+            int width = frame.getWidth(), height = frame.getHeight();
+            if (width <= 0 || height <= 0) return;
+            int contentTop = projection.optInt("content_top", barHeight());
+            JSONArray placements = pagePlacements(document, next);
+            if (placements == null || placements.length() == 0) return;
+            String signature = currentWorkspaceId + "|" + next + "|" + width + "x" + height + "@" + contentTop + "|" + placements.toString();
+            if (preloadedPageIndex == next && currentWorkspaceId.equals(preloadedWorkspace)
+                && signature.equals(preloadedSignature)
+                && (!preloadedMuHosts.isEmpty() || !preloadedNativeViews.isEmpty())) {
+                for (MuWidgetHost host : preloadedMuHosts.values()) host.update(projection);
+                return;
+            }
+            clearPreloadedMu();
+            JSONObject palette = projection.getJSONObject("palette");
+            JSONArray surfaces = document.getJSONArray("surfaces");
+            java.util.Map<String, JSONObject> surfaceById = new java.util.HashMap<>();
+            for (int i = 0; i < surfaces.length(); i++) {
+                JSONObject surface = surfaces.getJSONObject(i);
+                surfaceById.put(surface.getString("id"), surface);
+            }
+            java.util.LinkedHashMap<String, MuWidgetHost> built = new java.util.LinkedHashMap<>();
+            java.util.LinkedHashMap<String, View> builtNative = new java.util.LinkedHashMap<>();
+            for (int i = 0; i < placements.length(); i++) {
+                JSONObject placement = placements.getJSONObject(i);
+                JSONObject surface = surfaceById.get(placement.getString("surface_id"));
+                if (surface == null) continue;
+                JSONObject content = surface.optJSONObject("content");
+                if (content == null) continue;
+                if ("asset".equals(content.optString("kind"))) {
+                    JSONObject asset = content.optJSONObject("asset");
+                    if (asset != null && "application/pdf".equals(asset.optString("media_type"))) {
+                        int[] bounds = normalizedPlacementBounds(placement, width, height, contentTop);
+                        FrameLayout.LayoutParams geometry = new FrameLayout.LayoutParams(bounds[2], bounds[3], Gravity.TOP | Gravity.LEFT);
+                        geometry.leftMargin = bounds[0]; geometry.topMargin = bounds[1];
+                        PdfSurface pdf = new PdfSurface(asset, surface.optString("title", "Reader"), palette, bounds[2], bounds[3]);
+                        pdf.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+                        preloadContainer.addView(pdf, geometry);
+                        builtNative.put(surface.getString("id"), pdf);
+                    }
+                    continue;
+                }
+                if (!"mu_surface".equals(content.optString("kind"))
+                    || content.optString("widget_id", "").isEmpty()) continue;
+                int[] bounds = normalizedPlacementBounds(placement, width, height, contentTop);
+                FrameLayout.LayoutParams geometry = new FrameLayout.LayoutParams(bounds[2], bounds[3], Gravity.TOP | Gravity.LEFT);
+                geometry.leftMargin = bounds[0]; geometry.topMargin = bounds[1];
+                final MuWidgetHost[] holder = new MuWidgetHost[1];
+                holder[0] = new MuWidgetHost(this, content, palette, muIntentCallback(holder));
+                holder[0].update(projection);
+                preloadContainer.addView(holder[0], geometry);
+                built.put(content.optString("page_id") + "|" + content.optString("widget_id"), holder[0]);
+            }
+            if (built.isEmpty() && builtNative.isEmpty()) {
+                for (MuWidgetHost host : built.values()) host.dispose();
+                for (View view : builtNative.values()) if (view instanceof PdfSurface) ((PdfSurface)view).dispose();
+                return;
+            }
+            preloadedMuHosts.putAll(built);
+            preloadedNativeViews.putAll(builtNative);
+            preloadedWorkspace = currentWorkspaceId;
+            preloadedPageIndex = next;
+            preloadedSignature = signature;
+            android.util.Log.i("CanvasRetained", "preloading next page=" + next + " widgets=" + preloadedMuHosts.size()
+                + " native=" + preloadedNativeViews.size() + " workspace=" + currentWorkspaceId);
+        } catch (Exception error) {
+            clearPreloadedMu();
+            android.util.Log.w("CanvasRetained", "next-page preload failed", error);
+        }
+    }
     private void clearPanelCache() {
+        clearPreloadedMu();
         for (View panel : panelCache.values()) {
             panel.animate().cancel();
             if (panel instanceof PdfSurface) ((PdfSurface)panel).dispose();
@@ -152,6 +440,7 @@ public final class TvActivity extends Activity {
     private int libraryReturnFocusability;
     private boolean pendingLibraryOpen;
     private int libraryMuteVisibility, libraryChannelVisibility, libraryStatusVisibility;
+    private View appsScreen;
 
     private void openRequestedLibrary() {
         if(!pendingLibraryOpen || frame.getWidth()==0 || frame.getHeight()==0)return;
@@ -198,10 +487,188 @@ public final class TvActivity extends Activity {
         }
         if(libraryReturnFocus!=null && libraryReturnFocus.isAttachedToWindow())libraryReturnFocus.requestFocus();
     }
+
+    private android.graphics.drawable.GradientDrawable appTileBackground(int surface, int border, boolean focused) {
+        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+        shape.setColor(focused ? Color.argb(255, Math.min(255, Color.red(surface)+28), Math.min(255, Color.green(surface)+28), Math.min(255, Color.blue(surface)+34)) : surface);
+        shape.setCornerRadius(dp(14));
+        shape.setStroke(dp(focused ? 3 : 1), border);
+        return shape;
+    }
+
+    private void showApps() {
+        if (appsScreen != null) return;
+        try {
+            JSONObject palette = sharedPalette(new JSONObject(nativeProjection(frame.getWidth(), frame.getHeight(), barHeight())));
+            int foreground = Color.parseColor(palette.getString("text"));
+            int muted = Color.parseColor(palette.getString("text_muted"));
+            int surface = Color.parseColor(palette.getString("surface"));
+            int surfaceStrong = Color.parseColor(palette.getString("surface_muted"));
+            int border = Color.parseColor(palette.getString("border"));
+            int accent = Color.parseColor(palette.getString("primary"));
+            android.content.pm.PackageManager pm = getPackageManager();
+            java.util.LinkedHashMap<String, android.content.pm.ResolveInfo> byPackage = new java.util.LinkedHashMap<>();
+            Intent leanback = new Intent(Intent.ACTION_MAIN);
+            leanback.addCategory("android.intent.category.LEANBACK_LAUNCHER");
+            for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(leanback, 0)) {
+                if (ri.activityInfo == null) continue;
+                String pkg = ri.activityInfo.packageName;
+                if (pkg == null || pkg.equals(getPackageName())) continue;
+                byPackage.putIfAbsent(pkg, ri);
+            }
+            Intent normal = new Intent(Intent.ACTION_MAIN);
+            normal.addCategory(Intent.CATEGORY_LAUNCHER);
+            for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(normal, 0)) {
+                if (ri.activityInfo == null) continue;
+                String pkg = ri.activityInfo.packageName;
+                if (pkg == null || pkg.equals(getPackageName())) continue;
+                byPackage.putIfAbsent(pkg, ri);
+            }
+            String[] pinned = {"com.netflix.ninja", "com.plexapp.android", "com.amazon.firetv.youtube", "com.limelight", "com.jellyfin.androidtv"};
+            java.util.ArrayList<android.content.pm.ResolveInfo> apps = new java.util.ArrayList<>();
+            for (String pkg : pinned) {
+                android.content.pm.ResolveInfo ri = byPackage.remove(pkg);
+                if (ri != null) apps.add(ri);
+            }
+            java.util.ArrayList<android.content.pm.ResolveInfo> rest = new java.util.ArrayList<>(byPackage.values());
+            rest.sort((a, b) -> String.valueOf(a.loadLabel(pm)).compareToIgnoreCase(String.valueOf(b.loadLabel(pm))));
+            apps.addAll(rest);
+            if (apps.size() > 30) apps = new java.util.ArrayList<>(apps.subList(0, 30));
+
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setPadding(dp(20), dp(12), dp(20), dp(12));
+            GradientDrawable glass = new GradientDrawable();
+            glass.setColors(new int[]{Color.argb(248, Color.red(surfaceStrong), Color.green(surfaceStrong), Color.blue(surfaceStrong)),
+                                      Color.argb(248, Color.red(surface), Color.green(surface), Color.blue(surface))});
+            glass.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
+            root.setBackground(glass);
+            LinearLayout heading = new LinearLayout(this);
+            heading.setGravity(Gravity.CENTER_VERTICAL);
+            TextView title = new TextView(this);
+            title.setText("Apps \u00b7 " + apps.size() + " installed");
+            title.setTextColor(foreground); title.setTextSize(27); title.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+            heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView hint = new TextView(this);
+            hint.setText("D-pad select  \u00b7  OK launches  \u00b7  Back returns to Canvas");
+            hint.setTextColor(muted); hint.setTextSize(15);
+            heading.addView(hint, new LinearLayout.LayoutParams(-2, -2));
+            root.addView(heading, new LinearLayout.LayoutParams(-1, dp(46)));
+            TextView subtitle = new TextView(this);
+            subtitle.setText("Installed leanback apps discovered from PackageManager \u00b7 pinned Netflix, Plex, YouTube, Moonlight" + (apps.isEmpty() ? " \u00b7 no apps found" : ""));
+            subtitle.setTextColor(muted); subtitle.setTextSize(13); subtitle.setPadding(0, 0, 0, dp(8));
+            root.addView(subtitle, new LinearLayout.LayoutParams(-1, -2));
+
+            ScrollView scroll = new ScrollView(this);
+            scroll.setFocusable(false);
+            android.widget.GridLayout grid = new android.widget.GridLayout(this);
+            grid.setColumnCount(5);
+            grid.setAlignmentMode(android.widget.GridLayout.ALIGN_BOUNDS);
+            grid.setUseDefaultMargins(false);
+            grid.setPadding(dp(4), dp(4), dp(4), dp(4));
+            View firstTile = null;
+            for (int i = 0; i < apps.size(); i++) {
+                final android.content.pm.ResolveInfo ri = apps.get(i);
+                final String pkg = ri.activityInfo.packageName;
+                final String activityName = ri.activityInfo.name;
+                String rawLabel = String.valueOf(ri.loadLabel(pm));
+                final String label = rawLabel.trim().isEmpty() ? pkg : rawLabel;
+                LinearLayout tile = new LinearLayout(this);
+                tile.setOrientation(LinearLayout.VERTICAL);
+                tile.setGravity(Gravity.CENTER);
+                tile.setFocusable(true); tile.setFocusableInTouchMode(true); tile.setClickable(true);
+                tile.setPadding(dp(8), dp(10), dp(8), dp(8));
+                tile.setBackground(appTileBackground(surfaceStrong, border, false));
+                tile.setContentDescription("Launch " + label);
+                ImageView icon = new ImageView(this);
+                try {
+                    android.graphics.drawable.Drawable drawable = ri.loadIcon(pm);
+                    if (drawable != null) icon.setImageDrawable(drawable);
+                } catch (Exception ignored) {}
+                icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                tile.addView(icon, new LinearLayout.LayoutParams(dp(76), dp(76)));
+                TextView name = new TextView(this);
+                name.setText(label); name.setTextColor(foreground); name.setTextSize(17);
+                name.setGravity(Gravity.CENTER); name.setMaxLines(2); name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                name.setPadding(0, dp(6), 0, 0);
+                tile.addView(name, new LinearLayout.LayoutParams(-1, -2));
+                tile.setOnFocusChangeListener((v, focused) -> {
+                    v.setBackground(appTileBackground(surfaceStrong, focused ? accent : border, focused));
+                    v.animate().scaleX(focused ? 1.04f : 1f).scaleY(focused ? 1.04f : 1f).setDuration(110).start();
+                });
+                tile.setOnClickListener(v -> launchInstalledApp(ri, pkg, activityName, label));
+                android.widget.GridLayout.LayoutParams lp = new android.widget.GridLayout.LayoutParams();
+                lp.width = dp(345); lp.height = dp(176);
+                lp.setMargins(dp(5), dp(5), dp(5), dp(5));
+                grid.addView(tile, lp);
+                if (firstTile == null) firstTile = tile;
+            }
+            scroll.addView(grid, new ScrollView.LayoutParams(-1, -2));
+            root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+            appsScreen = root;
+            FrameLayout.LayoutParams bounds = new FrameLayout.LayoutParams(-1, -1);
+            bounds.topMargin = barHeight();
+            frame.addView(appsScreen, bounds);
+            appsScreen.bringToFront();
+            if (firstTile != null) firstTile.requestFocus();
+            else root.requestFocus();
+            android.util.Log.i("CanvasApps", "apps page shown count=" + apps.size());
+        } catch (Exception error) {
+            showStatus("Apps unavailable: " + error.getMessage());
+        }
+    }
+
+    private void launchInstalledApp(android.content.pm.ResolveInfo ri, String pkg, String activityName, String label) {
+        closeApps();
+        Intent launch = null;
+        try { launch = getPackageManager().getLeanbackLaunchIntentForPackage(pkg); } catch (Exception ignored) {}
+        if (launch == null) { try { launch = getPackageManager().getLaunchIntentForPackage(pkg); } catch (Exception ignored) {} }
+        if (launch == null && activityName != null) {
+            launch = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(pkg, activityName);
+        }
+        if (launch == null && ri != null && ri.activityInfo != null) {
+            launch = new Intent(Intent.ACTION_MAIN);
+            launch.setClassName(ri.activityInfo.packageName, ri.activityInfo.name);
+        }
+        if (launch == null) { showStatus("Launch unavailable: " + pkg); return; }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        try {
+            startActivity(launch);
+            android.util.Log.i("CanvasApps", "launched pkg=" + pkg + " activity=" + activityName + " label=" + label);
+        } catch (Exception error) {
+            showStatus("Launch failed: " + error.getMessage());
+        }
+    }
+
+    private void closeApps() {
+        if (appsScreen == null) return;
+        frame.removeView(appsScreen);
+        appsScreen = null;
+        if (selector != null) selector.requestFocus();
+        android.util.Log.i("CanvasApps", "apps page closed");
+    }
     private HorizontalScrollView workspaceSelector;
     private final ArrayList<View> widgets = new ArrayList<>();
     private final java.util.HashMap<String, StatusListView> statusLists = new java.util.HashMap<>();
     private final java.util.HashMap<String, RichCardView> richCards = new java.util.HashMap<>();
+    private MuSurfaceHost muHost;
+    private final ArrayList<MuWidgetHost> muWidgetHosts = new ArrayList<>();
+    private BriefingPlayer briefingPlayer;
+    private boolean briefingReceiverRegistered;
+    private final android.content.BroadcastReceiver briefingReceiver = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(android.content.Context context, Intent intent) {
+            if (intent == null || !"dev.fpl.canvas.BRIEFING".equals(intent.getAction()) || briefingPlayer == null) return;
+            String command = intent.getStringExtra("command");
+            if (command == null || command.isEmpty()) command = "play";
+            android.util.Log.i("CanvasBriefing", "broadcast command=" + command);
+            if ("play".equals(command)) briefingPlayer.play(intent.getStringExtra("manifest"));
+            else if ("pause".equals(command)) briefingPlayer.pause();
+            else if ("resume".equals(command)) briefingPlayer.resume();
+            else if ("cancel".equals(command) || "stop".equals(command)) briefingPlayer.cancel();
+            else android.util.Log.w("CanvasBriefing", "unknown briefing command=" + command);
+        }
+    };
+    private TextView legacyBadge;
     private final ThreadPoolExecutor pdfJobs = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS,
         new ArrayBlockingQueue<Runnable>(8));
 
@@ -404,6 +871,9 @@ public final class TvActivity extends Activity {
                     active=false;hideAt=0;
                 } else {
                     JSONObject state=new JSONObject(raw);
+                    if(!state.has("popup") || state.isNull("popup")){
+                        active=false;hideAt=0;chrome=null;setVisibility(View.GONE);return;
+                    }
                     JSONObject next=state.getJSONObject("popup");
                     boolean nextActive=!state.getString("activity").equals("hidden");
                     if(active && !nextActive)hideAt=now+Math.round(next.getDouble("linger_seconds")*1000);
@@ -494,6 +964,8 @@ public final class TvActivity extends Activity {
 
     /** Paints canonical gfx primitives; no duplicate clock geometry in Java. */
     /** Local, bounded Rust flock rendered with hardware-accelerated UI strokes. */
+    @Deprecated
+    /** LEGACY native fallback for toy widget kinds boids/aquarium (non-Mu media toy). Frozen: bugfix-only. */
     private final class BoidsView extends View {
         private final String footnote;
         private final android.text.TextPaint noteInk = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -545,7 +1017,7 @@ public final class TvActivity extends Activity {
             float[] records = nativeBoidsFrame(getWidth(), getHeight(), elapsed, aquarium);
             if (records == null || records.length % 8 != 0) throw new IllegalStateException("Invalid flock primitives");
             for (int i=0; i<records.length; i+=8) {
-                if(records[i] == 9f) { target.drawARGB(Math.round(records[i+1]*110f),160,0,20); continue; }
+                if(records[i] == 9f) { target.drawARGB(Math.round(records[i+1]*38f),90,28,38); continue; }
                 if(records[i] != 5f) throw new IllegalStateException("Unsupported flock primitive");
                 ink.setStrokeWidth(records[i+5]);
                 ink.setColor(records[i+6] == 2f ? sharkInk : fishInk);
@@ -571,6 +1043,8 @@ public final class TvActivity extends Activity {
         }
     }
 
+    @Deprecated
+    /** LEGACY native fallback for widget kind clock (Mu gap). Frozen: bugfix-only. */
     private final class AnalogClockView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Calendar time = Calendar.getInstance();
@@ -617,6 +1091,8 @@ public final class TvActivity extends Activity {
 
 
     /** Platform raster adapter only; source identity and geometry come from Rust. */
+    @Deprecated
+    /** LEGACY native fallback for asset/PDF content kind (Mu page asset viewer gap). Frozen: bugfix-only. */
     private final class PdfSurface extends LinearLayout {
         private final PdfPageView image;
         private final FrameLayout scroll;
@@ -637,34 +1113,43 @@ public final class TvActivity extends Activity {
             this.asset = source.toString(); this.title = title;
             rasterWidth = Math.max(1, Math.min(width, 1920));
             setOrientation(VERTICAL);
-            // The page is opaque paper; unused fit/scroll bounds are not chrome.
-            setBackgroundColor(Color.TRANSPARENT);
-            image = new PdfPageView(TvActivity.this, Color.parseColor(palette.getString("surface")),
+            int surfaceColor = Color.parseColor(palette.getString("surface"));
+            GradientDrawable readerBg = new GradientDrawable();
+            readerBg.setColor(Color.argb(226, Color.red(surfaceColor), Color.green(surfaceColor), Color.blue(surfaceColor)));
+            readerBg.setCornerRadius(dp(16));
+            readerBg.setStroke(dp(2), Color.parseColor(palette.getString("border")));
+            setBackground(readerBg);
+            setPadding(dp(10), dp(8), dp(10), dp(8));
+            image = new PdfPageView(TvActivity.this, surfaceColor,
                 Color.parseColor(palette.getString("text")), () -> updateZoomLabel());
             scroll = new FrameLayout(TvActivity.this);
+            scroll.setBackgroundColor(Color.TRANSPARENT);
             scroll.addView(image, new FrameLayout.LayoutParams(-1, -1));
+            label = new TextView(TvActivity.this); label.setTextSize(18);
+            label.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
+            label.setSingleLine(false);
+            label.setMaxLines(2);
+            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            label.setTextColor(Color.parseColor(palette.getString("text")));
+            label.setPadding(dp(6), 0, dp(6), dp(4));
+            addView(label, new LinearLayout.LayoutParams(-1, dp(46)));
             addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
             controls = new LinearLayout(TvActivity.this);
             controls.setGravity(Gravity.CENTER_VERTICAL);
             previous = new Button(TvActivity.this); previous.setText("Previous");
             next = new Button(TvActivity.this); next.setText("Next");
-            fitSheet = new Button(TvActivity.this); fitSheet.setText("Fit sheet");
-            fitDrawing = new Button(TvActivity.this); fitDrawing.setText("Fit drawing");
+            fitSheet = new Button(TvActivity.this); fitSheet.setText("Fit");
+            fitDrawing = new Button(TvActivity.this); fitDrawing.setText("Fit fig");
             sizing = new Button(TvActivity.this); sizing.setText("Zoom");
             styleControl(previous, palette, false); styleControl(next, palette, false);
             styleControl(sizing, palette, false);
             styleControl(fitSheet, palette, false); styleControl(fitDrawing, palette, false);
-            for (Button control : new Button[]{previous,next,sizing,fitSheet,fitDrawing}) control.setTextSize(18);
-            label = new TextView(TvActivity.this); label.setTextSize(16);
-            label.setGravity(Gravity.CENTER);
-            label.setTextColor(Color.parseColor(palette.getString("text")));
-            controls.addView(previous, new LinearLayout.LayoutParams(dp(112), -1));
-            controls.addView(label, new LinearLayout.LayoutParams(0, -1, 1));
-            controls.addView(fitSheet, new LinearLayout.LayoutParams(dp(128), -1));
-            controls.addView(fitDrawing, new LinearLayout.LayoutParams(dp(148), -1));
-            controls.addView(sizing, new LinearLayout.LayoutParams(dp(104), -1));
-            controls.addView(next, new LinearLayout.LayoutParams(dp(96), -1));
-            addView(controls, new LinearLayout.LayoutParams(-1, dp(56)));
+            for (Button control : new Button[]{previous,next,sizing,fitSheet,fitDrawing}) control.setTextSize(17);
+            controls.addView(previous, new LinearLayout.LayoutParams(0, -1, 1.25f));
+            controls.addView(fitSheet, new LinearLayout.LayoutParams(0, -1, 0.85f));
+            controls.addView(sizing, new LinearLayout.LayoutParams(0, -1, 0.9f));
+            controls.addView(next, new LinearLayout.LayoutParams(0, -1, 0.9f));
+            addView(controls, new LinearLayout.LayoutParams(-1, dp(44)));
             previous.setOnClickListener(v -> render(pageIndex - 1));
             next.setOnClickListener(v -> render(pageIndex + 1));
             sizing.setOnClickListener(v -> toggleSizing());
@@ -683,7 +1168,7 @@ public final class TvActivity extends Activity {
             if (failedPage >= 0) { render(failedPage); return; }
             sizing.setText("Zoom");
             label.setText(title + " · " + (pageIndex + 1) + " / " + pageCount
-                + " · " + image.mode() + "\nOK zoom | arrows pan | Rewind / Fast-forward sheet | BACK fit / return");
+                + " · " + image.mode() + " · dark page · D-pad pan/OK zoom");
         }
 
         private void applyPageBounds(Bitmap page, double[] bounds) {
@@ -788,10 +1273,17 @@ public final class TvActivity extends Activity {
     }
 
     @Override public void onDestroy() {
+        if (briefingReceiverRegistered) {
+            try { unregisterReceiver(briefingReceiver); } catch (Exception ignored) {}
+            briefingReceiverRegistered = false;
+        }
+        if (briefingPlayer != null) briefingPlayer.cancel();
         clearPanelCache();
         disposeExtraStreams();
         if(cachedLibraryScreen!=null)cachedLibraryScreen.dispose();
         if (background != null) background.dispose();
+        if (muHost != null) { muHost.dispose(); muHost = null; }
+        disposeMuWidgets();
         for (View widget : widgets) if (widget instanceof PdfSurface) ((PdfSurface)widget).dispose();
         pdfJobs.shutdownNow();
         super.onDestroy();
@@ -819,10 +1311,18 @@ public final class TvActivity extends Activity {
         int wallpaper = getResources().getIdentifier("undergrowth", "drawable", getPackageName());
         if (wallpaper == 0) throw new IllegalStateException("Bundled Undergrowth wallpaper missing");
         themeWallpaper.setImageResource(wallpaper);
+        desktopId = resolveDesktopId(getIntent());
+        applyDesktopBackground();
         themeWallpaper.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         frame.addView(themeWallpaper, new FrameLayout.LayoutParams(-1, -1));
         background = new GpuBackground();
         frame.addView(background, new FrameLayout.LayoutParams(-1, -1));
+        preloadContainer = new FrameLayout(this);
+        preloadContainer.setFocusable(false);
+        preloadContainer.setClickable(false);
+        preloadContainer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        preloadContainer.setVisibility(View.INVISIBLE);
+        frame.addView(preloadContainer, new FrameLayout.LayoutParams(-1, -1));
         video = new VideoView(this);
         video.setZOrderMediaOverlay(true); // Above shader surface, below native UI.
         video.setOnKeyListener((view,key,event) -> {
@@ -839,6 +1339,7 @@ public final class TvActivity extends Activity {
         status.setTextColor(0xffffffff);
         status.setTextSize(24);
         status.setGravity(Gravity.CENTER);
+        status.setVisibility(View.GONE);
         frame.addView(status, new FrameLayout.LayoutParams(-1, -1));
         muteButton = new Button(this);
         muteButton.setTextSize(16);
@@ -857,6 +1358,11 @@ public final class TvActivity extends Activity {
         frame.addView(channelButton, channelChrome);
         channelButton.setVisibility(View.GONE);
         setContentView(frame);
+        briefingPlayer = new BriefingPlayer(this, frame);
+        if (!briefingReceiverRegistered) {
+            registerReceiver(briefingReceiver, new android.content.IntentFilter("dev.fpl.canvas.BRIEFING"));
+            briefingReceiverRegistered = true;
+        }
         libraryEndpoint = getIntent().getStringExtra("library_endpoint");
         if(libraryEndpoint != null) getPreferences(0).edit().putString("library_endpoint",libraryEndpoint).apply();
         else libraryEndpoint = getPreferences(0).getString("library_endpoint", "");
@@ -891,6 +1397,14 @@ public final class TvActivity extends Activity {
         frame.addView(observerView,observerBounds);
         controlNoticeView=new ControlNoticeView();
         frame.addView(controlNoticeView,new FrameLayout.LayoutParams(-1,-1));
+        legacyBadge=new TextView(this);
+        legacyBadge.setTextSize(11); legacyBadge.setTextColor(0xffffd28a); legacyBadge.setBackgroundColor(0xCC1a1408);
+        legacyBadge.setPadding(14,8,14,8); legacyBadge.setVisibility(View.GONE);
+        FrameLayout.LayoutParams legacyBounds=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.RIGHT);
+        legacyBounds.rightMargin=18; legacyBounds.bottomMargin=14;
+        frame.addView(legacyBadge,legacyBounds);
+        startOverlayIfConfigured();
+        MuWidgetHost.prewarm("https://hysteresis.myc", getFilesDir(), "fpl/mycelium/project/overview");
         String controlError = nativeStartControl(getFilesDir().getAbsolutePath());
         String decodeError = nativeRegisterDecodeProfile(NativeDecode.describe());
         if (decodeError != null && !decodeError.isEmpty()) android.util.Log.w("CanvasDecode", decodeError);
@@ -1012,6 +1526,7 @@ public final class TvActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if(appsScreen!=null) { closeApps(); return; }
         if(libraryScreen!=null) { if(!libraryScreen.goBack())closeLibrary(); return; }
         if(channelScreen!=null) { closeChannels(); return; }
         if(menuExpanded) { closeWorkspaceMenu(); return; }
@@ -1035,7 +1550,113 @@ public final class TvActivity extends Activity {
         },"canvas-tuner-select").start();
     }
 
+
+    /**
+     * Desktop identity resolution: explicit intent extra wins, then the
+     * persisted choice, then the packaged menu descriptor, then FPL.
+     * "Studio" is a host, not a desktop; DesktopIdentity maps it to FPL.
+     */
+    private String resolveDesktopId(Intent intent) {
+        String extra = intent == null ? null : intent.getStringExtra("desktop_id");
+        if (DesktopIdentity.isKnown(extra)) {
+            getPreferences(0).edit().putString("desktop_id", DesktopIdentity.normalize(extra)).apply();
+            return DesktopIdentity.normalize(extra);
+        }
+        String saved = getPreferences(0).getString("desktop_id", "");
+        if (DesktopIdentity.isKnown(saved)) return DesktopIdentity.normalize(saved);
+        try {
+            String configured = menuDescriptor().optString("desktop_id", "");
+            if (DesktopIdentity.isKnown(configured)) return DesktopIdentity.normalize(configured);
+        } catch (Exception ignored) {}
+        return DesktopIdentity.DEFAULT_ID;
+    }
+
+    private void selectDesktop(String id) {
+        desktopId = DesktopIdentity.normalize(id);
+        getPreferences(0).edit().putString("desktop_id", desktopId).apply();
+        applyDesktopBackground();
+        menuDirty = true;
+        lastProjection = "";
+        android.util.Log.i("CanvasDesktop", "desktop=" + desktopId
+            + " label=" + DesktopIdentity.label(desktopId));
+        refreshWorkspace();
+    }
+
+    /**
+     * Background follows desktop id and is pulled from VFS
+     * (vfs://fpl/canvas/backgrounds/<id>.png via hysteresis.myc overlay,
+     * cached on device). Packaged asset, drawable, and the bundled
+     * Undergrowth wallpaper are offline fallbacks only; canonical brand
+     * assets live in VFS (vfs://fpl/brand/), never derived in the APK.
+     */
+    private void applyDesktopBackground() {
+        if (themeWallpaper == null || desktopId.equals(desktopBackgroundApplied)) return;
+        desktopBackgroundApplied = desktopId;
+        final String wanted = desktopId;
+        // Cached VFS background first (instant), then refresh from VFS.
+        java.io.File cache = new java.io.File(getFilesDir(),
+            "desktop-backgrounds/" + wanted + ".png");
+        if (cache.isFile()) {
+            Bitmap cached = android.graphics.BitmapFactory.decodeFile(cache.getPath());
+            if (cached != null) {
+                themeWallpaper.setImageBitmap(cached);
+                android.util.Log.i("CanvasDesktop", "background vfs-cache=" + cache.getPath());
+            }
+        }
+        new Thread(() -> {
+            try {
+                byte[] bytes = OverlayTls.fetchBytes(
+                    DesktopIdentity.backgroundVfsUrl(wanted), getFilesDir());
+                Bitmap bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                if (bitmap == null) throw new IllegalStateException("VFS background did not decode");
+                cache.getParentFile().mkdirs();
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(cache)) {
+                    out.write(bytes);
+                }
+                runOnUiThread(() -> {
+                    if (wanted.equals(desktopId) && themeWallpaper != null) {
+                        themeWallpaper.setImageBitmap(bitmap);
+                        android.util.Log.i("CanvasDesktop", "background vfs="
+                            + DesktopIdentity.backgroundVfsPath(wanted) + " bytes=" + bytes.length);
+                    }
+                });
+            } catch (Exception error) {
+                android.util.Log.w("CanvasDesktop", "background vfs fetch failed desktop="
+                    + wanted + ": " + error.getMessage() + " (fallback applies)");
+            }
+        }, "canvas-background-vfs").start();
+        if (cache.isFile()) return;
+        for (String extension : new String[] {".png", ".jpg"}) {
+            String asset = DesktopIdentity.backgroundAsset(desktopId, extension);
+            try (java.io.InputStream input = getAssets().open(asset)) {
+                Bitmap bitmap = android.graphics.BitmapFactory.decodeStream(input);
+                if (bitmap != null) {
+                    themeWallpaper.setImageBitmap(bitmap);
+                    android.util.Log.i("CanvasDesktop", "background asset=" + asset);
+                    return;
+                }
+            } catch (Exception ignored) {}
+        }
+        int drawable = getResources().getIdentifier(
+            DesktopIdentity.backgroundDrawable(desktopId), "drawable", getPackageName());
+        if (drawable != 0) {
+            themeWallpaper.setImageResource(drawable);
+            android.util.Log.i("CanvasDesktop", "background drawable="
+                + DesktopIdentity.backgroundDrawable(desktopId));
+            return;
+        }
+        int wallpaper = getResources().getIdentifier("undergrowth", "drawable", getPackageName());
+        if (wallpaper != 0) themeWallpaper.setImageResource(wallpaper);
+        android.util.Log.i("CanvasDesktop", "background fallback=undergrowth desktop=" + desktopId
+            + " (ingest vfs://fpl/canvas/backgrounds/" + desktopId + ".png to override)");
+    }
+
     private void applyIntent(Intent intent) {
+        String requestedDesktop = intent.getStringExtra("desktop_id");
+        if (DesktopIdentity.isKnown(requestedDesktop)
+                && !DesktopIdentity.normalize(requestedDesktop).equals(desktopId)) {
+            selectDesktop(requestedDesktop);
+        }
         if(intent.getBooleanExtra("open_library",false)) {
             pendingLibraryOpen=true;
             frame.post(() -> openRequestedLibrary());
@@ -1047,7 +1668,7 @@ public final class TvActivity extends Activity {
         video.stopPlayback();
         if (intent.hasExtra("muted")) setSurfaceMuted(intent.getBooleanExtra("muted", false));
         String url = intent.getStringExtra("stream_url");
-        if (url == null) { showStatus("fungOS Fire TV — select a stream"); return; }
+        if (url == null) { status.setVisibility(View.GONE); return; }
         String error = nativeValidate(url);
         if (error == null || !error.isEmpty()) {
             showStatus(error == null ? "Command validation failed" : error);
@@ -1086,6 +1707,32 @@ public final class TvActivity extends Activity {
         }
     }
 
+    int briefingCurrentPage() {
+        if (renderedPage >= 0) return renderedPage;
+        return currentPageIndex;
+    }
+    boolean briefingPauseRotation() {
+        boolean was = pageRotation.paused();
+        pageRotation.setPaused(true, android.os.SystemClock.uptimeMillis(), rotationInterval);
+        return was;
+    }
+    void briefingSelectPage(int index) {
+        String error = nativeSelectPage(index);
+        if (error != null && !error.isEmpty()) android.util.Log.w("CanvasBriefing", "select page=" + index + " error=" + error);
+        lastProjection = "";
+        refreshWorkspace();
+    }
+    void briefingRestorePage(int page, boolean wasPaused) {
+        if (page >= 0) {
+            String error = nativeSelectPage(page);
+            if (error != null && !error.isEmpty()) android.util.Log.w("CanvasBriefing", "restore page=" + page + " error=" + error);
+            lastProjection = "";
+            refreshWorkspace();
+        }
+        pageRotation.setPaused(wasPaused, android.os.SystemClock.uptimeMillis(), rotationInterval);
+        lastProjection = "";
+    }
+
     // Rust's shared Canvas layout solver owns geometry. Android only applies
     // pixel bounds and preserves decoded video aspect ratio within them.
     private void applySurfaceGeometry() {
@@ -1116,6 +1763,8 @@ public final class TvActivity extends Activity {
     }
 
     /** Paints bounded gfx signal records; owns no MIDI, FFT or waveform reduction. */
+    @Deprecated
+    /** LEGACY native fallback for gfx signal/map/deck views; no Mu equivalent yet (data-in/Mu gap). Frozen: bugfix-only. */
     private final class SignalView extends LinearLayout {
         private final TextView footer;
         private final String surfaceId;
@@ -1364,6 +2013,8 @@ public final class TvActivity extends Activity {
     }
 
     /** Generic themed primitive; providers and state interpretation stay in Lua. */
+    @Deprecated
+    /** LEGACY native fallback for Mu status_list/event_log/time_series specs. Frozen: bugfix-only. */
     private final class StatusListView extends LinearLayout {
         private final TextView heading, health;
         private final LinearLayout rows;
@@ -1407,6 +2058,29 @@ public final class TvActivity extends Activity {
                 rows.addView(new TrendView(spec, palette), new LinearLayout.LayoutParams(-1, -1));
                 updateHealth(); return;
             }
+            if (spec.optString("kind").equals("event_log")) {
+                JSONArray entries = spec.optJSONArray("entries");
+                if (entries != null) for (int i = 0; i < entries.length(); i++) {
+                    JSONObject entry = entries.optJSONObject(i);
+                    if (entry == null) continue;
+                    LinearLayout row = new LinearLayout(TvActivity.this); row.setGravity(Gravity.CENTER_VERTICAL);
+                    TextView label = new TextView(TvActivity.this); label.setTextSize(17);
+                    label.setTextColor(Color.parseColor(palette.getString("text_muted")));
+                    label.setText(entry.optString("message", "—"));
+                    label.setMaxLines(2); label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    row.addView(label, new LinearLayout.LayoutParams(0, -2, 0.58f));
+                    TextView value = new TextView(TvActivity.this);
+                    String level = entry.optString("level", "neutral");
+                    value.setTextColor(Color.parseColor(palette.getString(level.equals("good") ? "success"
+                        : level.equals("warning") ? "warning" : level.equals("critical") ? "danger" : "text")));
+                    String detail = entry.optString("timestamp", "") + " · " + level;
+                    value.setTextSize(16); value.setText(detail); value.setMaxLines(2);
+                    value.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    row.addView(value, new LinearLayout.LayoutParams(0, -2, 0.42f));
+                    rows.addView(row, new LinearLayout.LayoutParams(-1, 0, 1));
+                }
+                updateHealth(); return;
+            }
             JSONArray nodes = spec.getJSONArray("nodes");
             for (int i = 0; i < nodes.length(); i++) {
                 JSONObject node = nodes.getJSONObject(i);
@@ -1430,20 +2104,25 @@ public final class TvActivity extends Activity {
         }
         private void updateHealth() {
             String state = data == null ? "loading" : data.optString("state", "loading");
+            String provenance = data == null ? "live" : data.optString("provenance", "live");
+            boolean sample = provenance.equals("sample") || provenance.equals("demo");
             long age = System.currentTimeMillis() - observedAt;
-            boolean stale = observedAt <= 0 || age < -5000 || age > staleAfter;
-            String label = state.equals("ready") || state.equals("partial")
-                ? (stale ? "Stale" : "Live") : state;
-            String detail = data == null ? "" : data.optString("detail", "");
+            boolean stale = !sample && (observedAt <= 0 || age < -5000 || age > staleAfter);
+            String label = sample
+                ? (provenance.equals("demo") ? "Demo" : "Sample")
+                : (state.equals("ready") || state.equals("partial") ? (stale ? "Stale" : "Live") : state);
+            String detail = data == null || data.isNull("detail") ? "" : data.optString("detail", "");
             health.setText(label + (detail.isEmpty() ? "" : " · " + detail));
-            health.setTextColor(label.equals("Live") ? normal : warning);
-            rows.setAlpha(label.equals("Live") ? 1f : 0.5f);
+            health.setTextColor(label.equals("Live") || label.equals("Sample") ? normal : warning);
+            rows.setAlpha(label.equals("Live") || label.equals("Sample") ? 1f : 0.5f);
         }
         @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); updates.post(freshness); }
         @Override protected void onDetachedFromWindow() { updates.removeCallbacks(freshness); super.onDetachedFromWindow(); }
     }
 
     /** Retained generic time-series primitive, using the shared spec and palette. */
+    @Deprecated
+    /** LEGACY native fallback for Mu soil.mu.plot.v1 line/function. Frozen: bugfix-only. */
     private final class TrendView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final JSONArray series;
@@ -1520,6 +2199,8 @@ public final class TvActivity extends Activity {
         JSONObject copy = new JSONObject(projection.toString()); copy.remove("revision");
         copy.remove("header");
         copy.remove("observer"); // Ephemeral state must never reconstruct videos/PDFs.
+        copy.remove("mu_surface"); // Typed data-in revisions update live Mu tiles in place.
+        copy.remove("mu_surface_pages");
         JSONObject document = copy.getJSONObject("document"); document.remove("revision");
         JSONArray surfaces = document.getJSONArray("surfaces");
         for (int i = 0; i < surfaces.length(); i++) stripStatusValues(surfaces.getJSONObject(i));
@@ -1533,6 +2214,10 @@ public final class TvActivity extends Activity {
         resumed = true;
         for (View widget : widgets) if(widget instanceof ConwaysView) ((ConwaysView)widget).setActive(true);
         background.setActive(true);
+        if (muHost != null) muHost.resume();
+        for (MuWidgetHost host : muWidgetHosts) host.resume();
+        for (MuWidgetHost host : preloadedMuHosts.values()) host.resume();
+        for (ProjectPreload preload : projectPreloads.values()) for (MuWidgetHost host : preload.mu.values()) host.resume();
         lastProjection = "";
         lastStructure = "";
         if (workspaceMode) currentUrl = "";
@@ -1548,6 +2233,10 @@ public final class TvActivity extends Activity {
         for (View widget : widgets) if(widget instanceof ConwaysView) ((ConwaysView)widget).setActive(false);
         refreshAudioControl(); // Revoke pending work before releasing the player.
         background.setActive(false);
+        if (muHost != null) muHost.pause();
+        for (MuWidgetHost host : muWidgetHosts) host.pause();
+        for (MuWidgetHost host : preloadedMuHosts.values()) host.pause();
+        for (ProjectPreload preload : projectPreloads.values()) for (MuWidgetHost host : preload.mu.values()) host.pause();
         updates.removeCallbacks(refresh);
         preparedPlayer = null; audioAvailability=DecoderAudio.UNKNOWN;
         ShellChrome.audioState(muteButton,surfaceTitle,nativeIsMuted(),audioAvailability);
@@ -1578,10 +2267,36 @@ public final class TvActivity extends Activity {
             }
             return true;
         }
+        if (workspaceMode && rotationInterval >= 5000 && currentPageCount > 1) {
+            long now = android.os.SystemClock.uptimeMillis();
+            if (key == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && event.getRepeatCount() == 0) {
+                boolean paused = pageRotation.togglePause(now, rotationInterval);
+                menuDirty = true;
+                showStatus((paused ? "Kiosk paused · " : "Kiosk resumed · ") + (currentPageIndex + 1) + " / " + currentPageCount);
+                lastProjection = "";
+                refreshWorkspace();
+                return true;
+            }
+            if ((key == KeyEvent.KEYCODE_MEDIA_REWIND || key == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) && event.getRepeatCount() == 0) {
+                int next = pageRotation.step(now, rotationInterval, currentPageCount - 1, currentPageIndex,
+                    key == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD ? 1 : -1);
+                if (next >= 0) {
+                    String error = nativeSelectPage(next);
+                    if (error == null || error.isEmpty()) { lastProjection = ""; refreshWorkspace(); }
+                    else showStatus("Kiosk page override failed: " + error);
+                    return true;
+                }
+            }
+        }
         if (key == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
             if (video.isPlaying()) video.pause(); else video.start();
             return true;
         }
+        View focusedWidget = getCurrentFocus();
+        for (MuWidgetHost host : muWidgetHosts) {
+            if (host.owns(focusedWidget) && host.dispatchKey(key, event)) return true;
+        }
+        if (muHost != null && muHost.dispatchKey(key, event)) return true;
         return super.onKeyDown(key, event);
     }
 
@@ -1606,8 +2321,26 @@ public final class TvActivity extends Activity {
             if("workspace-menu".equals(child.getTag())) { child.requestFocus(); return; }
         }
     }
+    private void startOverlayIfConfigured() {
+        try {
+            if (new File(getFilesDir(), "overlay.key").isFile()
+                && new File(getFilesDir(), "overlay.json").isFile()) {
+                Intent service = new Intent(this, OverlayVpnService.class);
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) startForegroundService(service);
+                else startService(service);
+                android.util.Log.i("CanvasOverlay", "TvActivity started overlay service");
+            }
+        } catch (Exception error) {
+            android.util.Log.w("CanvasOverlay", "overlay service start failed", error);
+        }
+    }
+
     private void focusWorkspaceContent() {
         closeWorkspaceMenu();
+        for (MuWidgetHost host : muWidgetHosts) {
+            if (host.getVisibility() == View.VISIBLE && host.requestFocus()) return;
+        }
+        if (muHost != null && muHost.requestFocus()) return;
         for(View widget:widgets) {
             if(widget.getVisibility()!=View.VISIBLE) continue;
             for(View target:widget.getFocusables(View.FOCUS_FORWARD)) {
@@ -1706,7 +2439,12 @@ public final class TvActivity extends Activity {
             throw new IllegalArgumentException("Invalid menu section");
         if(children == null && project.isEmpty()) throw new IllegalArgumentException("Menu choice needs a project");
         Button button=new Button(this); String tag=children == null ? project : "section:"+section;
-        button.setTag(tag); button.setText(item.getString("label")+(children == null ? "" : section.equals(menuSection) ? " ▴" : " ▾"));
+        String menuLabel=item.getString("label");
+        if(children == null && project.equals(selected)){
+            if(documentHasMuSurface(projection)) menuLabel = menuLabel.replace(" (legacy native)","") + " · Mu";
+            else if(menuLabel.equals("Mycelium")) menuLabel = "Mycelium · legacy native";
+        }
+        button.setTag(tag); button.setText(menuLabel+(children == null ? "" : section.equals(menuSection) ? " ▴" : " ▾"));
         button.setTextSize(ShellChrome.textSize()); ShellChrome.control(button,palette,menuContains(item,selected),true);
         button.setContentDescription(children == null ? "Open "+item.getString("label") : "Browse "+item.getString("label"));
         button.setOnClickListener(v -> {
@@ -1782,18 +2520,26 @@ public final class TvActivity extends Activity {
         View focused=selector.getFocusedChild();
         String focusedTag=focused != null && focused.getTag()!=null ? focused.getTag().toString() : "";
         selector.removeAllViews();
-        TextView identity=new TextView(this); identity.setText("fungOS");
-        identity.setTextSize(ShellChrome.textSize()); identity.setTextColor(Color.parseColor(palette.getString("success")));
-        identity.setIncludeFontPadding(false);
+        String desktopLabel=DesktopIdentity.label(desktopId);
+        TextView identity=new TextView(this); identity.setText(DesktopIdentity.barLabel(desktopId));
+        identity.setTextSize(Math.max(10, ShellChrome.textSize()-1)); identity.setTextColor(Color.parseColor(palette.getString("text_muted")));
+        identity.setIncludeFontPadding(false); identity.setLetterSpacing(0.08f);
         identity.setGravity(Gravity.CENTER_VERTICAL); identity.setPadding(0,0,dp(ShellChrome.barPadding()),0);
+        identity.setContentDescription("Desktop " + desktopLabel);
         selector.addView(identity,new LinearLayout.LayoutParams(-2,barHeight()));
+        TextView projectTag=new TextView(this); projectTag.setText("PROJECT");
+        projectTag.setTextSize(Math.max(10, ShellChrome.textSize()-1)); projectTag.setTextColor(Color.parseColor(palette.getString("text_muted")));
+        projectTag.setIncludeFontPadding(false); projectTag.setLetterSpacing(0.08f);
+        projectTag.setGravity(Gravity.CENTER_VERTICAL); projectTag.setPadding(dp(ShellChrome.barPadding()),0,dp(4),0);
+        selector.addView(projectTag,new LinearLayout.LayoutParams(-2,barHeight()));
         String selectedName=selected;
         JSONArray catalogProjects=catalog.getJSONArray("projects");
         for(int i=0;i<catalogProjects.length();i++) if(catalogProjects.getJSONObject(i).getString("id").equals(selected)) selectedName=catalogProjects.getJSONObject(i).getString("name");
+        final String projectDisplay=selectedName.isEmpty() ? selectedName : Character.toUpperCase(selectedName.charAt(0))+selectedName.substring(1);
         Button workspace=new Button(this); workspace.setTag("workspace-menu");
-        workspace.setSingleLine(true);workspace.setEllipsize(android.text.TextUtils.TruncateAt.END);workspace.setMaxWidth(dp(210));
-        workspace.setText(selectedName + (menuExpanded ? " ▴" : " ▾")); workspace.setTextSize(ShellChrome.textSize());
-        ShellChrome.control(workspace,palette,true,true); workspace.setContentDescription((menuExpanded ? "Close" : "Open") + " workspaces. Current workspace " + selectedName);
+        workspace.setSingleLine(true);workspace.setEllipsize(android.text.TextUtils.TruncateAt.END);workspace.setMaxWidth(dp(230));
+        workspace.setText(projectDisplay + (menuExpanded ? " ▴" : " ▾")); workspace.setTextSize(ShellChrome.textSize());
+        ShellChrome.control(workspace,palette,true,true); workspace.setContentDescription((menuExpanded ? "Close" : "Open") + " projects. Current project " + projectDisplay);
         workspace.setOnClickListener(v -> {menuExpanded=!menuExpanded;
             try {
                 renderWorkspaceMenu(projection);
@@ -1807,21 +2553,47 @@ public final class TvActivity extends Activity {
         selector.addView(workspace,new LinearLayout.LayoutParams(-2,dp(ShellChrome.controlHeight())));
         if("workspace-menu".equals(focusedTag) || (!menuExpanded && !focusedTag.isEmpty())) workspace.requestFocus();
         if(!menuExpanded) {
-            TextView hint=new TextView(this);hint.setText("↓ Browse");hint.setIncludeFontPadding(false);hint.setTextSize(ShellChrome.textSize());hint.setTextColor(Color.parseColor(palette.getString("text_muted")));hint.setGravity(Gravity.CENTER_VERTICAL);hint.setPadding(dp(10),0,0,0);
-            selector.addView(hint,new LinearLayout.LayoutParams(-2,barHeight()));
             String pageName=projection.getJSONObject("document").optInt("active_page",0)==0 ? "Overview" : "";
             JSONArray pageChoices=projection.getJSONObject("document").optJSONArray("pages");
             int selectedPage=projection.getJSONObject("document").optInt("active_page",0);
             if(pageChoices!=null && selectedPage>0 && selectedPage<=pageChoices.length()) pageName=pageChoices.getJSONObject(selectedPage-1).getString("name");
             if(pageChoices!=null && pageChoices.length()>0) {
-                TextView page=new TextView(this);page.setText(pageName);page.setTextSize(ShellChrome.textSize());page.setGravity(Gravity.CENTER_VERTICAL);page.setTextColor(Color.parseColor(palette.getString("text_muted")));page.setPadding(dp(ShellChrome.barPadding()),0,0,0);
+                String indicator = "  " + pageName + "  ·  " + (selectedPage + 1) + " / " + (pageChoices.length() + 1) + (pageRotation.paused() ? "  ·  Paused" : "");
+                TextView page=new TextView(this);page.setText(indicator);page.setTextSize(ShellChrome.textSize());page.setGravity(Gravity.CENTER_VERTICAL);page.setTextColor(Color.parseColor(palette.getString("text_muted")));page.setPadding(dp(8),0,0,0);
+                page.setSingleLine(true);page.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 selector.addView(page,new LinearLayout.LayoutParams(-2,barHeight()));
             }
+            Button appsButton=new Button(this); appsButton.setText("Apps"); appsButton.setTextSize(ShellChrome.textSize());
+            styleControl(appsButton,palette,appsScreen!=null);
+            appsButton.setContentDescription("Open installed apps");
+            appsButton.setOnClickListener(v -> showApps());
+            appsButton.setMinHeight(0); appsButton.setMinimumHeight(0);
+            selector.addView(appsButton,new LinearLayout.LayoutParams(-2,barHeight()));
             View flexible=new View(this);selector.addView(flexible,new LinearLayout.LayoutParams(0,barHeight(),1));
             android.widget.TextClock clock=new android.widget.TextClock(this);clock.setFormat12Hour("HH:mm");clock.setFormat24Hour("HH:mm");clock.setTextSize(ShellChrome.textSize());clock.setGravity(Gravity.CENTER_VERTICAL);clock.setTextColor(Color.parseColor(palette.getString("text")));
             selector.addView(clock,new LinearLayout.LayoutParams(-2,barHeight()));
             wireWorkspaceFocus();
             return;
+        }
+        TextView desktopTag=new TextView(this); desktopTag.setText("DESKTOP");
+        desktopTag.setTextSize(Math.max(10, ShellChrome.textSize()-1));
+        desktopTag.setTextColor(Color.parseColor(palette.getString("text_muted")));
+        desktopTag.setIncludeFontPadding(false); desktopTag.setLetterSpacing(0.08f);
+        desktopTag.setGravity(Gravity.CENTER_VERTICAL);
+        desktopTag.setPadding(dp(ShellChrome.barPadding()),0,dp(4),0);
+        selector.addView(desktopTag,new LinearLayout.LayoutParams(-2,barHeight()));
+        for (String candidate : DesktopIdentity.IDS) {
+            final String choice = candidate;
+            Button desktopButton=new Button(this);
+            desktopButton.setTag("desktop:"+choice);
+            desktopButton.setText(DesktopIdentity.label(choice));
+            desktopButton.setTextSize(ShellChrome.textSize());
+            ShellChrome.control(desktopButton,palette,choice.equals(desktopId),true);
+            desktopButton.setContentDescription("Switch to " + DesktopIdentity.label(choice) + " desktop");
+            desktopButton.setOnClickListener(v -> selectDesktop(choice));
+            desktopButton.setMinHeight(0); desktopButton.setMinimumHeight(0);
+            LinearLayout.LayoutParams desktopBounds=new LinearLayout.LayoutParams(-2,dp(ShellChrome.controlHeight()));
+            desktopBounds.setMargins(dp(4),0,0,0); selector.addView(desktopButton,desktopBounds);
         }
         JSONArray expanded=null;
         for(int i=0;i<items.length();i++) {
@@ -1838,6 +2610,9 @@ public final class TvActivity extends Activity {
                 addMenuChoice(expanded.getJSONObject(i),projection,focusedTag);
             }
         }
+        Button appsMenuButton=new Button(this); appsMenuButton.setText("Apps"); appsMenuButton.setTextSize(ShellChrome.textSize());
+        styleControl(appsMenuButton,palette,appsScreen!=null); appsMenuButton.setOnClickListener(v -> { menuExpanded=false; showApps(); });
+        selector.addView(appsMenuButton,new LinearLayout.LayoutParams(-2,barHeight()));
         if(!libraryEndpoint.isEmpty() && (menu.optString("library_project").isEmpty() || menu.optString("library_project").equals(selected))) {
             Button library=new Button(this);library.setText("Library");library.setTextSize(ShellChrome.textSize());
             styleControl(library,palette,libraryScreen!=null);library.setOnClickListener(v -> showLibrary());
@@ -1882,6 +2657,15 @@ public final class TvActivity extends Activity {
             rotationInterval = interval;
             long now = android.os.SystemClock.uptimeMillis();
             if (pageRotation.enter(currentWorkspaceId, now, interval)) { disposeExtraStreams(); clearPanelCache(); }
+            JSONObject kioskRotation = projection.optJSONObject("kiosk_rotation");
+            if (kioskRotation != null) {
+                long rotationRevision = kioskRotation.optLong("revision", 0);
+                if (rotationRevision > lastKioskRotationRevision) {
+                    lastKioskRotationRevision = rotationRevision;
+                    pageRotation.setPaused(kioskRotation.optBoolean("paused", false), now, interval);
+                    menuDirty = true;
+                }
+            }
             JSONArray rotatingPages = projection.getJSONObject("document").optJSONArray("pages");
             int nextPage = pageRotation.due(now, interval, rotatingPages == null ? 0 : rotatingPages.length(), projection.getJSONObject("document").optInt("active_page", 0));
             if (nextPage >= 0) {
@@ -1921,13 +2705,25 @@ public final class TvActivity extends Activity {
                     RichCardView card = richCards.get(surface.getString("id"));
                     if (card != null) card.update(surface.getJSONObject("content").getJSONObject("spec"), palette);
                 }
+                if (muHost != null) muHost.update(projection);
+                for (MuWidgetHost host : muWidgetHosts) host.update(projection);
+                for (MuWidgetHost host : preloadedMuHosts.values()) host.update(projection);
+                legacyBadge.setVisibility(muHost == null && muWidgetHosts.isEmpty() && projectionUsesLegacyNativeWidget(projection) ? View.VISIBLE : View.GONE);
+                if (legacyBadge.getVisibility() == View.VISIBLE) legacyBadge.setText("Legacy native fallback · not Mu");
+                if (menuDirty) {
+                    menuDirty = false;
+                    try { renderWorkspaceMenu(projection); } catch (Exception menuError) { showStatus("Menu failed: " + menuError.getMessage()); }
+                }
                 lastProjection = raw;
                 return;
             }
             nativeResetMapMotion();
-            android.util.Log.i("CanvasRetained", "rebuild workspace=" + currentWorkspaceId);
             frame.setBackgroundColor(Color.parseColor(palette.getString("background")));
             JSONObject document = projection.getJSONObject("document");
+            currentPageIndex = document.optInt("active_page", 0);
+            JSONArray docPages = document.optJSONArray("pages");
+            currentPageCount = 1 + (docPages == null ? 0 : docPages.length());
+            if (currentPageIndex < 0 || currentPageIndex >= currentPageCount) currentPageIndex = 0;
             JSONObject backgroundSpec = document.optJSONObject("background");
             themeWallpaper.setVisibility(backgroundSpec == null || "theme".equals(backgroundSpec.optString("kind"))
                 ? View.VISIBLE : View.GONE);
@@ -1937,6 +2733,7 @@ public final class TvActivity extends Activity {
             styleControl(muteButton, palette, false);
             styleControl(channelButton, palette, false);
             renderWorkspaceMenu(projection);
+            menuDirty = false;
             View previousFocus = getCurrentFocus();
             String focusedTask = currentWorkspaceId.equals(renderedWorkspace) && previousFocus instanceof SignalView
                 ? ((SignalView)previousFocus).surfaceId : "";
@@ -1944,6 +2741,32 @@ public final class TvActivity extends Activity {
             boolean retainPanels = interval >= 5000 && interval <= 300000;
             int page = projection.getJSONObject("document").optInt("active_page", 0);
             boolean crossfade = retainPanels && currentWorkspaceId.equals(renderedWorkspace) && page != renderedPage;
+            long rebuildStarted = android.os.SystemClock.elapsedRealtime();
+            if (page == 0 && !currentWorkspaceId.equals(renderedWorkspace)) {
+                ProjectPreload projectPre = projectPreloads.remove(currentWorkspaceId);
+                if (projectPre != null) {
+                    String expected = projectPreloadSignature(currentWorkspaceId, document, page, frame.getWidth(), frame.getHeight(), projection.optInt("content_top", barHeight()));
+                    if (projectPre.signature.equals(expected) && !projectPre.mu.isEmpty()) {
+                        clearPreloadedMu();
+                        preloadedMuHosts.putAll(projectPre.mu);
+                        preloadedNativeViews.putAll(projectPre.nativeViews);
+                        preloadedWorkspace = currentWorkspaceId;
+                        preloadedPageIndex = page;
+                        preloadedSignature = expected;
+                        android.util.Log.i("CanvasRetained", "project cache hit workspace=" + currentWorkspaceId + " tiles=" + projectPre.mu.size());
+                    } else {
+                        disposeProjectPreload(projectPre);
+                    }
+                }
+            }
+            boolean usePreloadedMu = preloadedPageIndex == page
+                && currentWorkspaceId.equals(preloadedWorkspace) && !preloadedMuHosts.isEmpty();
+            if (muHost != null) { muHost.dispose(); muHost = null; }
+            disposeMuWidgets();
+            if (!usePreloadedMu) clearPreloadedMu();
+            MuWidgetHost.holdRevealUntil(rebuildStarted + (usePreloadedMu ? 0 : 150));
+            android.util.Log.i("CanvasRetained", "rebuild workspace=" + currentWorkspaceId + " page=" + page
+                + " preloaded=" + usePreloadedMu + " reused=" + preloadedMuHosts.size());
             java.util.Set<View> previousPanels = new java.util.HashSet<>(widgets);
             java.util.Set<String> desiredPanels = new java.util.HashSet<>();
             if (retainPanels) for (int i = 0; i < tiles.length(); i++) desiredPanels.add(panelKey(tiles.getJSONObject(i), palette));
@@ -1951,11 +2774,21 @@ public final class TvActivity extends Activity {
                 if (panelCache.containsValue(widget)) {
                     if (desiredPanels.stream().anyMatch(key -> panelCache.get(key) == widget)) continue;
                     widget.animate().cancel();
-                    if (crossfade) widget.animate().alpha(0).setDuration(450).withEndAction(() -> widget.setVisibility(View.GONE)).start();
+                    if (crossfade) widget.animate().alpha(0).setDuration(260).withEndAction(() -> widget.setVisibility(View.GONE)).start();
                     else widget.setVisibility(View.GONE);
                     continue;
                 }
+                if (widget instanceof ConwaysView) {
+                    // Detaching a WASM WebView blocks the UI thread; hide now and
+                    // detach after the new page is on screen so swaps stay sub-300ms.
+                    widget.animate().cancel();
+                    widget.setVisibility(View.GONE);
+                    frame.postDelayed(() -> { try { frame.removeView(widget); } catch (Exception ignored) {} }, 220);
+                    continue;
+                }
                 if (widget instanceof PdfSurface) ((PdfSurface)widget).dispose();
+                if (widget instanceof MuSurfaceHost) ((MuSurfaceHost)widget).dispose();
+                if (widget instanceof MuWidgetHost) ((MuWidgetHost)widget).dispose();
                 frame.removeView(widget);
             }
             widgets.clear();
@@ -1977,7 +2810,7 @@ public final class TvActivity extends Activity {
                     cached.animate().cancel(); cached.setVisibility(View.VISIBLE);
                     cached.setLayoutParams(geometry);
                     if (crossfade && !previousPanels.contains(cached)) {
-                        cached.setAlpha(0); cached.animate().alpha(1).setDuration(450).start();
+                        cached.setAlpha(0); cached.animate().alpha(1).setDuration(260).start();
                     } else cached.setAlpha(1);
                     widgets.add(cached);
                     if (cached instanceof RichCardView) {
@@ -1988,7 +2821,52 @@ public final class TvActivity extends Activity {
                     continue;
                 }
                 int beforeWidgets = widgets.size();
-                if (content.getString("kind").equals("stream") && !hasVideo && content.optJSONObject("matte") == null) {
+                if (content.getString("kind").equals("mu_surface")
+                    && !content.optString("widget_id", "").isEmpty()) {
+                    final JSONObject muContent = content;
+                    String warmKey = content.optString("page_id") + "|" + content.optString("widget_id");
+                    MuWidgetHost warm = usePreloadedMu ? preloadedMuHosts.remove(warmKey) : null;
+                    if (warm != null) {
+                        preloadContainer.removeView(warm);
+                        warm.setVisibility(View.VISIBLE);
+                        warm.setAlpha(1f);
+                        warm.setLayoutParams(geometry);
+                        warm.update(projection);
+                        frame.addView(warm, geometry);
+                        widgets.add(warm);
+                        muWidgetHosts.add(warm);
+                        android.util.Log.i("CanvasRetained", "warm Mu swap widget=" + content.optString("widget_id")
+                            + " page=" + content.optString("page_id") + " ms="
+                            + (android.os.SystemClock.elapsedRealtime() - rebuildStarted));
+                    } else {
+                        final MuWidgetHost[] holder = new MuWidgetHost[1];
+                        holder[0] = new MuWidgetHost(this, muContent, palette, muIntentCallback(holder));
+                        holder[0].update(projection);
+                        frame.addView(holder[0], geometry);
+                        widgets.add(holder[0]);
+                        muWidgetHosts.add(holder[0]);
+                    }
+                } else if (content.getString("kind").equals("mu_surface")) {
+                    final JSONObject muContent = content;
+                    muHost = new MuSurfaceHost(this, muContent, palette, intentRaw -> {
+                        try {
+                            JSONObject result = new JSONObject(nativeMuSurfaceIntent(intentRaw));
+                            if (muHost != null) muHost.showReceipt(result);
+                            android.util.Log.i("CanvasMu", "intent " + result.toString());
+                        } catch (Exception error) {
+                            android.util.Log.e("CanvasMu", "intent failed", error);
+                            try {
+                                JSONObject failure = new JSONObject();
+                                failure.put("accepted", false);
+                                failure.put("error", String.valueOf(error.getMessage()));
+                                if (muHost != null) muHost.showReceipt(failure);
+                            } catch (Exception ignored) {}
+                        }
+                    });
+                    muHost.update(projection);
+                    frame.addView(muHost, geometry);
+                    widgets.add(muHost);
+                } else if (content.getString("kind").equals("stream") && !hasVideo && content.optJSONObject("matte") == null) {
                     String url = content.getString("url");
                     String error = nativeValidate(url);
                     if (error == null || !error.isEmpty()) throw new IllegalArgumentException("Stream rejected: " + error);
@@ -2032,9 +2910,14 @@ public final class TvActivity extends Activity {
                     richCards.put(surface.getString("id"), card);
                 } else if (content.getString("kind").equals("widget")
                     && (content.getJSONObject("spec").getString("kind").equals("status_list")
-                        || content.getJSONObject("spec").getString("kind").equals("time_series"))) {
+                        || content.getJSONObject("spec").getString("kind").equals("time_series")
+                        || content.getJSONObject("spec").getString("kind").equals("event_log"))) {
                     StatusListView list = new StatusListView(content.getJSONObject("spec"), palette);
                     frame.addView(list, geometry); widgets.add(list); statusLists.put(surface.getString("id"), list);
+                } else if (content.getString("kind").equals("widget")
+                    && content.getJSONObject("spec").getString("kind").equals("ranked_bar")) {
+                    RankedBarView bars = new RankedBarView(this, content.getJSONObject("spec"), palette);
+                    frame.addView(bars, geometry); widgets.add(bars);
                 } else if (content.getString("kind").equals("widget")
                     && (content.getJSONObject("spec").getString("kind").equals("boids")
                         || content.getJSONObject("spec").getString("kind").equals("aquarium"))) {
@@ -2047,47 +2930,92 @@ public final class TvActivity extends Activity {
                     frame.addView(signal, geometry); widgets.add(signal);
                 } else if (content.getString("kind").equals("asset")
                     && content.getJSONObject("asset").getString("media_type").equals("application/pdf")) {
-                    PdfSurface pdf = new PdfSurface(content.getJSONObject("asset"), surface.getString("title"), palette, w, h);
-                    frame.addView(pdf, geometry); widgets.add(pdf);
+                    View prePdf = usePreloadedMu ? preloadedNativeViews.remove(surface.getString("id")) : null;
+                    if (prePdf instanceof PdfSurface) {
+                        PdfSurface pdf = (PdfSurface)prePdf;
+                        preloadContainer.removeView(pdf);
+                        pdf.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
+                        pdf.setVisibility(View.VISIBLE);
+                        pdf.setLayoutParams(geometry);
+                        frame.addView(pdf, geometry); widgets.add(pdf);
+                        android.util.Log.i("CanvasRetained", "warm PDF swap surface=" + surface.getString("id")
+                            + " ms=" + (android.os.SystemClock.elapsedRealtime() - rebuildStarted));
+                    } else {
+                        PdfSurface pdf = new PdfSurface(content.getJSONObject("asset"), surface.getString("title"), palette, w, h);
+                        frame.addView(pdf, geometry); widgets.add(pdf);
+                    }
                 } else if (content.getString("kind").equals("widget")
                     && content.getJSONObject("spec").getString("kind").equals("clock")
                     && content.getJSONObject("spec").optString("mode", "digital").equals("analog")) {
                     AnalogClockView clock = new AnalogClockView(palette);
                     frame.addView(clock, geometry); widgets.add(clock);
+                } else if (content.getString("kind").equals("widget")
+                    && content.getJSONObject("spec").getString("kind").equals("text")) {
+                    JSONObject spec = content.getJSONObject("spec");
+                    JSONObject cardSpec = new JSONObject();
+                    cardSpec.put("title", surface.optString("title", "Reader"));
+                    cardSpec.put("format", "markdown");
+                    cardSpec.put("body", spec.optString("text", surface.optString("title")));
+                    if (spec.optJSONObject("data") != null) cardSpec.put("data", spec.getJSONObject("data"));
+                    RichCardView reader = new RichCardView(this, cardSpec, palette);
+                    frame.addView(reader, geometry); widgets.add(reader);
+                    richCards.put(surface.getString("id"), reader);
                 } else {
-                    TextView widget;
                     String kind = content.getString("kind");
                     if (kind.equals("widget") && content.getJSONObject("spec").getString("kind").equals("clock")) {
                         TextClock clock = new TextClock(this);
                         clock.setFormat12Hour("h:mm:ss a"); clock.setFormat24Hour("HH:mm:ss");
-                        widget = clock;
+                        clock.setTextSize(28);
+                        clock.setTextColor(Color.parseColor(palette.getString("text")));
+                        clock.setBackgroundColor(Color.parseColor(palette.getString("surface")));
+                        clock.setGravity(Gravity.CENTER);
+                        clock.setPadding(20, 20, 20, 20);
+                        frame.addView(clock, geometry); widgets.add(clock);
                     } else {
-                        widget = new TextView(this);
-                        String label = surface.getString("title");
-                        if (kind.equals("scene")) {
-                            JSONArray nodes = content.getJSONObject("scene").getJSONArray("nodes");
-                            for (int n = 0; n < nodes.length(); n++) {
-                                JSONObject node = nodes.getJSONObject(n).getJSONObject("content");
-                                if (node.getString("kind").equals("text")) label += "\n" + node.getString("text");
-                            }
-                        } else label += "\nUnsupported on TV: " + kind;
-                        widget.setText(label);
+                        // Unimplemented content kinds are hidden gracefully in
+                        // the kiosk rather than showing a placeholder tile.
+                        android.util.Log.w("CanvasPresentation", "Skipping unsupported content kind=" + kind
+                            + " surface=" + surface.getString("id"));
+                        continue;
                     }
-                    widget.setTextSize(widget instanceof TextClock ? 28 : 18);
-                    widget.setTextColor(Color.parseColor(palette.getString("text")));
-                    widget.setBackground(ShellChrome.panel(TvActivity.this, palette));
-                    widget.setGravity(Gravity.CENTER);
-                    widget.setPadding(20, 20, 20, 20);
-                    frame.addView(widget, geometry); widgets.add(widget);
                 }
                 if (!cacheKey.isEmpty() && widgets.size() > beforeWidgets && panelCache.size() < 12) {
                     View panel = widgets.get(widgets.size() - 1);
                     panelCache.put(cacheKey, panel);
-                    if (crossfade) { panel.setAlpha(0); panel.animate().alpha(1).setDuration(450).start(); }
+                    if (crossfade) { panel.setAlpha(0); panel.animate().alpha(1).setDuration(260).start(); }
                 }
+                if (widgets.size() > beforeWidgets) {
+                    View fresh = widgets.get(widgets.size() - 1);
+                    if (!(fresh instanceof MuWidgetHost)) {
+                        fresh.setTranslationY(dp(16));
+                        fresh.animate().translationY(0f).alpha(1f).setDuration(260).setStartDelay(Math.min(6, i) * 18L).start();
+                    } else {
+                        fresh.setTranslationY(dp(14));
+                        fresh.animate().translationY(0f).setDuration(260).setStartDelay(Math.min(6, i) * 18L).start();
+                    }
+                }
+            }
+            if (usePreloadedMu) {
+                clearPreloadedMu();
+                preloadedWorkspace = currentWorkspaceId;
+                preloadedPageIndex = -1;
+                preloadedSignature = "";
             }
             renderedWorkspace = currentWorkspaceId;
             renderedPage = page;
+            long visibleMs = android.os.SystemClock.elapsedRealtime() - rebuildStarted;
+            android.util.Log.i("CanvasRetained", "page visible workspace=" + currentWorkspaceId + " page=" + page
+                + " preloaded=" + usePreloadedMu + " ms=" + visibleMs);
+            final JSONObject preloadProjection = projection;
+            final String preloadWorkspace = currentWorkspaceId;
+            frame.postDelayed(() -> {
+                if (resumed && libraryScreen == null && preloadWorkspace.equals(currentWorkspaceId)) {
+                    ensureNextPagePreloaded(preloadProjection);
+                    scheduleProjectWarm();
+                }
+            }, 140);
+            legacyBadge.setVisibility(muHost == null && muWidgetHosts.isEmpty() && projectionUsesLegacyNativeWidget(projection) ? View.VISIBLE : View.GONE);
+            if (legacyBadge.getVisibility() == View.VISIBLE) legacyBadge.setText("Legacy native fallback · not Mu");
             for (String id : new java.util.ArrayList<>(extraStreams.keySet())) if (!visibleExtraStreams.contains(id)) {
                 StreamTileView extra = extraStreams.remove(id); extra.dispose(); frame.removeView(extra);
             }
@@ -2123,6 +3051,39 @@ public final class TvActivity extends Activity {
             lastProjection = raw;
             lastStructure = structure;
         } catch (Exception error) { showStatus("Workspace presentation failed: " + error.getMessage()); }
+    }
+
+    private boolean documentHasMuSurface(JSONObject projection) {
+        try {
+            JSONObject document = projection.optJSONObject("document");
+            JSONArray surfaces = document == null ? null : document.optJSONArray("surfaces");
+            if (surfaces == null) return false;
+            for (int i = 0; i < surfaces.length(); i++) {
+                JSONObject content = surfaces.getJSONObject(i).optJSONObject("content");
+                if (content != null && "mu_surface".equals(content.optString("kind"))) return true;
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private boolean projectionUsesLegacyNativeWidget(JSONObject projection) {
+        try {
+            JSONArray tiles = projection.optJSONArray("tiles");
+            if (tiles == null) return false;
+            for (int i = 0; i < tiles.length(); i++) {
+                JSONObject content = tiles.getJSONObject(i).getJSONObject("surface").optJSONObject("content");
+                if (content == null) continue;
+                if ("widget".equals(content.optString("kind"))) {
+                    JSONObject spec = content.optJSONObject("spec");
+                    String kind = spec == null ? "" : spec.optString("kind", "");
+                    if (kind.equals("status_list") || kind.equals("event_log") || kind.equals("time_series")
+                        || kind.equals("ranked_bar") || kind.equals("rich_card") || kind.equals("signal_view")
+                        || kind.equals("boids") || kind.equals("aquarium") || kind.equals("clock")) return true;
+                }
+                if ("conways".equals(content.optString("kind"))) return true;
+            }
+        } catch (Exception ignored) {}
+        return false;
     }
 
     private int barHeight() {

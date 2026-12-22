@@ -16,6 +16,8 @@ pub mod chart;
 pub mod dashboard;
 pub mod endpoint;
 pub mod focus;
+pub mod hysteresis_projection;
+pub mod mu_surface;
 pub mod observer;
 pub mod session;
 pub mod view;
@@ -1106,6 +1108,12 @@ pub enum PatchOperation {
     SetLayout {
         layout: Layout,
     },
+    /// Replace one page's arrangement without disturbing the active page or
+    /// the shared surface pool. Page 0 is the document's primary layout.
+    SetPageLayout {
+        page: usize,
+        layout: Layout,
+    },
     SetTheme {
         theme: ThemeRef,
     },
@@ -1679,6 +1687,17 @@ impl WorkspaceDocument {
                     next.surfaces.retain(|surface| surface.id != *surface_id);
                 }
                 PatchOperation::SetLayout { layout } => next.layout = layout.clone(),
+                PatchOperation::SetPageLayout { page, layout } => {
+                    if *page == 0 {
+                        next.layout = layout.clone();
+                    } else if let Some(target) = next.pages.get_mut(page - 1) {
+                        target.layout = layout.clone();
+                    } else {
+                        return Err(Error(format!(
+                            "Canvas patch page {page} is out of range"
+                        )));
+                    }
+                }
                 PatchOperation::SetTheme { theme } => next.theme = *theme,
                 PatchOperation::SetBackground { background } => {
                     next.background.clone_from(background)

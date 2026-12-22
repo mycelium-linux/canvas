@@ -1,0 +1,2324 @@
+{
+ "schema_version": 1,
+ "schema": "fpl.hysteresis.workspace@1",
+ "id": "hysteresis-mycelium-live",
+ "scope": "project",
+ "desktop": "Studio Desktop",
+ "selected_project": "mycelium",
+ "project_name": "Mycelium",
+ "revision": 20261221061025,
+ "selector": [
+  {
+   "id": "mycelium",
+   "label": "Mycelium",
+   "live": true,
+   "selected": true
+  }
+ ],
+ "freshness": {
+  "read_at": "2026-12-21T06:09:47Z",
+  "stale_after_ms": 30000,
+  "note": "live canonical records for project mycelium; no synthetic sample data"
+ },
+ "refresh_ms": 3000,
+ "refresh_label": "3s refresh \u00b7 12s kiosk",
+ "default_layout": "grid-2x2",
+ "layouts": {
+  "grid-2x2": {
+   "name": "Equal 2x2 grid",
+   "slots": [
+    [
+     0.015,
+     0.075,
+     0.475,
+     0.455
+    ],
+    [
+     0.51,
+     0.075,
+     0.475,
+     0.455
+    ],
+    [
+     0.015,
+     0.545,
+     0.475,
+     0.44
+    ],
+    [
+     0.51,
+     0.545,
+     0.475,
+     0.44
+    ]
+   ]
+  },
+  "binary-kpi-strip": {
+   "name": "Binary split \u00b7 KPI strip + mixed tiles",
+   "slots": [
+    [
+     0.015,
+     0.075,
+     0.97,
+     0.16
+    ],
+    [
+     0.015,
+     0.255,
+     0.56,
+     0.73
+    ],
+    [
+     0.595,
+     0.255,
+     0.39,
+     0.355
+    ],
+    [
+     0.595,
+     0.63,
+     0.185,
+     0.355
+    ],
+    [
+     0.805,
+     0.63,
+     0.18,
+     0.355
+    ]
+   ]
+  },
+  "binary-kpi-side": {
+   "name": "Binary split \u00b7 KPI side + mixed tiles",
+   "slots": [
+    [
+     0.015,
+     0.075,
+     0.26,
+     0.91
+    ],
+    [
+     0.295,
+     0.075,
+     0.69,
+     0.47
+    ],
+    [
+     0.295,
+     0.565,
+     0.33,
+     0.42
+    ],
+    [
+     0.645,
+     0.565,
+     0.34,
+     0.42
+    ]
+   ]
+  },
+  "binary-hero": {
+   "name": "Binary split \u00b7 large left + mixed right",
+   "slots": [
+    [
+     0.015,
+     0.075,
+     0.6,
+     0.91
+    ],
+    [
+     0.635,
+     0.075,
+     0.35,
+     0.47
+    ],
+    [
+     0.635,
+     0.565,
+     0.165,
+     0.42
+    ],
+    [
+     0.82,
+     0.565,
+     0.165,
+     0.42
+    ]
+   ]
+  },
+  "binary-agents": {
+   "name": "Directors / workers + transcript",
+   "slots": [
+    [
+     0.015,
+     0.075,
+     0.33,
+     0.91
+    ],
+    [
+     0.365,
+     0.075,
+     0.62,
+     0.36
+    ],
+    [
+     0.365,
+     0.455,
+     0.62,
+     0.53
+    ]
+   ]
+  },
+  "binary-watching": {
+   "name": "MRU Watching + live diagram + note",
+   "slots": [
+    [
+     0.015,
+     0.075,
+     0.5,
+     0.91
+    ],
+    [
+     0.53,
+     0.075,
+     0.455,
+     0.47
+    ],
+    [
+     0.53,
+     0.56,
+     0.455,
+     0.425
+    ]
+   ]
+  },
+  "binary-timeline": {
+   "name": "KPI side + delivery, events, fleet",
+   "slots": [
+    [
+     0.015,
+     0.075,
+     0.24,
+     0.91
+    ],
+    [
+     0.275,
+     0.075,
+     0.71,
+     0.34
+    ],
+    [
+     0.275,
+     0.435,
+     0.35,
+     0.55
+    ],
+    [
+     0.645,
+     0.435,
+     0.34,
+     0.55
+    ]
+   ]
+  }
+ },
+ "pages": [
+  {
+   "id": "overview",
+   "title": "Overview",
+   "layout": "binary-kpi-strip",
+   "widgets": [
+    "project-kpis",
+    "project-summary",
+    "project-tasks",
+    "project-bars",
+    "project-note"
+   ]
+  },
+  {
+   "id": "resources",
+   "title": "Files & resources",
+   "layout": "grid-2x2",
+   "widgets": [
+    "vfs-images",
+    "vfs-files",
+    "repositories",
+    "recent-docs"
+   ]
+  },
+  {
+   "id": "activity",
+   "title": "Activity & charts",
+   "layout": "grid-2x2",
+   "widgets": [
+    "activity-line",
+    "throughput",
+    "function-flow",
+    "created-closed-scatter"
+   ]
+  },
+  {
+   "id": "agents",
+   "title": "Agents & transcript",
+   "layout": "binary-agents",
+   "widgets": [
+    "directors",
+    "workers",
+    "agent-transcript"
+   ]
+  },
+  {
+   "id": "watching",
+   "title": "Watching \u00b7 MRU",
+   "layout": "binary-watching",
+   "widgets": [
+    "mru-list",
+    "agent-diagram",
+    "watch-note"
+   ]
+  },
+  {
+   "id": "timeline",
+   "title": "Delivery & timeline",
+   "layout": "binary-timeline",
+   "widgets": [
+    "kpi-board",
+    "deploy-timeline",
+    "recent-events",
+    "fleet-status"
+   ]
+  },
+  {
+   "id": "coverage",
+   "title": "Coverage & controls",
+   "layout": "grid-2x2",
+   "widgets": [
+    "gallery-controls",
+    "coverage-supported",
+    "coverage-unavailable",
+    "coverage-policy"
+   ]
+  }
+ ],
+ "widgets": {
+  "project-kpis": {
+   "spec": {
+    "schema_version": 2,
+    "id": "project-kpis",
+    "kind": "metric_board",
+    "title": "Mycelium KPIs",
+    "unit": "issues",
+    "style": "radial",
+    "metrics": [
+     {
+      "label": "Total",
+      "value": 464,
+      "max": 464,
+      "state": "good"
+     },
+     {
+      "label": "Open",
+      "value": 350,
+      "max": 464,
+      "state": "warning"
+     },
+     {
+      "label": "Review",
+      "value": 39,
+      "max": 464,
+      "state": "good"
+     },
+     {
+      "label": "Blocked",
+      "value": 8,
+      "max": 464,
+      "state": "warning"
+     }
+    ],
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "464 canonical project issues",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "project-summary": {
+   "spec": {
+    "schema_version": 2,
+    "id": "project-summary",
+    "kind": "status_list",
+    "title": "Canonical project",
+    "nodes": [
+     {
+      "label": "Canonical project",
+      "state": "good",
+      "detail": "mycelium \u00b7 marbles.project@1 \u00b7 1:1 project ID"
+     },
+     {
+      "label": "Marbles tracker",
+      "state": "good",
+      "detail": "fpl/avery/marbles \u00b7 464 issues \u00b7 350 open \u00b7 39 review"
+     },
+     {
+      "label": "Work state",
+      "state": "warning",
+      "detail": "8 blocked \u00b7 1 active \u00b7 2 deferred \u00b7 64 closed"
+     },
+     {
+      "label": "Records / VFS",
+      "state": "good",
+      "detail": "25 images \u00b7 134 docs \u00b7 170 files indexed"
+     },
+     {
+      "label": "Repositories",
+      "state": "good",
+      "detail": "loam, mycelium, fungos-vfs"
+     },
+     {
+      "label": "Recent issue",
+      "state": "good",
+      "detail": "jarvis-presence-room-1220 \u00b7 open \u00b7 Dec 20 19:04 PT"
+     },
+     {
+      "label": "Agents",
+      "state": "good",
+      "detail": "[{'label': 'Mycelium Infra', 'state': 'warning', 'detail': 'accepted/bounded-stop \u00b7 Studio \u00b7 last progress Dec 20 22:10 PT"
+     },
+     {
+      "label": "Kiosk views",
+      "state": "good",
+      "detail": "7 pages \u00b7 project files, activity, agents/transcript, timeline"
+     }
+    ],
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "fpl/avery/marbles + project VFS + Theseus records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "Canonical project mycelium",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "project-tasks": {
+   "spec": {
+    "schema_version": 2,
+    "id": "project-tasks",
+    "kind": "status_list",
+    "title": "Marbles tasks",
+    "nodes": [
+     {
+      "label": "Jarvis presence / room awareness (sequenced later)",
+      "state": "good",
+      "detail": "open \u00b7 jarvis-presence-room-1220 \u00b7 Dec 20 19:04 PT"
+     },
+     {
+      "label": "Briefing reboot on Canvas (HELD until agentic work lands)",
+      "state": "good",
+      "detail": "open \u00b7 briefing-reboot-1220 \u00b7 Dec 20 19:04 PT"
+     },
+     {
+      "label": "Canvas control DSL (slight, on-the-fly commands)",
+      "state": "good",
+      "detail": "open \u00b7 canvas-control-dsl-1220 \u00b7 Dec 20 19:03 PT"
+     },
+     {
+      "label": "Canvas control socket (authenticated, per-screen)",
+      "state": "good",
+      "detail": "open \u00b7 canvas-control-socket-1220 \u00b7 Dec 20 19:03 PT"
+     },
+     {
+      "label": "Canvas screen enumeration across machines",
+      "state": "good",
+      "detail": "open \u00b7 canvas-screen-enumeration-1220 \u00b7 Dec 20 19:03 PT"
+     }
+    ],
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "5 of 464 recent canonical tasks",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "project-bars": {
+   "spec": {
+    "schema": "soil.mu.plot.v1",
+    "kind": "bars",
+    "title": "Issue counts",
+    "x-label": "status",
+    "y-label": "issues",
+    "legend": true,
+    "series": [
+     {
+      "name": "Mycelium",
+      "color": "#2f6fed",
+      "points": [
+       {
+        "x": 0,
+        "y": 350,
+        "id": "open",
+        "label": "open"
+       },
+       {
+        "x": 1,
+        "y": 39,
+        "id": "review",
+        "label": "review"
+       },
+       {
+        "x": 2,
+        "y": 8,
+        "id": "blocked",
+        "label": "blocked"
+       },
+       {
+        "x": 3,
+        "y": 1,
+        "id": "in_progress",
+        "label": "in_progress"
+       },
+       {
+        "x": 4,
+        "y": 2,
+        "id": "deferred",
+        "label": "deferred"
+       },
+       {
+        "x": 5,
+        "y": 64,
+        "id": "closed",
+        "label": "closed"
+       }
+      ]
+     }
+    ],
+    "table": [
+     {
+      "id": "mycelium-status:open",
+      "label": "open",
+      "series": "mycelium",
+      "x": 350,
+      "y": "marbles.issue@1 canonical project"
+     },
+     {
+      "id": "mycelium-status:review",
+      "label": "review",
+      "series": "mycelium",
+      "x": 39,
+      "y": "marbles.issue@1 canonical project"
+     },
+     {
+      "id": "mycelium-status:blocked",
+      "label": "blocked",
+      "series": "mycelium",
+      "x": 8,
+      "y": "marbles.issue@1 canonical project"
+     },
+     {
+      "id": "mycelium-status:in_progress",
+      "label": "in_progress",
+      "series": "mycelium",
+      "x": 1,
+      "y": "marbles.issue@1 canonical project"
+     },
+     {
+      "id": "mycelium-status:deferred",
+      "label": "deferred",
+      "series": "mycelium",
+      "x": 2,
+      "y": "marbles.issue@1 canonical project"
+     },
+     {
+      "id": "mycelium-status:closed",
+      "label": "closed",
+      "series": "mycelium",
+      "x": 64,
+      "y": "marbles.issue@1 canonical project"
+     }
+    ],
+    "source": "marbles.issue@1 \u00b7 fpl/avery/marbles \u00b7 project mycelium \u00b7 read 2026-12-21T06:09:47Z \u00b7 464 issues",
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "464 canonical project issues",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "project-note": {
+   "spec": {
+    "schema_version": 2,
+    "id": "project-note",
+    "kind": "rich_card",
+    "title": "Canonical model",
+    "format": "markdown",
+    "body": "# Mycelium\n\n`mycelium` is a canonical `marbles.project@1` record from `fpl/avery/marbles`.\n\n```json\n{\"project_id\":\"mycelium\",\"issues\":464,\"pages\":8}\n```\n\n- **Tracker**: 350 open \u00b7 39 review \u00b7 8 blocked \u00b7 64 closed\n- **Files**: 25 VFS images \u00b7 134 docs \u00b7 8 repo refs\n- **Live**: refreshed 2026-12-21T06:09:47Z",
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "Canonical project mycelium",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "vfs-images": {
+   "spec": {
+    "schema_version": 2,
+    "id": "vfs-images",
+    "kind": "status_list",
+    "title": "VFS images",
+    "nodes": [
+     {
+      "label": "25 images",
+      "state": "good",
+      "detail": "10.8 MB \u00b7 project VFS images"
+     },
+     {
+      "label": "tv-dpad-right-focus.png",
+      "state": "good",
+      "detail": "374.1 KB \u00b7 firetv-hysteresis-tv-deploy- \u00b7 Dec 18 10:21"
+     },
+     {
+      "label": "tv-hysteresis-overview.png",
+      "state": "good",
+      "detail": "373.8 KB \u00b7 firetv-hysteresis-tv-deploy- \u00b7 Dec 18 10:21"
+     },
+     {
+      "label": "emulator-project-overview.png",
+      "state": "good",
+      "detail": "393.1 KB \u00b7 firetv-hysteresis-tv-1218 \u00b7 Dec 17 21:01"
+     },
+     {
+      "label": "emulator-project-activity.png",
+      "state": "good",
+      "detail": "336.1 KB \u00b7 firetv-hysteresis-tv-1218 \u00b7 Dec 17 21:01"
+     }
+    ],
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "Real project VFS image artifacts",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "vfs-files": {
+   "spec": {
+    "schema_version": 2,
+    "id": "vfs-files",
+    "kind": "status_list",
+    "title": "VFS files",
+    "nodes": [
+     {
+      "label": "170 files",
+      "state": "good",
+      "detail": "134 docs \u00b7 274.5 MB indexed"
+     },
+     {
+      "label": "tests.txt",
+      "state": "good",
+      "detail": "15.1 KB \u00b7 plain \u00b7 Dec 17 21:01"
+     },
+     {
+      "label": "emulator-page-1.json",
+      "state": "good",
+      "detail": "14.3 KB \u00b7 json \u00b7 Dec 17 21:01"
+     },
+     {
+      "label": "emulator-logcat.txt",
+      "state": "good",
+      "detail": "0.5 KB \u00b7 plain \u00b7 Dec 17 21:01"
+     },
+     {
+      "label": "emulator-inventory.txt",
+      "state": "good",
+      "detail": "0.2 KB \u00b7 plain \u00b7 Dec 17 21:01"
+     },
+     {
+      "label": "emulator-inspect-after.json",
+      "state": "good",
+      "detail": "14.3 KB \u00b7 json \u00b7 Dec 17 21:01"
+     }
+    ],
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "Real project VFS file artifacts",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "repositories": {
+   "spec": {
+    "schema_version": 2,
+    "id": "repositories",
+    "kind": "status_list",
+    "title": "Repositories",
+    "nodes": [
+     {
+      "label": "mycelium-linux/loam",
+      "state": "good",
+      "detail": "193 issue refs \u00b7 canonical repo link"
+     },
+     {
+      "label": "mycelium-linux/mycelium",
+      "state": "good",
+      "detail": "164 issue refs \u00b7 canonical repo link"
+     },
+     {
+      "label": "mycelium-linux/fungos-vfs",
+      "state": "good",
+      "detail": "118 issue refs \u00b7 canonical repo link"
+     },
+     {
+      "label": "mycelium-linux/canvas",
+      "state": "good",
+      "detail": "98 issue refs \u00b7 canonical repo link"
+     },
+     {
+      "label": "mycelium-linux/records",
+      "state": "good",
+      "detail": "37 issue refs \u00b7 canonical repo link"
+     },
+     {
+      "label": "ajmwagar/theseus",
+      "state": "good",
+      "detail": "29 issue refs \u00b7 canonical repo link"
+     }
+    ],
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "Repository references from project issue evidence",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "recent-docs": {
+   "spec": {
+    "schema_version": 2,
+    "id": "recent-docs",
+    "kind": "status_list",
+    "title": "Recent docs / receipts",
+    "nodes": [
+     {
+      "label": "tests.txt",
+      "state": "good",
+      "detail": "Dec 17 21:01 \u00b7 15.1 KB \u00b7 firetv-hysteresis-tv-1"
+     },
+     {
+      "label": "emulator-page-1.json",
+      "state": "good",
+      "detail": "Dec 17 21:01 \u00b7 14.3 KB \u00b7 firetv-hysteresis-tv-1"
+     },
+     {
+      "label": "emulator-logcat.txt",
+      "state": "good",
+      "detail": "Dec 17 21:01 \u00b7 0.5 KB \u00b7 firetv-hysteresis-tv-1"
+     },
+     {
+      "label": "emulator-inventory.txt",
+      "state": "good",
+      "detail": "Dec 17 21:01 \u00b7 0.2 KB \u00b7 firetv-hysteresis-tv-1"
+     },
+     {
+      "label": "emulator-inspect-after.json",
+      "state": "good",
+      "detail": "Dec 17 21:01 \u00b7 14.3 KB \u00b7 firetv-hysteresis-tv-1"
+     }
+    ],
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "Recent project VFS documents and receipts",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "activity-line": {
+   "spec": {
+    "schema": "soil.mu.plot.v1",
+    "id": "activity-line",
+    "kind": "line",
+    "title": "Marbles activity",
+    "x-label": "day",
+    "y-label": "issues",
+    "legend": true,
+    "series": [
+     {
+      "name": "created",
+      "color": "#2f6fed",
+      "points": [
+       {
+        "x": 0,
+        "y": 121,
+        "label": "12-07"
+       },
+       {
+        "x": 1,
+        "y": 89,
+        "label": "12-08"
+       },
+       {
+        "x": 2,
+        "y": 4,
+        "label": "12-09"
+       },
+       {
+        "x": 3,
+        "y": 0,
+        "label": "12-10"
+       },
+       {
+        "x": 4,
+        "y": 24,
+        "label": "12-11"
+       },
+       {
+        "x": 5,
+        "y": 7,
+        "label": "12-12"
+       },
+       {
+        "x": 6,
+        "y": 0,
+        "label": "12-13"
+       },
+       {
+        "x": 7,
+        "y": 9,
+        "label": "12-14"
+       },
+       {
+        "x": 8,
+        "y": 0,
+        "label": "12-15"
+       },
+       {
+        "x": 9,
+        "y": 1,
+        "label": "12-16"
+       },
+       {
+        "x": 10,
+        "y": 6,
+        "label": "12-17"
+       },
+       {
+        "x": 11,
+        "y": 3,
+        "label": "12-18"
+       },
+       {
+        "x": 12,
+        "y": 0,
+        "label": "12-19"
+       },
+       {
+        "x": 13,
+        "y": 11,
+        "label": "12-20"
+       }
+      ]
+     },
+     {
+      "name": "closed",
+      "color": "#059669",
+      "points": [
+       {
+        "x": 0,
+        "y": 6,
+        "label": "12-07"
+       },
+       {
+        "x": 1,
+        "y": 13,
+        "label": "12-08"
+       },
+       {
+        "x": 2,
+        "y": 1,
+        "label": "12-09"
+       },
+       {
+        "x": 3,
+        "y": 0,
+        "label": "12-10"
+       },
+       {
+        "x": 4,
+        "y": 1,
+        "label": "12-11"
+       },
+       {
+        "x": 5,
+        "y": 1,
+        "label": "12-12"
+       },
+       {
+        "x": 6,
+        "y": 0,
+        "label": "12-13"
+       },
+       {
+        "x": 7,
+        "y": 2,
+        "label": "12-14"
+       },
+       {
+        "x": 8,
+        "y": 0,
+        "label": "12-15"
+       },
+       {
+        "x": 9,
+        "y": 0,
+        "label": "12-16"
+       },
+       {
+        "x": 10,
+        "y": 0,
+        "label": "12-17"
+       },
+       {
+        "x": 11,
+        "y": 1,
+        "label": "12-18"
+       },
+       {
+        "x": 12,
+        "y": 0,
+        "label": "12-19"
+       },
+       {
+        "x": 13,
+        "y": 0,
+        "label": "12-20"
+       }
+      ]
+     }
+    ],
+    "table": [
+     {
+      "id": "created:12-07",
+      "label": "12-07",
+      "series": "created",
+      "x": 0,
+      "y": 121
+     },
+     {
+      "id": "created:12-08",
+      "label": "12-08",
+      "series": "created",
+      "x": 1,
+      "y": 89
+     },
+     {
+      "id": "created:12-09",
+      "label": "12-09",
+      "series": "created",
+      "x": 2,
+      "y": 4
+     },
+     {
+      "id": "created:12-10",
+      "label": "12-10",
+      "series": "created",
+      "x": 3,
+      "y": 0
+     },
+     {
+      "id": "created:12-11",
+      "label": "12-11",
+      "series": "created",
+      "x": 4,
+      "y": 24
+     },
+     {
+      "id": "created:12-12",
+      "label": "12-12",
+      "series": "created",
+      "x": 5,
+      "y": 7
+     },
+     {
+      "id": "created:12-13",
+      "label": "12-13",
+      "series": "created",
+      "x": 6,
+      "y": 0
+     },
+     {
+      "id": "created:12-14",
+      "label": "12-14",
+      "series": "created",
+      "x": 7,
+      "y": 9
+     },
+     {
+      "id": "created:12-15",
+      "label": "12-15",
+      "series": "created",
+      "x": 8,
+      "y": 0
+     },
+     {
+      "id": "created:12-16",
+      "label": "12-16",
+      "series": "created",
+      "x": 9,
+      "y": 1
+     },
+     {
+      "id": "created:12-17",
+      "label": "12-17",
+      "series": "created",
+      "x": 10,
+      "y": 6
+     },
+     {
+      "id": "created:12-18",
+      "label": "12-18",
+      "series": "created",
+      "x": 11,
+      "y": 3
+     },
+     {
+      "id": "created:12-19",
+      "label": "12-19",
+      "series": "created",
+      "x": 12,
+      "y": 0
+     },
+     {
+      "id": "created:12-20",
+      "label": "12-20",
+      "series": "created",
+      "x": 13,
+      "y": 11
+     }
+    ],
+    "source": "marbles.issue@1 \u00b7 fpl/avery/marbles \u00b7 project mycelium \u00b7 14-day created/closed ending 2026-12-20 \u00b7 read 2026-12-21T06:09:47Z",
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "14-day created/closed counts from canonical issue timestamps",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "throughput": {
+   "spec": {
+    "schema_version": 2,
+    "id": "throughput",
+    "kind": "time_series",
+    "title": "Daily created / closed",
+    "unit": "issues",
+    "series": [
+     {
+      "label": "created",
+      "points": [
+       {
+        "x": 0,
+        "y": 121
+       },
+       {
+        "x": 1,
+        "y": 89
+       },
+       {
+        "x": 2,
+        "y": 4
+       },
+       {
+        "x": 3,
+        "y": 0
+       },
+       {
+        "x": 4,
+        "y": 24
+       },
+       {
+        "x": 5,
+        "y": 7
+       },
+       {
+        "x": 6,
+        "y": 0
+       },
+       {
+        "x": 7,
+        "y": 9
+       },
+       {
+        "x": 8,
+        "y": 0
+       },
+       {
+        "x": 9,
+        "y": 1
+       },
+       {
+        "x": 10,
+        "y": 6
+       },
+       {
+        "x": 11,
+        "y": 3
+       },
+       {
+        "x": 12,
+        "y": 0
+       },
+       {
+        "x": 13,
+        "y": 11
+       }
+      ]
+     },
+     {
+      "label": "closed",
+      "points": [
+       {
+        "x": 0,
+        "y": 6
+       },
+       {
+        "x": 1,
+        "y": 13
+       },
+       {
+        "x": 2,
+        "y": 1
+       },
+       {
+        "x": 3,
+        "y": 0
+       },
+       {
+        "x": 4,
+        "y": 1
+       },
+       {
+        "x": 5,
+        "y": 1
+       },
+       {
+        "x": 6,
+        "y": 0
+       },
+       {
+        "x": 7,
+        "y": 2
+       },
+       {
+        "x": 8,
+        "y": 0
+       },
+       {
+        "x": 9,
+        "y": 0
+       },
+       {
+        "x": 10,
+        "y": 0
+       },
+       {
+        "x": 11,
+        "y": 1
+       },
+       {
+        "x": 12,
+        "y": 0
+       },
+       {
+        "x": 13,
+        "y": 0
+       }
+      ]
+     }
+    ],
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "14-day issue throughput ending 2026-12-20",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "function-flow": {
+   "spec": {
+    "schema": "soil.mu.plot.v1",
+    "id": "function-flow",
+    "kind": "line",
+    "title": "Cumulative issue flow",
+    "x-label": "day",
+    "y-label": "issues",
+    "legend": true,
+    "series": [
+     {
+      "name": "cumulative created",
+      "color": "#7aa7ff",
+      "points": [
+       {
+        "x": 0,
+        "y": 121,
+        "label": "12-07"
+       },
+       {
+        "x": 1,
+        "y": 210,
+        "label": "12-08"
+       },
+       {
+        "x": 2,
+        "y": 214,
+        "label": "12-09"
+       },
+       {
+        "x": 3,
+        "y": 214,
+        "label": "12-10"
+       },
+       {
+        "x": 4,
+        "y": 238,
+        "label": "12-11"
+       },
+       {
+        "x": 5,
+        "y": 245,
+        "label": "12-12"
+       },
+       {
+        "x": 6,
+        "y": 245,
+        "label": "12-13"
+       },
+       {
+        "x": 7,
+        "y": 254,
+        "label": "12-14"
+       },
+       {
+        "x": 8,
+        "y": 254,
+        "label": "12-15"
+       },
+       {
+        "x": 9,
+        "y": 255,
+        "label": "12-16"
+       },
+       {
+        "x": 10,
+        "y": 261,
+        "label": "12-17"
+       },
+       {
+        "x": 11,
+        "y": 264,
+        "label": "12-18"
+       },
+       {
+        "x": 12,
+        "y": 264,
+        "label": "12-19"
+       },
+       {
+        "x": 13,
+        "y": 275,
+        "label": "12-20"
+       }
+      ]
+     },
+     {
+      "name": "cumulative closed",
+      "color": "#5ce1c2",
+      "points": [
+       {
+        "x": 0,
+        "y": 6,
+        "label": "12-07"
+       },
+       {
+        "x": 1,
+        "y": 19,
+        "label": "12-08"
+       },
+       {
+        "x": 2,
+        "y": 20,
+        "label": "12-09"
+       },
+       {
+        "x": 3,
+        "y": 20,
+        "label": "12-10"
+       },
+       {
+        "x": 4,
+        "y": 21,
+        "label": "12-11"
+       },
+       {
+        "x": 5,
+        "y": 22,
+        "label": "12-12"
+       },
+       {
+        "x": 6,
+        "y": 22,
+        "label": "12-13"
+       },
+       {
+        "x": 7,
+        "y": 24,
+        "label": "12-14"
+       },
+       {
+        "x": 8,
+        "y": 24,
+        "label": "12-15"
+       },
+       {
+        "x": 9,
+        "y": 24,
+        "label": "12-16"
+       },
+       {
+        "x": 10,
+        "y": 24,
+        "label": "12-17"
+       },
+       {
+        "x": 11,
+        "y": 25,
+        "label": "12-18"
+       },
+       {
+        "x": 12,
+        "y": 25,
+        "label": "12-19"
+       },
+       {
+        "x": 13,
+        "y": 25,
+        "label": "12-20"
+       }
+      ]
+     }
+    ],
+    "table": [
+     {
+      "id": "cum:12-07",
+      "label": "12-07",
+      "series": "created",
+      "x": 0,
+      "y": 121
+     },
+     {
+      "id": "cum:12-08",
+      "label": "12-08",
+      "series": "created",
+      "x": 1,
+      "y": 210
+     },
+     {
+      "id": "cum:12-09",
+      "label": "12-09",
+      "series": "created",
+      "x": 2,
+      "y": 214
+     },
+     {
+      "id": "cum:12-10",
+      "label": "12-10",
+      "series": "created",
+      "x": 3,
+      "y": 214
+     },
+     {
+      "id": "cum:12-11",
+      "label": "12-11",
+      "series": "created",
+      "x": 4,
+      "y": 238
+     },
+     {
+      "id": "cum:12-12",
+      "label": "12-12",
+      "series": "created",
+      "x": 5,
+      "y": 245
+     },
+     {
+      "id": "cum:12-13",
+      "label": "12-13",
+      "series": "created",
+      "x": 6,
+      "y": 245
+     },
+     {
+      "id": "cum:12-14",
+      "label": "12-14",
+      "series": "created",
+      "x": 7,
+      "y": 254
+     },
+     {
+      "id": "cum:12-15",
+      "label": "12-15",
+      "series": "created",
+      "x": 8,
+      "y": 254
+     },
+     {
+      "id": "cum:12-16",
+      "label": "12-16",
+      "series": "created",
+      "x": 9,
+      "y": 255
+     },
+     {
+      "id": "cum:12-17",
+      "label": "12-17",
+      "series": "created",
+      "x": 10,
+      "y": 261
+     },
+     {
+      "id": "cum:12-18",
+      "label": "12-18",
+      "series": "created",
+      "x": 11,
+      "y": 264
+     },
+     {
+      "id": "cum:12-19",
+      "label": "12-19",
+      "series": "created",
+      "x": 12,
+      "y": 264
+     },
+     {
+      "id": "cum:12-20",
+      "label": "12-20",
+      "series": "created",
+      "x": 13,
+      "y": 275
+     }
+    ],
+    "source": "marbles.issue@1 \u00b7 fpl/avery/marbles \u00b7 project mycelium \u00b7 derived cumulative function of real daily created/closed \u00b7 read 2026-12-21T06:09:47Z",
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "Real cumulative flow function over 14 days",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "created-closed-scatter": {
+   "spec": {
+    "schema": "soil.mu.plot.v1",
+    "id": "created-closed-scatter",
+    "kind": "scatter",
+    "title": "Created vs closed",
+    "x-label": "created",
+    "y-label": "closed",
+    "legend": true,
+    "series": [
+     {
+      "name": "days",
+      "color": "#5ce1c2",
+      "points": [
+       {
+        "x": 121,
+        "y": 6,
+        "label": "12-07"
+       },
+       {
+        "x": 89,
+        "y": 13,
+        "label": "12-08"
+       },
+       {
+        "x": 4,
+        "y": 1,
+        "label": "12-09"
+       },
+       {
+        "x": 0,
+        "y": 0,
+        "label": "12-10"
+       },
+       {
+        "x": 24,
+        "y": 1,
+        "label": "12-11"
+       },
+       {
+        "x": 7,
+        "y": 1,
+        "label": "12-12"
+       },
+       {
+        "x": 0,
+        "y": 0,
+        "label": "12-13"
+       },
+       {
+        "x": 9,
+        "y": 2,
+        "label": "12-14"
+       },
+       {
+        "x": 0,
+        "y": 0,
+        "label": "12-15"
+       },
+       {
+        "x": 1,
+        "y": 0,
+        "label": "12-16"
+       },
+       {
+        "x": 6,
+        "y": 0,
+        "label": "12-17"
+       },
+       {
+        "x": 3,
+        "y": 1,
+        "label": "12-18"
+       },
+       {
+        "x": 0,
+        "y": 0,
+        "label": "12-19"
+       },
+       {
+        "x": 11,
+        "y": 0,
+        "label": "12-20"
+       }
+      ]
+     }
+    ],
+    "table": [
+     {
+      "id": "pair-12-07",
+      "label": "12-07",
+      "series": "days",
+      "x": 121,
+      "y": 6
+     },
+     {
+      "id": "pair-12-08",
+      "label": "12-08",
+      "series": "days",
+      "x": 89,
+      "y": 13
+     },
+     {
+      "id": "pair-12-09",
+      "label": "12-09",
+      "series": "days",
+      "x": 4,
+      "y": 1
+     },
+     {
+      "id": "pair-12-10",
+      "label": "12-10",
+      "series": "days",
+      "x": 0,
+      "y": 0
+     },
+     {
+      "id": "pair-12-11",
+      "label": "12-11",
+      "series": "days",
+      "x": 24,
+      "y": 1
+     },
+     {
+      "id": "pair-12-12",
+      "label": "12-12",
+      "series": "days",
+      "x": 7,
+      "y": 1
+     },
+     {
+      "id": "pair-12-13",
+      "label": "12-13",
+      "series": "days",
+      "x": 0,
+      "y": 0
+     },
+     {
+      "id": "pair-12-14",
+      "label": "12-14",
+      "series": "days",
+      "x": 9,
+      "y": 2
+     },
+     {
+      "id": "pair-12-15",
+      "label": "12-15",
+      "series": "days",
+      "x": 0,
+      "y": 0
+     },
+     {
+      "id": "pair-12-16",
+      "label": "12-16",
+      "series": "days",
+      "x": 1,
+      "y": 0
+     },
+     {
+      "id": "pair-12-17",
+      "label": "12-17",
+      "series": "days",
+      "x": 6,
+      "y": 0
+     },
+     {
+      "id": "pair-12-18",
+      "label": "12-18",
+      "series": "days",
+      "x": 3,
+      "y": 1
+     },
+     {
+      "id": "pair-12-19",
+      "label": "12-19",
+      "series": "days",
+      "x": 0,
+      "y": 0
+     },
+     {
+      "id": "pair-12-20",
+      "label": "12-20",
+      "series": "days",
+      "x": 11,
+      "y": 0
+     }
+    ],
+    "source": "marbles.issue@1 \u00b7 fpl/avery/marbles \u00b7 project mycelium \u00b7 daily created/closed \u00b7 read 2026-12-21T06:09:47Z",
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "Real daily created vs closed issue counts",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "kpi-board": {
+   "spec": {
+    "schema_version": 2,
+    "id": "kpi-board",
+    "kind": "metric_board",
+    "title": "Project KPIs",
+    "style": "radial",
+    "unit": "%",
+    "metrics": [
+     {
+      "label": "Closed share",
+      "value": 13.8,
+      "max": 100.0,
+      "target": 75.0,
+      "state": "warning"
+     },
+     {
+      "label": "Open share",
+      "value": 75.4,
+      "max": 100.0,
+      "target": 80.0,
+      "state": "good"
+     },
+     {
+      "label": "Review share",
+      "value": 8.4,
+      "max": 100.0,
+      "target": 12.0,
+      "state": "good"
+     },
+     {
+      "label": "Blocked share",
+      "value": 1.7,
+      "max": 100.0,
+      "target": 5.0,
+      "state": "good"
+     },
+     {
+      "label": "Active share",
+      "value": 0.2,
+      "max": 100.0,
+      "target": 20.0,
+      "state": "good"
+     },
+     {
+      "label": "Deferred share",
+      "value": 0.4,
+      "max": 100.0,
+      "target": 10.0,
+      "state": "good"
+     }
+    ],
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "464 canonical project issues \u00b7 350 open / 39 review / 8 blocked / 1 active / 2 deferred / 64 closed",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "directors": {
+   "spec": {
+    "schema_version": 2,
+    "id": "directors",
+    "kind": "status_list",
+    "title": "Directors",
+    "nodes": [
+     {
+      "label": "Mycelium Infra",
+      "state": "warning",
+      "detail": "accepted/bounded-stop \u00b7 Studio \u00b7 last progress Dec 20 22:10 PT \u00b7 queue 8 \u00b7 worker timeout without typed completion"
+     },
+     {
+      "label": "Mycelium",
+      "state": "good",
+      "detail": "worker/dispatched \u00b7 Agora One \u00b7 last progress Dec 20 22:10 PT \u00b7 queue 47"
+     }
+    ],
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "2 director sprints \u00b7 refreshed 2026-12-21T06:09:47Z",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "workers": {
+   "spec": {
+    "schema_version": 2,
+    "id": "workers",
+    "kind": "status_list",
+    "title": "Directors & workers \u00b7 14 running",
+    "nodes": [
+     {
+      "label": "Theseus transcripts in VFS and searchable: verify and close gaps",
+      "state": "good",
+      "detail": "running \u00b7 Agora One \u00b7 Dec 20 22:09 PT \u00b7 mycelium-program \u00b7 task mcp-207a4a3564f094f6"
+     },
+     {
+      "label": "directors_edit: Soil live-image edit that creates a git change",
+      "state": "good",
+      "detail": "running \u00b7 device not recorded \u00b7 Dec 20 20:03 PT \u00b7 mycelium-program \u00b7 task mcp-19bc402c92a7134b"
+     },
+     {
+      "label": "OpenRC adapter for iroh-tun activation and tun lifecycle",
+      "state": "warning",
+      "detail": "escalated \u00b7 Studio \u00b7 Dec 18 22:26 PT \u00b7 mycelium-infra \u00b7 task mycelium-hr9y"
+     },
+     {
+      "label": "Alpine OpenRC enrollment-before-tunnel and default iroh-tun contract",
+      "state": "warning",
+      "detail": "escalated \u00b7 Studio \u00b7 Dec 18 22:26 PT \u00b7 mycelium-infra \u00b7 task mycelium-3rba"
+     },
+     {
+      "label": "Alpine OpenRC enrollment-before-tunnel and default iroh-tun contract",
+      "state": "warning",
+      "detail": "escalated \u00b7 Studio \u00b7 Dec 18 22:26 PT \u00b7 mycelium-infra \u00b7 task mycelium-3rba"
+     },
+     {
+      "label": "Fixture: scoped Soil rule via native Director context-fix canary 5",
+      "state": "warning",
+      "detail": "escalated \u00b7 Studio \u00b7 Dec 18 22:26 PT \u00b7 mycelium-infra \u00b7 task fpl-p6mx"
+     },
+     {
+      "label": "Verk Social-1 engineering blog post",
+      "state": "warning",
+      "detail": "escalated \u00b7 device not recorded \u00b7 Dec 18 22:26 PT \u00b7 verk-social-1 \u00b7 task verk-8itj"
+     },
+     {
+      "label": "Boat and Shroud first-boot enrollment adapters (no baked credentials)",
+      "state": "warning",
+      "detail": "escalated \u00b7 Studio \u00b7 Dec 18 22:26 PT \u00b7 mycelium-infra \u00b7 task mycelium-pimm \u00b7 <\uff5cDSML\uff5c calls> <\uff5cDSML\uff5c invoke name"
+     },
+     {
+      "label": "WIT drift: select authoritative Soil/Loam contracts and plan exact migrations",
+      "state": "warning",
+      "detail": "escalated \u00b7 device not recorded \u00b7 Dec 18 22:26 PT \u00b7 nz-gtm-2 \u00b7 task wit-drift-reconcile-20261206"
+     },
+     {
+      "label": "Elastic concurrency proof B: isolated worker receipt",
+      "state": "warning",
+      "detail": "escalated \u00b7 device not recorded \u00b7 Dec 18 22:14 PT \u00b7 mycelium-program \u00b7 task mycelium-program-hs3e"
+     },
+     {
+      "label": "Program graph maintenance: epic children, references, deps and ready queue",
+      "state": "warning",
+      "detail": "escalated \u00b7 device not recorded \u00b7 Dec 18 22:14 PT \u00b7 mycelium-program \u00b7 task mycelium-program-9xp5"
+     },
+     {
+      "label": "Program graph maintenance: epic children, references, deps and ready queue",
+      "state": "warning",
+      "detail": "escalated \u00b7 device not recorded \u00b7 Dec 18 22:14 PT \u00b7 mycelium-program \u00b7 task mycelium-program-9xp5"
+     },
+     {
+      "label": "Elastic concurrency proof B: isolated worker receipt",
+      "state": "warning",
+      "detail": "escalated \u00b7 device not recorded \u00b7 Dec 18 22:14 PT \u00b7 mycelium-program \u00b7 task mycelium-program-hs3e"
+     },
+     {
+      "label": "Elastic concurrency proof B: isolated worker receipt",
+      "state": "warning",
+      "detail": "escalated \u00b7 device not recorded \u00b7 Dec 18 22:13 PT \u00b7 mycelium-program \u00b7 task mycelium-program-hs3e"
+     },
+     {
+      "label": "Elastic concurrency proof A: isolated worker receipt",
+      "state": "warning",
+      "detail": "escalated \u00b7 device not recorded \u00b7 Dec 18 22:13 PT \u00b7 mycelium-program \u00b7 task mycelium-program-4scn"
+     },
+     {
+      "label": "Elastic concurrency proof B: isolated worker receipt",
+      "state": "warning",
+      "detail": "escalated \u00b7 device not recorded \u00b7 Dec 18 22:13 PT \u00b7 mycelium-program \u00b7 task mycelium-program-hs3e"
+     },
+     {
+      "label": "Elastic concurrency proof A: isolated worker receipt",
+      "state": "warning",
+      "detail": "escalated \u00b7 device not recorded \u00b7 Dec 18 22:13 PT \u00b7 mycelium-program \u00b7 task mycelium-program-4scn"
+     },
+     {
+      "label": "Program graph maintenance: epic children, references, deps and ready queue",
+      "state": "warning",
+      "detail": "escalated \u00b7 device not recorded \u00b7 Dec 18 22:13 PT \u00b7 mycelium-program \u00b7 task mycelium-program-9xp5"
+     }
+    ],
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "18 readable worker rows of 790 observed agents \u00b7 refreshed 2026-12-21T06:09:47Z",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "agent-transcript": {
+   "spec": {
+    "schema_version": 2,
+    "id": "agent-transcript",
+    "kind": "rich_card",
+    "title": "Agent transcript \u00b7 Boat and Shroud first-boot enrollment adapte",
+    "format": "markdown",
+    "body": "# Boat and Shroud first-boot enrollment adapters (no baked credentials)\n\n**Agent** `director-worker-mycelium-infra-1-t1796x6044x34653`\n**Status** escalated \u00b7 **Device** Studio \u00b7 **Director** mycelium-infra \u00b7 **Task** `mycelium-pimm`\n**Last progress** Dec 18 22:26 PT\n\n## Transcript tail\n- **Dec 06 16:50 \u00b7 code / running** \u2014 <\uff5cDSML\uff5c calls> <\uff5cDSML\uff5c invoke name=\"codemode/exec\" string=\"true\">echo '--- pwd/home ---'; pwd; ls /home 2>/dev/null; ls ~ 2>/dev/null | head -30; echo '--- find boat.rs ---'; find / -name 'boat.rs' -path '*edgerunner*\u2026",
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "Theseus records \u00b7 theseus.turn.v1/conversation director-worker-mycelium-infra-1-t1796x6044x34653 \u00b7 read 2026-12-21T06:10:23Z",
+     "detail": "bounded tail 1 turns for director-worker-mycelium-infra-1-t1796x6044x34653",
+     "observed_at": "2026-12-21T06:10:23Z"
+    }
+   }
+  },
+  "mru-list": {
+   "spec": {
+    "schema_version": 2,
+    "id": "mru-list",
+    "kind": "status_list",
+    "title": "MRU \u00b7 freshest agent artifacts",
+    "nodes": [
+     {
+      "label": "Jarvis presence / room awareness (sequenced later)",
+      "state": "neutral",
+      "detail": "widget \u00b7 mycelium \u00b7 jarvis-presence-room-1220 \u00b7 Dec 20 19:04 PT"
+     },
+     {
+      "label": "Briefing reboot on Canvas (HELD until agentic work lan",
+      "state": "neutral",
+      "detail": "widget \u00b7 mycelium \u00b7 briefing-reboot-1220 \u00b7 Dec 20 19:04 PT"
+     },
+     {
+      "label": "Theseus transcripts in VFS and searchable: verify and ",
+      "state": "good",
+      "detail": "transcript \u00b7 Mycelium Program \u00b7 running \u00b7 Dec 20 22:09 PT"
+     },
+     {
+      "label": "directors_edit: Soil live-image edit that creates a gi",
+      "state": "good",
+      "detail": "transcript \u00b7 Mycelium Program \u00b7 running \u00b7 Dec 20 20:03 PT"
+     },
+     {
+      "label": "tv-dpad-right-focus.png",
+      "state": "good",
+      "detail": "image \u00b7 VFS \u00b7 374.1 KB \u00b7 Dec 18 10:21"
+     },
+     {
+      "label": "tv-hysteresis-overview.png",
+      "state": "good",
+      "detail": "image \u00b7 VFS \u00b7 373.8 KB \u00b7 Dec 18 10:21"
+     },
+     {
+      "label": "tests.txt",
+      "state": "good",
+      "detail": "file \u00b7 VFS \u00b7 15.1 KB \u00b7 Dec 17 21:01"
+     }
+    ],
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "7 freshest widgets, transcripts, files, diagrams",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "agent-diagram": {
+   "spec": {
+    "schema_version": 2,
+    "id": "agent-diagram",
+    "kind": "network_topology",
+    "title": "Agent diagram \u00b7 live widget",
+    "conflicts": 0,
+    "segments": [
+     {
+      "id": "live",
+      "kind": "lan",
+      "label": "Live agent workspace",
+      "site": "fleet"
+     }
+    ],
+    "nodes": [
+     {
+      "id": "director",
+      "label": "Mycelium Infra",
+      "kind": "host",
+      "segments": [
+       "live"
+      ],
+      "sites": [
+       "fleet"
+      ],
+      "state": "warning",
+      "detail": "accepted/bounded-stop"
+     },
+     {
+      "id": "worker",
+      "label": "Theseus transcripts ",
+      "kind": "device",
+      "segments": [
+       "live"
+      ],
+      "sites": [
+       "fleet"
+      ],
+      "state": "good",
+      "detail": "running"
+     },
+     {
+      "id": "task",
+      "label": "Jarvis presence / ro",
+      "kind": "host",
+      "segments": [
+       "live"
+      ],
+      "sites": [
+       "fleet"
+      ],
+      "state": "good",
+      "detail": "open"
+     },
+     {
+      "id": "artifact",
+      "label": "tv-dpad-right-focus.",
+      "kind": "host",
+      "segments": [
+       "live"
+      ],
+      "sites": [
+       "mycelium"
+      ],
+      "state": "good",
+      "detail": "latest project artifact"
+     },
+     {
+      "id": "project",
+      "label": "Mycelium",
+      "kind": "gateway",
+      "segments": [
+       "live"
+      ],
+      "sites": [
+       "mycelium"
+      ],
+      "state": "good",
+      "detail": "canonical project"
+     }
+    ],
+    "links": [
+     {
+      "from": "director",
+      "to": "worker",
+      "kind": "access",
+      "label": "dispatch",
+      "state": "good"
+     },
+     {
+      "from": "worker",
+      "to": "task",
+      "kind": "uplink",
+      "label": "work",
+      "state": "good"
+     },
+     {
+      "from": "task",
+      "to": "artifact",
+      "kind": "trunk",
+      "label": "output",
+      "state": "good"
+     },
+     {
+      "from": "artifact",
+      "to": "project",
+      "kind": "access",
+      "label": "MRU",
+      "state": "good"
+     },
+     {
+      "from": "director",
+      "to": "project",
+      "kind": "trunk",
+      "label": "canonical",
+      "state": "good"
+     }
+    ],
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "Typed Mu diagram from live director/worker/task/artifact records",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "watch-note": {
+   "spec": {
+    "schema_version": 2,
+    "id": "watch-note",
+    "kind": "rich_card",
+    "title": "Watching \u00b7 MRU + streaming",
+    "format": "markdown",
+    "body": "# Watching Mycelium\n\nMRU shows the freshest agent-generated **widgets, diagrams, transcripts and files** for this project, updated within one refresh.\n\n- **Diagram**: typed Mu network topology spec from live director/worker/task/artifact records.\n- **Transcript**: bounded markdown tail delivered as typed Mu deltas (Streamdown-compatible streaming semantics; no React bundle shipped for armv7 WebView memory).\n- **Pele**: Mermaid/Pele wasm spore not enabled on FireTV armv7; diagram falls back to the canonical Mu SVG topology renderer.\n\nSources: Theseus records + VFS + Marbles \u00b7 read 2026-12-21T06:09:47Z",
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "MRU Watching and streaming contract",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "deploy-timeline": {
+   "spec": {
+    "schema_version": 2,
+    "id": "deploy-timeline",
+    "kind": "span_timeline",
+    "title": "Delivery commits",
+    "style": "gantt",
+    "unit": "epoch s",
+    "spans": [
+     {
+      "id": "commit-839cc77",
+      "label": "839cc77 \u00b7 canvas: pull desktop backgrounds from VFS, c",
+      "start": 1797822549.0,
+      "end": 1797822609.0,
+      "lane": "delivery",
+      "state": "good",
+      "detail": "canvas: pull desktop backgrounds from VFS, canonical brand in vfs://fpl/brand"
+     },
+     {
+      "id": "commit-867159c",
+      "label": "867159c \u00b7 canvas: point Puget background at puget-mixi",
+      "start": 1797822609.0,
+      "end": 1797823380.0,
+      "lane": "delivery",
+      "state": "good",
+      "detail": "canvas: point Puget background at puget-mixing-desk.png in VFS"
+     },
+     {
+      "id": "commit-97b514a",
+      "label": "97b514a \u00b7 canvas: serve VFS desktop backgrounds at /vf",
+      "start": 1797823380.0,
+      "end": 1797828086.0,
+      "lane": "delivery",
+      "state": "good",
+      "detail": "canvas: serve VFS desktop backgrounds at /vfs/fpl/canvas/backgrounds on hysteresis"
+     },
+     {
+      "id": "commit-b260e6c",
+      "label": "b260e6c \u00b7 canvas: polish dock, launcher and shared chr",
+      "start": 1797828086.0,
+      "end": 1797829723.0,
+      "lane": "delivery",
+      "state": "good",
+      "detail": "canvas: polish dock, launcher and shared chrome"
+     },
+     {
+      "id": "commit-67c2102",
+      "label": "67c2102 \u00b7 canvas: widen dock captions and recover over",
+      "start": 1797829723.0,
+      "end": 1797829783.0,
+      "lane": "delivery",
+      "state": "good",
+      "detail": "canvas: widen dock captions and recover overfull catalog pages"
+     },
+     {
+      "id": "commit-1de6949",
+      "label": "1de6949 \u00b7 canvas: FireTV apps launcher, HOME launcher ",
+      "start": 1797829723.0,
+      "end": 1797833237.0,
+      "lane": "delivery",
+      "state": "good",
+      "detail": "canvas: FireTV apps launcher, HOME launcher role, MRU Watching page and live transition polish"
+     }
+    ],
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "Actual branch commit timestamps from git log",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "recent-events": {
+   "spec": {
+    "schema_version": 2,
+    "id": "recent-events",
+    "kind": "event_log",
+    "title": "Delivery events",
+    "query": null,
+    "paused": false,
+    "follow": false,
+    "entries": [
+     {
+      "timestamp": "Dec 20 22:10 PT",
+      "message": "Director \u00b7 Mycelium Infra \u00b7 accepted/bounded-stop",
+      "level": "warning"
+     },
+     {
+      "timestamp": "Dec 20 22:10 PT",
+      "message": "Director \u00b7 Mycelium \u00b7 worker/dispatched",
+      "level": "good"
+     },
+     {
+      "timestamp": "Dec 20 22:07 PT",
+      "message": "Commit 1de6949 \u00b7 canvas: FireTV apps launcher, HOME launcher role, MRU ",
+      "level": "good"
+     },
+     {
+      "timestamp": "Dec 20 21:09 PT",
+      "message": "Commit 67c2102 \u00b7 canvas: widen dock captions and recover overfull catal",
+      "level": "good"
+     },
+     {
+      "timestamp": "Dec 20 21:08 PT",
+      "message": "Commit b260e6c \u00b7 canvas: polish dock, launcher and shared chrome",
+      "level": "good"
+     },
+     {
+      "timestamp": "Dec 20 19:04",
+      "message": "jarvis-presence-room-1220 \u00b7 Jarvis presence / room awareness (sequenced later) (open)",
+      "level": "good"
+     }
+    ],
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "Recent project issues, VFS receipts, and Theseus progress \u00b7 refreshed 2026-12-21T06:09:47Z",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "fleet-status": {
+   "spec": {
+    "schema_version": 2,
+    "id": "fleet-status",
+    "kind": "status_list",
+    "title": "Fleet status",
+    "nodes": [
+     {
+      "label": "Agora One",
+      "state": "good",
+      "detail": "active \u00b7 14.39, 10.41, 7.84 \u00b7 137G free"
+     },
+     {
+      "label": "Pris",
+      "state": "good",
+      "detail": "active \u00b7 2.35, 2.61, 15.48 \u00b7 85G free"
+     },
+     {
+      "label": "Batty",
+      "state": "good",
+      "detail": "1.31, 1.96, 5.07 \u00b7 241G free"
+     },
+     {
+      "label": "Theseus agents",
+      "state": "good",
+      "detail": "790 observed agents \u00b7 running 14 \u00b7 live records refreshed"
+     },
+     {
+      "label": "Fleet coverage",
+      "state": "neutral",
+      "detail": "3/3 hosts reachable \u00b7 TV overlay + anycast hysteresis.myc"
+     }
+    ],
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "Live host probes and Theseus agent count",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "gallery-controls": {
+   "spec": {
+    "schema_version": 2,
+    "id": "gallery-controls",
+    "kind": "rich_card",
+    "title": "Controls",
+    "format": "markdown",
+    "body": "**Project jump** \u2014 MENU opens canonical projects; one select swaps project.\n\n**Rotation** \u2014 12s dwell. Play/Pause or `canvasctl rotation pause|resume`.\n\n**Pages** \u2014 D-pad / Rewind / Fast-forward, or `canvasctl page next|prev|N`.\n\n**Files** \u2014 per-project VFS images/files/repos/receipts; Reader shows the selected real VFS document.\n\n**Agents** \u2014 live director/worker phases, device, last progress, and bounded transcript tail.\n\n**State** \u2014 top bar shows Desktop + Project; project cache prewarms for fast swaps.",
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "Presentation controls",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "coverage-supported": {
+   "spec": {
+    "schema_version": 2,
+    "id": "coverage-supported",
+    "kind": "status_list",
+    "title": "Supported",
+    "nodes": [
+     {
+      "label": "Project KPIs / scoring",
+      "state": "good",
+      "detail": "real Marbles counts \u00b7 6 filled metrics"
+     },
+     {
+      "label": "VFS images / files",
+      "state": "good",
+      "detail": "real names, sizes, timestamps per project"
+     },
+     {
+      "label": "Repositories / receipts",
+      "state": "good",
+      "detail": "issue evidence repo refs + recent docs"
+     },
+     {
+      "label": "Agents / transcript",
+      "state": "good",
+      "detail": "Theseus directors/workers + bounded tail"
+     },
+     {
+      "label": "Reader",
+      "state": "good",
+      "detail": "selected real VFS document + preserved PDF"
+     },
+     {
+      "label": "Activity / fleet",
+      "state": "good",
+      "detail": "real issue time series + live host probes"
+     }
+    ],
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "Shared web/Android Mu project scope",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "coverage-unavailable": {
+   "spec": {
+    "schema_version": 2,
+    "id": "coverage-unavailable",
+    "kind": "status_list",
+    "title": "Unavailable",
+    "nodes": [
+     {
+      "label": "Charts",
+      "state": "warning",
+      "detail": "pie, stacked, sankey, hierarchy"
+     },
+     {
+      "label": "Tables / Gantt",
+      "state": "warning",
+      "detail": "table, rate_bars, dag, neural_graph"
+     },
+     {
+      "label": "Controls / media",
+      "state": "warning",
+      "detail": "approval, command, media, telemetry, signal"
+     }
+    ],
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "Explicit unavailable types; no fake placeholders",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  },
+  "coverage-policy": {
+   "spec": {
+    "schema_version": 2,
+    "id": "coverage-policy",
+    "kind": "rich_card",
+    "title": "Data policy",
+    "format": "markdown",
+    "body": "Canonical registry: `crates/canvas-widgets`. Shared presentation across web Mu + Android.\n\n```text\nreal canonical data | explicit unavailable\n```\n\n- No synthetic sample data.\n- No duplicate project record.\n- Per-project cache keeps swaps fast.",
+    "data": {
+     "state": "ready",
+     "provenance": "live",
+     "source": "live canonical records \u00b7 read 2026-12-21T06:09:47Z",
+     "detail": "Canonical project mycelium",
+     "observed_at": "2026-12-21T06:09:47Z"
+    }
+   }
+  }
+ },
+ "preserved_reader": {
+  "title": "Reader \u00b7 firetv-expanded-20261219.md",
+  "body": "# firetv-expanded-20261219.md\n\n**docs/receipts/firetv-expanded-20261219.md** \u00b7 10.2 KB \u00b7 Dec 19 05:20\n\n# FireTV expanded acceptance receipt \u2014 physical TV + Loam spore placement\n\n**Marker: `BRIEFING-CUTSCENE-0441`** (acknowledged; added to the current slice without restart, duplicate dispatch, or reboot).\n\nDate: 2026-12-19 05:20 PT. Branch `feat/firetv-hysteresis-tv-1218`, PR #61\n(`https://github.com/mycelium-linux/canvas/pull/61`). Code commit **`9386111`**\n(`canvas: expand FireTV spore placement, cutscene, audio and VFS tiles`) pushed to PR #61.\nNo Studio/FireTV reboot. Same-key in-place install; 19 workspaces preserved (including rollback\n`hysteresis-tv-fpl-verk-social-1`). Studio disk left with >4.6 GiB free; canary build ran on Agora.\n\n## 1. Visual fixes verified on physical TV (not just local edits)\n\n- **KPI labels unclipped** (`overview-kpis` scoring strip + `kpi-board`): corrected metric-board\n  CSS (card padding/flex/line-height) so labels are fully visible at TV distance. See\n  `final-pages/page-0.png`, `page-5.png`, `final-pages-contact-expanded.png`.\n- **Canonical project half-empty fixed**: `project-summary` now fills the hero with 10 real\n  canonical-project rows (tracker counts, work state, Records/VFS inventory, repositories, Loam\n  images, Hysteresis views, kiosk cadence, fleet placement). `final-pages/page-0.png`.\n- **Controls half-empty fixed**: coverage page uses shared `binary-kpi-side`; Controls sits in the\n  full-height narrow column with compact operator controls, and Supported/Unavailable/Data-policy\n\n\u2026",
+  "source": "Reader docs/receipts/firetv-expanded-20261219.md \u00b7 read 2026-12-21T06:09:47Z",
+  "observed_at": "2026-12-21T06:09:47Z"
+ }
+}

@@ -1,4 +1,5 @@
 //! Android paint records derived from the same canonical gfx clock as desktop.
+//! LEGACY native fallback (frozen, bugfix-only): FireTV legacy native analog/digital clock helper (duplicates Mu clock page kind). Frozen: bugfix-only.
 use fpl_gfx::{AnalogClock, PrimitiveKind, Rect, Scene, ThemeRole};
 
 /// Eight floats per record: kind, geometry, stroke width and semantic color roles.
