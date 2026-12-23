@@ -148,7 +148,7 @@ function makeDom(url, stored, config) {
   const storage = Object.assign({}, stored);
   const navigations = [], fetches = [];
   const sandbox = {
-    console, performance, setInterval: () => 0, Date, JSON, Math, btoa, atob,
+    console, performance, setInterval: () => 0, setTimeout: () => 0, Date, JSON, Math, btoa, atob,
     fetch: u => { fetches.push(u); return Promise.resolve({}); },
     escape, unescape, encodeURIComponent, decodeURIComponent,
     requestAnimationFrame: fn => fn(),
@@ -247,6 +247,111 @@ check("DOM: arrival + Cmd-2 desktop switch sync selection before navigating", ()
     "switch sync: " + fetches.join(","));
   assert.ok(navigations[0].startsWith("http://127.0.0.1:8897/fpl-neo?screen=neo#shell="),
     navigations[0]);
+});
+
+// --- console-mode shell core (2026-12-23) ---
+const DESKS = [
+  { id: "mission", name: "Mission", target: "http://127.0.0.1:8897/mission-neo?screen=neo" },
+  { id: "fpl", name: "FPL", target: "http://127.0.0.1:8897/fpl-neo?screen=neo" },
+  { id: "personal", name: "Personal", target: "http://127.0.0.1:8897/personal-neo?screen=neo", private: true },
+  { id: "puget", name: "Puget", target: "http://127.0.0.1:8897/puget-neo?screen=neo" },
+];
+check("channel focus memory: arrive remembers per-desktop surface", () => {
+  let s = core.arrive(core.emptyState(),
+    "http://127.0.0.1:8897/fpl-transmog-neo?screen=neo", "Transmog", 1, DESKS);
+  assert.strictEqual(s.byDesktop.fpl,
+    "http://127.0.0.1:8897/fpl-transmog-neo?screen=neo");
+  assert.strictEqual(core.desktopTargetFor(s, DESKS[1]),
+    "http://127.0.0.1:8897/fpl-transmog-neo?screen=neo");
+  assert.strictEqual(core.desktopTargetFor(s, DESKS[3]), DESKS[3].target);
+  const back = core.goBack(core.arrive(s, DESKS[3].target, "Puget", 2, DESKS));
+  assert.strictEqual(back.state.byDesktop.fpl, s.byDesktop.fpl);
+  const frag = core.stateFromFragment(core.withStateFragment("http://127.0.0.1:8899/", s));
+  assert.strictEqual(frag.byDesktop.fpl, s.byDesktop.fpl);
+});
+check("channelStep wraps and skips private for shared audience", () => {
+  assert.strictEqual(core.channelStep(DESKS, "fpl", 1, "private").id, "personal");
+  assert.strictEqual(core.channelStep(DESKS, "fpl", 1, "shared").id, "puget");
+  assert.strictEqual(core.channelStep(DESKS, "puget", 1, "shared").id, "mission");
+  assert.strictEqual(core.channelStep(DESKS, "mission", -1, "shared").id, "puget");
+  assert.strictEqual(core.channelStep(DESKS, "nope", 1, "private").id, "mission");
+  assert.strictEqual(core.channelStep([], "x", 1, "private"), null);
+});
+check("guide rows: shell only, private desktop hidden when shared", () => {
+  const priv = core.guideRows({ audience: "private", desktops: DESKS, currentDesktopId: "fpl" });
+  assert.ok(priv.some(r => r.id === "desktop:personal"));
+  assert.ok(priv.find(r => r.id === "desktop:fpl").label.startsWith("●"));
+  const shared = core.guideRows({ audience: "shared", desktops: DESKS, currentDesktopId: "fpl" });
+  assert.ok(!shared.some(r => r.id === "desktop:personal"));
+  assert.strictEqual(shared[0].id, "resume");
+  assert.deepStrictEqual(core.guideSnapshot("tile-3", 420, "http://x/y#shell=abc"),
+    { focusId: "tile-3", scrollY: 420, url: "http://x/y" });
+});
+check("background resolver: personal never on shared/tv", () => {
+  const bgs = { personal: { url: "boat.jpg" }, fpl: { url: "lab.jpg", scope: "shared" } };
+  assert.strictEqual(core.backgroundFor("personal", "private", bgs).kind, "photo");
+  assert.strictEqual(core.backgroundFor("personal", "shared", bgs).kind, "dark");
+  assert.strictEqual(core.backgroundFor("personal", "tv", bgs).url, null);
+  assert.strictEqual(core.backgroundFor("fpl", "shared", bgs).url, "lab.jpg");
+  assert.strictEqual(core.backgroundFor("ohm", "private", bgs).kind, "dark");
+});
+check("grade badge: fixture can never pose as live", () => {
+  assert.deepStrictEqual(core.gradeBadge("tests", "live"),
+    { grade: "tests", backing: "live", label: "tests", warn: false });
+  assert.strictEqual(core.gradeBadge("ran", "fixture").label, "ran · fixture");
+  assert.strictEqual(core.gradeBadge("ran", "fixture").warn, true);
+  assert.strictEqual(core.gradeBadge("bogus", "live").grade, "tests");
+});
+check("shell journal + dry-run writes nothing", () => {
+  let j = core.appendJournal([], { action: "desktop", from: "a", to: "b" }, 3);
+  j = core.appendJournal(j, { action: "channel", from: "b", to: "c" }, 3);
+  j = core.appendJournal(j, { action: "audience:shared" }, 3);
+  j = core.appendJournal(j, { action: "guide" }, 3);
+  assert.deepStrictEqual(j.map(e => e.seq), [2, 3, 4]);
+  const dry = core.dryRunShellChange({ action: "desktop", from: "a", to: "b",
+    touched: ["top-bar", "dock"] });
+  assert.strictEqual(dry.writes, 0);
+  assert.deepStrictEqual(dry.touched, ["top-bar", "dock"]);
+});
+check("latency summary + clock delay + motion budgets", () => {
+  const sum = core.latencySummary([10, 20, 30, 40, 90]);
+  assert.strictEqual(sum.p50, 30);
+  assert.strictEqual(sum.p95, 90);
+  assert.strictEqual(sum.withinBudget, false);
+  assert.strictEqual(core.latencySummary([5, 9, 12]).withinBudget, true);
+  assert.strictEqual(core.latencySummary([]).p95, null);
+  assert.strictEqual(core.nextClockDelay(60000), 60050);
+  assert.strictEqual(core.nextClockDelay(61500), 58550);
+  assert.strictEqual(core.motionMs("guideMs", false), 160);
+  assert.strictEqual(core.motionMs("guideMs", true), 0);
+});
+check("guide/channel shortcuts", () => {
+  const cmd = (k, shift) => ({ meta: true, ctrl: false, shift: !!shift, key: k });
+  assert.strictEqual(core.shortcutFor(cmd("g"), false), "guide");
+  assert.strictEqual(core.shortcutFor(cmd("ArrowRight", true), false), "channel-next");
+  assert.strictEqual(core.shortcutFor(cmd("ArrowLeft", true), false), "channel-prev");
+  assert.strictEqual(core.shortcutFor(cmd("ArrowRight"), false), null);
+});
+check("DOM: guide opens/closes, grade pill paints, latency exposed", () => {
+  const cfg = Object.assign({}, CFG, { grade: "tests", backing: "fixture",
+    backgrounds: { personal: { url: "boat.jpg" } } });
+  const { sandbox, listeners } =
+    makeDom("http://127.0.0.1:8897/mission-neo?screen=neo", {}, cfg);
+  const bar = sandbox.document.documentElement.children.find(c => c.id === "canvas-shell");
+  assert.ok(bar.children.some(c => c.className === "cs-grade" &&
+    c._text === "tests · fixture"), "grade pill");
+  assert.strictEqual(bar.dataset.background, "dark");
+  const guide = sandbox.document.documentElement.children
+    .find(c => c.id === "canvas-shell-guide");
+  assert.ok(guide, "guide overlay exists");
+  listeners.keydown[0]({ metaKey: true, ctrlKey: false, shiftKey: false, key: "g",
+    target: { tagName: "BODY" }, preventDefault() {} });
+  assert.strictEqual(guide.style.display, "block");
+  listeners.keydown[0]({ metaKey: false, ctrlKey: false, shiftKey: false, key: "Escape",
+    target: { tagName: "BODY" }, preventDefault() {} });
+  assert.strictEqual(guide.style.display, "none");
+  assert.strictEqual(sandbox.window.__canvasShell.latency().ceilingMs, 50);
+  assert.strictEqual(sandbox.window.__canvasShell.dryRun({ action: "x" }).writes, 0);
 });
 
 console.log("\n" + passed + " checks passed");

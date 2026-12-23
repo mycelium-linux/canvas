@@ -17,6 +17,13 @@
 // restore; Home is always one click). A native message handler owning
 // session state is the owed upgrade; this needs no host round-trip.
 //
+// Console-mode shell layer (2026-12-23, WinRust/NXE steals, grade
+// tests): dock-channel focus memory, guide/control-center overlay
+// with exact resume, grade badge, latency instrumentation, shell
+// journal, background scope resolver, idle-by-events clock/badge.
+// Shell = top bar + dock + control center only; page content is
+// Mu/Hysteresis and is never redesigned or reflowed by this file.
+//
 // Audience: private | shared | tv (host env, same as launcher).
 // tv = no bar at all (view-only). shared = bar, but no attention
 // badge, no Personal desktop, no recents titles. The audience pill
@@ -116,16 +123,17 @@
       { label: title || titleCase(p.path.split("/").filter(Boolean).pop() || "page"), target: null }];
   }
 
-  function emptyState() { return { back: [], fwd: [], last: "", recents: [], pending: null }; }
+  function emptyState() { return { back: [], fwd: [], last: "", recents: [], pending: null, byDesktop: {} }; }
   var STACK_CAP = 50, RECENT_CAP = 12;
 
   // Record arrival at `url`. pending describes a shell-initiated move
   // (back/fwd/home/close) whose stack edit was already applied before
   // navigating; a plain arrival pushes the previous surface onto back.
-  function arrive(state, url, title, now) {
+  function arrive(state, url, title, now, desktops) {
     var s = {
       back: (state.back || []).slice(), fwd: (state.fwd || []).slice(),
-      last: state.last || "", recents: (state.recents || []).slice(), pending: null
+      last: state.last || "", recents: (state.recents || []).slice(), pending: null,
+      byDesktop: Object.assign({}, state.byDesktop || {})
     };
     var cur = normUrl(url);
     if (state.pending && normUrl(state.pending.target) === cur) {
@@ -139,6 +147,10 @@
     s.recents = [{ url: s.last, title: title || "", ts: now || 0 }]
       .concat(s.recents.filter(function (r) { return normUrl(r.url) !== cur; }))
       .slice(0, RECENT_CAP);
+    // Channel focus memory: remember where each desktop was left so
+    // dock/L1-R1 channel switching returns there, not to its root.
+    var deskId = desktopIdForUrl(url, desktops);
+    if (deskId) s.byDesktop[deskId] = s.last;
     return s;
   }
   // Each returns {state, target|null}; caller persists + navigates.
@@ -147,7 +159,7 @@
     var back = state.back.slice(), target = back.pop();
     var s = { back: back, fwd: [state.last].concat(state.fwd || []),
       last: state.last, recents: state.recents || [],
-      pending: { action: "back", target: target } };
+      pending: { action: "back", target: target }, byDesktop: state.byDesktop || {} };
     return { state: s, target: target };
   }
   function goForward(state) {
@@ -155,14 +167,14 @@
     var fwd = (state.fwd || []).slice(), target = fwd.shift();
     var s = { back: (state.back || []).concat([state.last]), fwd: fwd,
       last: state.last, recents: state.recents || [],
-      pending: { action: "fwd", target: target } };
+      pending: { action: "fwd", target: target }, byDesktop: state.byDesktop || {} };
     return { state: s, target: target };
   }
   function goTo(state, target, action) {
     if (normUrl(target) === normUrl(state.last)) return { state: state, target: null };
     var s = { back: (state.back || []).concat(state.last ? [state.last] : []),
       fwd: [], last: state.last, recents: state.recents || [],
-      pending: { action: action || "goto", target: target } };
+      pending: { action: action || "goto", target: target }, byDesktop: state.byDesktop || {} };
     if (s.back.length > STACK_CAP) s.back = s.back.slice(-STACK_CAP);
     return { state: s, target: target };
   }
@@ -184,6 +196,7 @@
       if (!s || !Array.isArray(s.back) || !Array.isArray(s.fwd)) return null;
       s.recents = Array.isArray(s.recents) ? s.recents : [];
       s.last = s.last || ""; s.pending = s.pending || null;
+      s.byDesktop = (s.byDesktop && typeof s.byDesktop === "object") ? s.byDesktop : {};
       return s;
     } catch (e) { return null; }
   }
@@ -226,6 +239,9 @@
     }
     if (ev.ctrl && !ev.meta && typing) return null; // Ctrl-K etc. belong to the terminal
     var k = key.toLowerCase();
+    if (k === "g") return "guide";
+    if (ev.shift && key === "ArrowRight") return "channel-next";
+    if (ev.shift && key === "ArrowLeft") return "channel-prev";
     if (k === "k") return "launcher";
     if (k === "0") return "home";
     if (k === "[") return "back";
@@ -240,6 +256,131 @@
     return null;
   }
 
+  // ---------- console-mode shell core (pure, node-tested) ----------
+
+  var MOTION = { ringMs: 140, menuMs: 140, guideMs: 160, channelMs: 240,
+    darkRampMs: 600, latencyCeilingMs: 50 };
+  function motionMs(name, reducedMotion) {
+    if (reducedMotion) return 0;
+    return MOTION[name] || 0;
+  }
+
+  // Desktop id for a Mu page URL slug <desktop>[-<project>]-<screen>.
+  function desktopIdForUrl(url, desktops) {
+    var slug = parseUrl(url).path.replace(/^\//, "").replace(/\.html$/, "");
+    var first = slug.split("-").filter(Boolean)[0];
+    var hit = (desktops || DESKTOPS).filter(function (d) { return d.id === first; })[0];
+    return hit ? hit.id : null;
+  }
+  // Where a channel switch lands: remembered surface for that
+  // desktop (focus memory), else the desktop root.
+  function desktopTargetFor(state, desktop) {
+    var remembered = state && state.byDesktop && state.byDesktop[desktop.id];
+    return remembered || desktop.target;
+  }
+  // L1/R1 channel step over the dock order, wrapping, skipping
+  // private desktops for non-private audiences. Null if none visible.
+  function channelStep(desktops, currentId, dir, audience) {
+    var vis = (desktops || []).filter(function (d) {
+      return audience === "private" || !d.private;
+    });
+    if (!vis.length) return null;
+    var i = vis.map(function (d) { return d.id; }).indexOf(currentId);
+    if (i < 0) return dir < 0 ? vis[vis.length - 1] : vis[0];
+    return vis[(i + (dir < 0 ? -1 : 1) + vis.length) % vis.length];
+  }
+
+  // Guide / control-center rows. Shell surfaces only; page content
+  // (Mu) is resumed, never listed as shell rows beyond recents.
+  function guideRows(ctx) {
+    ctx = ctx || {};
+    var rows = [
+      { id: "resume", label: "Resume", hint: "Esc" },
+      { id: "launcher", label: "Search / launcher", hint: "⌘K" },
+      { id: "agents", label: "Agents", hint: "⌘J" },
+      { id: "terminal", label: "Terminal", hint: "⌘T" },
+      { id: "home", label: "Mission home", hint: "⌘0" },
+      { id: "recents", label: "Recents", hint: "⌘R" }
+    ];
+    (ctx.desktops || []).forEach(function (d) {
+      if (ctx.audience !== "private" && d.private) return;
+      rows.push({ id: "desktop:" + d.id,
+        label: (d.id === ctx.currentDesktopId ? "● " : "○ ") + d.name,
+        hint: "channel" });
+    });
+    rows.push({ id: "audience",
+      label: ctx.audience === "private" ? "Audience: Private" : "Audience: Shared",
+      hint: "toggle" });
+    rows.push({ id: "help", label: "Shortcuts", hint: "⌘?" });
+    return rows;
+  }
+  // Exact-resume snapshot: guide open captures focus/scroll/page;
+  // close returns it untouched (guide never reflows the page).
+  function guideSnapshot(focusId, scrollY, url) {
+    return { focusId: focusId || null, scrollY: scrollY || 0, url: stripFragment(url || "") };
+  }
+
+  // Personalized background resolver: personal-scope backgrounds
+  // never resolve on shared/tv surfaces (by construction, tested).
+  function backgroundFor(desktopId, audience, backgrounds) {
+    var bg = (backgrounds || {})[desktopId];
+    if (!bg || !bg.url) return { kind: "dark", url: null, scope: "shared" };
+    var scope = bg.scope || (desktopId === "personal" ? "personal" : "shared");
+    if (scope === "personal" && audience !== "private")
+      return { kind: "dark", url: null, scope: scope };
+    return { kind: "photo", url: bg.url, scope: scope };
+  }
+
+  // Grade badge (WinRust tests/built/ran/e2e): shell surfaces label
+  // their backing; fixture/cached/stale can never pose as live.
+  var GRADES = ["tests", "built", "ran", "e2e"];
+  function gradeBadge(grade, backing) {
+    var g = GRADES.indexOf(grade) >= 0 ? grade : "tests";
+    var b = backing || "live";
+    return { grade: g, backing: b,
+      label: b === "live" ? g : g + " · " + b,
+      warn: b !== "live" };
+  }
+
+  // Shell journal (Spike 3 pattern, shell scope): prior state is
+  // recorded before a shell change; dry-run lists touched surfaces
+  // and writes nothing.
+  function appendJournal(journal, entry, cap) {
+    var j = (journal || []).slice();
+    var seq = j.length ? (j[j.length - 1].seq || 0) + 1 : 1;
+    j.push(Object.assign({ seq: seq }, entry));
+    var c = cap || 100;
+    return j.length > c ? j.slice(-c) : j;
+  }
+  function dryRunShellChange(change) {
+    change = change || {};
+    return { dryRun: true, writes: 0,
+      touched: change.touched || ["top-bar"],
+      action: change.action || "unknown",
+      from: change.from || null, to: change.to || null };
+  }
+
+  // Latency instrumentation: action -> next paint samples.
+  function percentile(samples, p) {
+    if (!samples || !samples.length) return null;
+    var sorted = samples.slice().sort(function (a, b) { return a - b; });
+    var i = Math.min(sorted.length - 1,
+      Math.max(0, Math.ceil(p / 100 * sorted.length) - 1));
+    return sorted[i];
+  }
+  function latencySummary(samples) {
+    return { n: (samples || []).length,
+      p50: percentile(samples, 50), p95: percentile(samples, 95),
+      ceilingMs: MOTION.latencyCeilingMs,
+      withinBudget: samples && samples.length
+        ? percentile(samples, 95) <= MOTION.latencyCeilingMs : null };
+  }
+  // Idle-by-events clock: wake on the minute boundary, not 10s polls.
+  function nextClockDelay(nowMs) {
+    var into = nowMs % 60000;
+    return 60000 - into + 50;
+  }
+
   var core = {
     breadcrumbs: breadcrumbs, arrive: arrive, goBack: goBack,
     goForward: goForward, goTo: goTo, emptyState: emptyState,
@@ -247,7 +388,13 @@
     withStateFragment: withStateFragment, stateFromFragment: stateFromFragment,
     blockedCount: blockedCount, shortcutFor: shortcutFor,
     parseUrl: parseUrl, normUrl: normUrl, titleCase: titleCase,
-    selectUrl: selectUrl
+    selectUrl: selectUrl, MOTION: MOTION, motionMs: motionMs,
+    desktopIdForUrl: desktopIdForUrl, desktopTargetFor: desktopTargetFor,
+    channelStep: channelStep, guideRows: guideRows,
+    guideSnapshot: guideSnapshot, backgroundFor: backgroundFor,
+    gradeBadge: gradeBadge, appendJournal: appendJournal,
+    dryRunShellChange: dryRunShellChange, percentile: percentile,
+    latencySummary: latencySummary, nextClockDelay: nextClockDelay
   };
   if (typeof module !== "undefined" && module.exports) module.exports = core;
   if (typeof document === "undefined" || typeof window === "undefined") return;
@@ -267,6 +414,30 @@
   }
   function persist(state) {
     try { localStorage.setItem(STORE_KEY, encodeState(state)); } catch (e) {}
+  }
+  // Shell journal: prior surface recorded before every shell change
+  // (Spike 3 pattern). Local only; never rides the state fragment.
+  var JOURNAL_KEY = "canvas-shell-journal";
+  function journal(action, to) {
+    try {
+      var j = JSON.parse(localStorage.getItem(JOURNAL_KEY) || "[]");
+      j = appendJournal(j, { ts: Date.now(), action: action,
+        from: stripFragment(here), to: to ? stripFragment(to) : null,
+        grade: CONFIG.grade || "tests" }, 100);
+      localStorage.setItem(JOURNAL_KEY, JSON.stringify(j));
+    } catch (e) {}
+  }
+  var latencySamples = [];
+  try { latencySamples = JSON.parse(localStorage.getItem("canvas-shell-latency") || "[]"); }
+  catch (e) { latencySamples = []; }
+  function recordLatency(t0) {
+    if (typeof requestAnimationFrame === "undefined") return;
+    requestAnimationFrame(function () {
+      latencySamples.push(Math.round((performance.now() - t0) * 10) / 10);
+      latencySamples = latencySamples.slice(-100);
+      try { localStorage.setItem("canvas-shell-latency", JSON.stringify(latencySamples)); }
+      catch (e) {}
+    });
   }
   // Tell the screen server this window is on `url`'s page, so its
   // /state poll holds the page instead of yanking back to the
@@ -306,7 +477,7 @@
   // Arrival on a Mu page asserts the selection (covers launcher and
   // any direct navigation, not just shell moves).
   syncSelect(here);
-  state = arrive(state, here, document.title, Date.now());
+  state = arrive(state, here, document.title, Date.now(), DESKTOPS);
   persist(state);
 
   var BAR_H = 30;
@@ -348,6 +519,18 @@
     "box-shadow:0 24px 80px rgba(0,0,0,.7)}" +
     "#canvas-shell-help td{padding:3px 14px 3px 0;color:#cbd5e1}" +
     "#canvas-shell-help td:first-child{color:#67e8f9;font-family:ui-monospace,monospace;white-space:nowrap}" +
+    "#canvas-shell button{transition:background 140ms ease-out,color 140ms ease-out}" +
+    ".cs-menu{transition:opacity 140ms ease-out}" +
+    "#canvas-shell-guide{position:fixed;inset:0;z-index:2147483642;display:none;" +
+    "background:rgba(0,0,0,.45);font:13px -apple-system,system-ui,sans-serif}" +
+    "#canvas-shell-guide .cs-card{width:min(420px,92vw);margin:8vh auto;background:rgba(5,9,12,.96);" +
+    "border:1px solid #164e63;border-radius:14px;color:#e8fbff;padding:14px;" +
+    "box-shadow:0 24px 80px rgba(0,0,0,.7);backdrop-filter:blur(14px)}" +
+    "#canvas-shell-guide button{display:flex;width:100%;box-sizing:border-box;background:transparent;" +
+    "color:#e8fbff;border:0;border-radius:8px;padding:9px 12px;font:inherit;cursor:pointer;text-align:left}" +
+    "#canvas-shell-guide button:hover{background:#0b2231}" +
+    "#canvas-shell .cs-grade{border:1px solid #164e63;border-radius:999px;color:#7d93a5;padding:1px 7px}" +
+    "@media (prefers-reduced-motion: reduce){#canvas-shell button,.cs-menu{transition:none}}" +
     (parseUrl(here).port === "8899"
       // Terminal bridge has its own host bar + absolute term; push both
       // below the shell instead of covering its buttons.
@@ -376,6 +559,7 @@
   }
   function navigate(move) {
     if (!move.target) return;
+    journal((move.state.pending && move.state.pending.action) || "goto", move.target);
     persist(move.state);
     syncSelect(move.target);
     window.location.href = withStateFragment(move.target, move.state);
@@ -424,7 +608,7 @@
       return {
         label: (cur && cur.id === d.id ? "● " : "○ ") + d.name,
         hint: "⌘" + (DESKTOPS.indexOf(d) + 1),
-        fn: function () { navigate(goTo(state, d.target, "desktop")); }
+        fn: function () { navigate(goTo(state, desktopTargetFor(state, d), "desktop")); }
       };
     }).concat([{ label: "Mission grid (all desktops)", hint: "⌘0", fn: goHome }]));
   }
@@ -485,6 +669,12 @@
     bar.appendChild(badgeEl);
     paintBadge();
 
+    if (CONFIG.grade) {
+      var gb = gradeBadge(CONFIG.grade, CONFIG.backing);
+      var gradeEl = el("span", "cs-grade", gb.label);
+      gradeEl.title = "Shell grade " + gb.grade + ", backing " + gb.backing;
+      bar.appendChild(gradeEl);
+    }
     bar.appendChild(el("span", "cs-spacer"));
     audienceEl = barButton("", "Audience mode — click to toggle private/shared", toggleAudience);
     audienceEl.className = "cs-pill";
@@ -514,6 +704,7 @@
   function toggleAudience() {
     audience = audience === "private" ? "shared" : "private";
     try { localStorage.setItem("canvas-shell-audience", audience); } catch (e) {}
+    journal("audience:" + audience, null);
     closeMenus(); paint();
   }
 
@@ -538,7 +729,8 @@
   help.id = "canvas-shell-help";
   help.innerHTML = '<div class="cs-card"><b>Canvas shell shortcuts</b>' +
     '<table style="border-collapse:collapse;margin-top:10px">' +
-    [["⌘K", "Spore launcher"], ["⌘0", "Home / Mission"], ["⌘[ / ⌘]", "Back / forward"],
+    [["⌘K", "Spore launcher"], ["⌘G", "Guide / control center"],
+     ["⌘⇧←/→", "Channel prev/next (dock order, focus memory)"], ["⌘0", "Home / Mission"], ["⌘[ / ⌘]", "Back / forward"],
      ["⌘T", "Terminal"], ["⌘J", "Agents"], ["⌘1–7", "Desktops: " +
        DESKTOPS.map(function (d) { return d.name; }).join(", ")],
      ["⌘R", "Recents"], ["⌘W", "Close surface → Mission (never quits)"],
@@ -555,6 +747,59 @@
     help.style.display = helpOpen ? "block" : "none";
     if (!helpOpen && lastFocus && lastFocus.focus) lastFocus.focus();
   }
+
+  // Guide / control center: overlay over page content, exact resume.
+  var guide = document.createElement("div");
+  guide.id = "canvas-shell-guide";
+  document.documentElement.appendChild(guide);
+  var guideOpen = false, guideSnap = null;
+  function toggleGuide(force) {
+    var open = typeof force === "boolean" ? force : !guideOpen;
+    if (open === guideOpen) return;
+    guideOpen = open;
+    if (open) {
+      guideSnap = guideSnapshot(
+        document.activeElement && document.activeElement.id,
+        (window.scrollY || 0), here);
+      var cur = currentDesktop();
+      var card = el("div", "cs-card");
+      card.appendChild(el("b", null, "Guide"));
+      guideRows({ audience: audience, desktops: DESKTOPS,
+        currentDesktopId: cur && cur.id }).forEach(function (row) {
+        var b = el("button");
+        b.appendChild(el("span", null, row.label));
+        if (row.hint) b.appendChild(el("span", "cs-hint", row.hint));
+        b.addEventListener("click", function () { guideAction(row.id); });
+        card.appendChild(b);
+      });
+      guide.innerHTML = ""; guide.appendChild(card);
+      guide.style.display = "block";
+    } else {
+      guide.style.display = "none";
+      // Exact resume: restore scroll + focus captured at open.
+      if (guideSnap && window.scrollTo) window.scrollTo(0, guideSnap.scrollY);
+      if (lastFocus && lastFocus.focus) lastFocus.focus();
+      guideSnap = null;
+    }
+  }
+  function guideAction(id) {
+    toggleGuide(false);
+    if (id === "resume") return;
+    if (id === "launcher") openLauncher();
+    else if (id === "agents") navigate(goTo(state, AGENTS, "agents"));
+    else if (id === "terminal") navigate(goTo(state, TERMINAL, "terminal"));
+    else if (id === "home") goHome();
+    else if (id === "recents") { var a = bar.querySelector("button"); if (a) recentsMenu(a); }
+    else if (id === "audience") toggleAudience();
+    else if (id === "help") toggleHelp();
+    else if (id.indexOf("desktop:") === 0) {
+      var d = DESKTOPS.filter(function (x) { return x.id === id.slice(8); })[0];
+      if (d) navigate(goTo(state, desktopTargetFor(state, d), "desktop"));
+    }
+  }
+  guide.addEventListener("click", function (ev) {
+    if (ev.target === guide) toggleGuide(false);
+  });
 
   function toggleMaximize() {
     maximized = !maximized;
@@ -591,15 +836,24 @@
       isTyping(ev));
     if (!action) return;
     if (action === "escape") {
-      if (helpOpen) { toggleHelp(false); }
+      if (guideOpen) { toggleGuide(false); }
+      else if (helpOpen) { toggleHelp(false); }
       else if (openMenu) { closeMenus(); }
       else if (maximized) { toggleMaximize(); }
       else { navigate(goBack(state)); }
       return;
     }
     ev.preventDefault();
+    recordLatency(performance.now());
     lastFocus = document.activeElement;
-    if (action === "launcher") openLauncher();
+    if (action === "guide") toggleGuide();
+    else if (action === "channel-next" || action === "channel-prev") {
+      var curD = currentDesktop();
+      var nextD = channelStep(DESKTOPS, curD && curD.id,
+        action === "channel-next" ? 1 : -1, audience);
+      if (nextD) navigate(goTo(state, desktopTargetFor(state, nextD), "channel"));
+    }
+    else if (action === "launcher") openLauncher();
     else if (action === "home") goHome();
     else if (action === "back") navigate(goBack(state));
     else if (action === "forward") navigate(goForward(state));
@@ -614,7 +868,7 @@
     } else if (action.indexOf("desktop-") === 0) {
       var d = DESKTOPS[parseInt(action.slice(8), 10) - 1];
       if (d && (audience === "private" || !d.private)) {
-        navigate(goTo(state, d.target, "desktop"));
+        navigate(goTo(state, desktopTargetFor(state, d), "desktop"));
       }
     }
   }, true);
@@ -623,6 +877,13 @@
   }, true);
 
   paint();
+  var bgDesk = currentDesktop();
+  var bg = backgroundFor(bgDesk && bgDesk.id, audience, CONFIG.backgrounds);
+  bar.dataset.background = bg.kind;
+  if (bg.kind === "photo") {
+    bar.style.background = "rgba(5,9,12,.78)";
+    bar.style.backdropFilter = "blur(14px)";
+  }
   // Title may arrive after document-start paint; refresh breadcrumb +
   // recents title once parsed, without stealing focus.
   document.addEventListener("DOMContentLoaded", function () {
@@ -635,9 +896,24 @@
     paint();
   });
 
+  // Idle-by-events: clock wakes on the minute boundary; badge polls
+  // only while visible+private, and re-checks on visibility return.
+  function scheduleClock() {
+    setTimeout(function () { paintClock(); scheduleClock(); },
+      nextClockDelay(Date.now()));
+  }
+  function scheduleBadge() {
+    setTimeout(function () {
+      if (!document.hidden) pollBadge();
+      scheduleBadge();
+    }, 30000);
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) { paintClock(); pollBadge(); }
+  });
   pollBadge();
-  setInterval(pollBadge, 30000);
-  setInterval(paintClock, 10000);
+  scheduleBadge();
+  scheduleClock();
 
   var paintMs = null;
   if (typeof requestAnimationFrame !== "undefined") {
@@ -653,6 +929,9 @@
     core: core, state: function () { return state; },
     audience: function () { return audience; },
     paintMs: function () { return paintMs; },
-    goHome: goHome, back: function () { navigate(goBack(state)); }
+    goHome: goHome, back: function () { navigate(goBack(state)); },
+    guide: toggleGuide,
+    latency: function () { return latencySummary(latencySamples); },
+    dryRun: dryRunShellChange
   };
 })();

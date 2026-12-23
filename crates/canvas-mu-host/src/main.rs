@@ -170,7 +170,12 @@ fn json_escape(s: &str) -> String {
 /// _DIRECTORS override surface URLs; CANVAS_SHELL_DESKTOPS is a comma
 /// list of desktop ids (default the 7 *-neo desktops, Cmd-1..7);
 /// CANVAS_SHELL_RESTORE=0 or an explicit CANVAS_MU_URL disables
-/// last-surface restore on relaunch. `nonce` is per-launch so the
+/// last-surface restore on relaunch. CANVAS_SHELL_GRADE
+/// (tests|built|ran|e2e) + CANVAS_SHELL_BACKING (live|fixture|cached|
+/// stale) badge the shell honestly; CANVAS_SHELL_BACKGROUNDS is a
+/// JSON object {desktop:{url,scope}} for personalized shell
+/// backgrounds (personal scope never resolves on shared/tv, enforced
+/// in shell.js). `nonce` is per-launch so the
 /// shell can tell a fresh launch from in-session navigation.
 fn shell_script(get: impl Fn(&str) -> Option<String>, nonce: &str) -> Option<String> {
     if get("CANVAS_SHELL").as_deref() == Some("0") {
@@ -234,8 +239,22 @@ fn shell_script(get: impl Fn(&str) -> Option<String>, nonce: &str) -> Option<Str
         })
         .collect::<Vec<_>>()
         .join(",");
+    let grade = match get("CANVAS_SHELL_GRADE").as_deref() {
+        Some(g @ ("tests" | "built" | "ran" | "e2e")) => g,
+        _ => "tests",
+    };
+    let backing = match get("CANVAS_SHELL_BACKING").as_deref() {
+        Some(b @ ("live" | "fixture" | "cached" | "stale")) => b,
+        _ => "live",
+    };
+    // Backgrounds JSON is operator-supplied config; accept only a
+    // JSON object shape, else fall back to none (dark shell).
+    let backgrounds = get("CANVAS_SHELL_BACKGROUNDS")
+        .map(|v| v.trim().to_string())
+        .filter(|v| v.starts_with('{') && v.ends_with('}'))
+        .unwrap_or_else(|| "{}".to_string());
     let config = format!(
-        "{{\"base\":\"{}\",\"screen\":\"{}\",\"audience\":\"{}\",\"terminal\":\"{}\",\"agents\":\"{}\",\"directors\":\"{}\",\"nonce\":\"{}\",\"restore\":{},\"home\":\"{}/mission-{}?screen={}\",\"desktops\":[{}]}}",
+        "{{\"base\":\"{}\",\"screen\":\"{}\",\"audience\":\"{}\",\"terminal\":\"{}\",\"agents\":\"{}\",\"directors\":\"{}\",\"nonce\":\"{}\",\"restore\":{},\"grade\":\"{}\",\"backing\":\"{}\",\"backgrounds\":{},\"home\":\"{}/mission-{}?screen={}\",\"desktops\":[{}]}}",
         json_escape(base),
         json_escape(&screen),
         audience(&get),
@@ -244,6 +263,9 @@ fn shell_script(get: impl Fn(&str) -> Option<String>, nonce: &str) -> Option<Str
         json_escape(&directors),
         json_escape(nonce),
         restore,
+        grade,
+        backing,
+        backgrounds,
         json_escape(base),
         json_escape(&screen),
         json_escape(&screen),
@@ -445,6 +467,9 @@ mod tests {
             "\"audience\":\"private\"",
             "\"nonce\":\"nonce-1\"",
             "\"restore\":true",
+            "\"grade\":\"tests\"",
+            "\"backing\":\"live\"",
+            "\"backgrounds\":{}",
             "\"id\":\"mission\"",
             "\"name\":\"FPL\"",
             "/personal-neo?screen=neo\",\"private\":true",
@@ -469,6 +494,25 @@ mod tests {
         )
         .unwrap();
         assert!(custom.contains("/fpl-studio-1?screen=studio-1"));
+        let graded = shell_script(
+            env(&[
+                ("CANVAS_SHELL_GRADE", "ran"),
+                ("CANVAS_SHELL_BACKING", "fixture"),
+                ("CANVAS_SHELL_BACKGROUNDS", "{\"personal\":{\"url\":\"boat.jpg\"}}"),
+            ]),
+            "n",
+        )
+        .unwrap();
+        assert!(graded.contains("\"grade\":\"ran\""));
+        assert!(graded.contains("\"backing\":\"fixture\""));
+        assert!(graded.contains("boat.jpg"));
+        let bogus = shell_script(
+            env(&[("CANVAS_SHELL_GRADE", "live!!"), ("CANVAS_SHELL_BACKGROUNDS", "[]")]),
+            "n",
+        )
+        .unwrap();
+        assert!(bogus.contains("\"grade\":\"tests\""));
+        assert!(bogus.contains("\"backgrounds\":{}"));
         assert!(!custom.contains("\"id\":\"ohm\""));
     }
 
