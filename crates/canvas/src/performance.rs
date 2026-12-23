@@ -54,6 +54,81 @@ mod tests {
         assert_eq!(snapshot["total_updates"], 513);
         assert_eq!(snapshot["max"], 3);
     }
+
+    #[test]
+    fn frame_timings_report_fps_and_over_budget_frames() {
+        let mut frames = FrameTimings::default();
+        assert!(frames.snapshot()["fps_p50"].is_null());
+        for _ in 0..59 {
+            frames.record(Duration::from_micros(16_667));
+        }
+        frames.record(Duration::from_millis(50));
+        let snapshot = frames.snapshot();
+        assert_eq!(snapshot["total_frames"], 60);
+        assert_eq!(snapshot["frames_over_25ms"], 1);
+        assert_eq!(snapshot["fps_p50"], 60.0);
+        assert_eq!(snapshot["max"], 50_000);
+        assert!(snapshot["gpu_present_latency"].is_null());
+    }
+}
+
+/// Tick intervals observed while a presentation transition is in flight.
+///
+/// This is the number behind "does it feel like a game": a 280 ms transition
+/// sampled every 16 ms reads as fluid, the same transition sampled every
+/// 50 ms (a low background-shader frame cap leaking into transient motion)
+/// reads as a slideshow. It measures the event-loop tick cadence that drives
+/// redraws, not GPU presentation, and says so in the snapshot.
+#[derive(Debug, Default)]
+pub struct FrameTimings {
+    samples: VecDeque<u64>,
+    total: u64,
+    over_budget: u64,
+}
+
+/// One 60 Hz frame plus scheduling slack. Intervals beyond this dropped at
+/// least one display frame during a transition.
+pub const FRAME_BUDGET: Duration = Duration::from_millis(25);
+
+impl FrameTimings {
+    pub fn record(&mut self, interval: Duration) {
+        if self.samples.len() == 512 {
+            self.samples.pop_front();
+        }
+        self.samples
+            .push_back(interval.as_micros().min(u64::MAX as u128) as u64);
+        self.total = self.total.saturating_add(1);
+        if interval > FRAME_BUDGET {
+            self.over_budget = self.over_budget.saturating_add(1);
+        }
+    }
+
+    pub fn snapshot(&self) -> serde_json::Value {
+        let mut samples: Vec<_> = self.samples.iter().copied().collect();
+        samples.sort_unstable();
+        let percentile = |percent: usize| {
+            (!samples.is_empty()).then(|| samples[(samples.len() - 1) * percent / 100])
+        };
+        let fps = |micros: Option<u64>| {
+            micros
+                .filter(|value| *value > 0)
+                .map(|value| (1_000_000.0 / value as f64 * 10.0).round() / 10.0)
+        };
+        serde_json::json!({
+            "measurement": "tick_interval_during_transition",
+            "unit": "microseconds",
+            "total_frames": self.total,
+            "window_samples": samples.len(),
+            "p50": percentile(50),
+            "p95": percentile(95),
+            "p99": percentile(99),
+            "max": samples.last(),
+            "fps_p50": fps(percentile(50)),
+            "fps_p95_frame": fps(percentile(95)),
+            "frames_over_25ms": self.over_budget,
+            "gpu_present_latency": null,
+        })
+    }
 }
 
 /// Named phase samples for a bounded operation such as a project switch.

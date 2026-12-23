@@ -1298,6 +1298,8 @@ struct App {
     hid_output: hid_output::HidOutput,
     update_timings: ::canvas::performance::UpdateTimings,
     switch_timings: ::canvas::performance::PhaseTimings,
+    frame_timings: ::canvas::performance::FrameTimings,
+    last_transition_tick: Option<Instant>,
     #[cfg(feature = "lua-scenes")]
     stream_inbox: ::canvas::stream_binding::StreamInbox,
     #[cfg(feature = "lua-scenes")]
@@ -1849,6 +1851,8 @@ impl App {
             hid_output: hid_output::HidOutput::default(),
             update_timings: ::canvas::performance::UpdateTimings::default(),
             switch_timings: ::canvas::performance::PhaseTimings::default(),
+            frame_timings: ::canvas::performance::FrameTimings::default(),
+            last_transition_tick: None,
             #[cfg(feature = "lua-scenes")]
             stream_inbox,
             #[cfg(feature = "lua-scenes")]
@@ -2770,6 +2774,18 @@ impl App {
                     .is_some_and(GlobalHotkey::poll_pressed);
                 if self.hud_visible && self.metrics_last.elapsed() >= METRICS_REFRESH {
                     self.refresh_metrics();
+                }
+                // Frame pacing proof for the game-feel claim: sample the
+                // tick interval only while a transition is presenting, so
+                // idle cadence never dilutes the number.
+                if self.transition.is_some() {
+                    let now = Instant::now();
+                    if let Some(previous) = self.last_transition_tick {
+                        self.frame_timings.record(now.duration_since(previous));
+                    }
+                    self.last_transition_tick = Some(now);
+                } else {
+                    self.last_transition_tick = None;
                 }
                 self.tick_transition();
                 self.refresh_screensaver(Instant::now());
@@ -6020,6 +6036,7 @@ impl App {
                 let mut metrics = self.update_timings.snapshot();
                 metrics["pending_raster_decodes"] = serde_json::json!(self.live_pending.len());
                 metrics["switch_phases"] = self.switch_timings.snapshot();
+                metrics["frame_pacing"] = self.frame_timings.snapshot();
                 // A producer asking "is it lagging" deserves numbers, not an
                 // opinion: frames handled, the interval they arrived at, and what
                 // the host spent on each.
@@ -17892,9 +17909,16 @@ fn render_cadence(
     background_interval: Duration,
     idle_interval: Duration,
 ) -> Duration {
-    if screensaver_enabled || picker_open {
+    if transient_animated {
+        // A transition, indicator or focus change is foreground motion: it
+        // gets a 60 Hz floor regardless of the background shader cap. A
+        // 20 fps Star Nest must not turn a 280 ms workspace switch into a
+        // six-frame slideshow — that is the difference between a wall and
+        // a game. Background-only motion keeps its configured cap below.
+        Duration::from_millis(16)
+    } else if screensaver_enabled || picker_open {
         screensaver_interval
-    } else if background_animated || transient_animated {
+    } else if background_animated {
         background_interval
     } else {
         idle_interval
@@ -22987,6 +23011,21 @@ mod tests {
         );
 
         assert_eq!(cadence, Duration::from_millis(100));
+    }
+
+    #[test]
+    fn transient_motion_gets_60hz_floor_despite_background_cap() {
+        // Background shader capped at 10 fps (100 ms), transition in flight.
+        let cadence = render_cadence(
+            false,
+            true,
+            false,
+            true,
+            Duration::from_millis(33),
+            Duration::from_millis(100),
+            Duration::from_millis(1_000),
+        );
+        assert_eq!(cadence, Duration::from_millis(16));
     }
 
     #[test]
