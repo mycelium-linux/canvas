@@ -295,23 +295,23 @@
   function guideRows(ctx) {
     ctx = ctx || {};
     var rows = [
-      { id: "resume", label: "Resume", hint: "Esc" },
-      { id: "launcher", label: "Search / launcher", hint: "⌘K" },
-      { id: "agents", label: "Agents", hint: "⌘J" },
-      { id: "terminal", label: "Terminal", hint: "⌘T" },
-      { id: "home", label: "Mission home", hint: "⌘0" },
-      { id: "recents", label: "Recents", hint: "⌘R" }
+      { id: "resume", label: "Resume", hint: "Esc", section: "Now" },
+      { id: "launcher", label: "Search / launcher", hint: "⌘K", section: "Now" },
+      { id: "agents", label: "Agents", hint: "⌘J", section: "Go" },
+      { id: "terminal", label: "Terminal", hint: "⌘T", section: "Go" },
+      { id: "home", label: "Mission home", hint: "⌘0", section: "Go" },
+      { id: "recents", label: "Recents", hint: "⌘R", section: "Go" }
     ];
     (ctx.desktops || []).forEach(function (d) {
       if (ctx.audience !== "private" && d.private) return;
-      rows.push({ id: "desktop:" + d.id,
-        label: (d.id === ctx.currentDesktopId ? "● " : "○ ") + d.name,
-        hint: "channel" });
+      rows.push({ id: "desktop:" + d.id, label: d.name,
+        hint: d.id === ctx.currentDesktopId ? "current" : "channel",
+        section: "Channels", current: d.id === ctx.currentDesktopId });
     });
-    rows.push({ id: "audience",
+    rows.push({ id: "audience", section: "Shell",
       label: ctx.audience === "private" ? "Audience: Private" : "Audience: Shared",
       hint: "toggle" });
-    rows.push({ id: "help", label: "Shortcuts", hint: "⌘?" });
+    rows.push({ id: "help", label: "Shortcuts", hint: "⌘?", section: "Shell" });
     return rows;
   }
   // Exact-resume snapshot: guide open captures focus/scroll/page;
@@ -480,7 +480,7 @@
   state = arrive(state, here, document.title, Date.now(), DESKTOPS);
   persist(state);
 
-  var BAR_H = 30;
+  var BAR_H = 38;
   var maximized = false, openMenu = null, helpOpen = false;
   var lastFocus = null, badgeCount = null;
   try {
@@ -489,52 +489,74 @@
   } catch (e) {}
 
   var style = document.createElement("style");
+  // Deus theme: Avery's own rice (ajmwagar/dotfiles + vim-deus).
+  // Slate/green, square, 4px borders, no blur. Input is commercial:
+  // named in stack only, never bundled; licensing is Avery's call.
   style.textContent =
+    ":root{--deus-bg:#242a32;--deus-raise:#2c323b;--deus-inactive:#383c4a;" +
+    "--deus-fg:#eaeaea;--deus-dim:#9aa3ad;--deus-green:#98c379;--deus-green-soft:#8ec07c;" +
+    "--deus-red:#fb4934;--deus-yellow:#fabd2f;--deus-blue:#83a598;--deus-purple:#c678dd;" +
+    "--deus-teal:#70c0ba;--deus-font:'Input Sans Condensed','Input Sans',system-ui,sans-serif;" +
+    "--deus-mono:'Input Mono Condensed','Input Mono',ui-monospace,monospace}" +
     "#canvas-shell{position:fixed;top:0;left:0;right:0;height:" + BAR_H + "px;z-index:2147483640;" +
-    "display:flex;align-items:center;gap:2px;padding:0 8px;box-sizing:border-box;" +
-    "background:rgba(5,9,12,.94);border-bottom:1px solid #164e63;color:#e8fbff;" +
-    "font:12px -apple-system,system-ui,sans-serif;user-select:none;-webkit-user-select:none}" +
-    "#canvas-shell button{background:transparent;color:#a5f3fc;border:0;border-radius:6px;" +
-    "padding:4px 8px;font:inherit;cursor:pointer;white-space:nowrap}" +
-    "#canvas-shell button:hover{background:#0b2231;color:#fff}" +
-    "#canvas-shell button:disabled{color:#3f5a6b;cursor:default;background:transparent}" +
-    "#canvas-shell .cs-crumb{color:#7d93a5;padding:0 1px}" +
-    "#canvas-shell .cs-here{color:#e8fbff;font-weight:600;padding:4px 4px;white-space:nowrap}" +
+    "display:flex;align-items:stretch;gap:0;padding:0 10px;box-sizing:border-box;overflow:hidden;" +
+    "background:var(--deus-bg);border-bottom:4px solid var(--deus-green);color:var(--deus-fg);" +
+    "font:15px var(--deus-font);user-select:none;-webkit-user-select:none}" +
+    "#canvas-shell button{background:transparent;color:var(--deus-green);border:0;border-radius:0;" +
+    "padding:0 10px;font:inherit;cursor:pointer;white-space:nowrap}" +
+    "#canvas-shell button:hover{background:var(--deus-raise);color:var(--deus-fg)}" +
+    "#canvas-shell button:focus-visible{outline:2px solid var(--deus-green);outline-offset:-2px}" +
+    "#canvas-shell button:disabled{color:#4c5563;cursor:default;background:transparent}" +
+    "#canvas-shell .cs-crumb{color:var(--deus-dim);align-self:center}" +
+    "#canvas-shell .cs-here{color:var(--deus-fg);font-weight:700;padding:0 6px;white-space:nowrap;align-self:center}" +
     "#canvas-shell .cs-spacer{flex:1}" +
-    "#canvas-shell .cs-badge{background:#7f1d1d;color:#fecaca;border-radius:999px;" +
-    "padding:1px 7px;font-weight:700}" +
-    "#canvas-shell .cs-pill{border:1px solid #164e63;border-radius:999px;color:#67e8f9}" +
-    "#canvas-shell .cs-clock{color:#7d93a5;font-variant-numeric:tabular-nums;padding:0 4px}" +
-    ".cs-menu{position:fixed;top:" + (BAR_H + 4) + "px;z-index:2147483641;min-width:220px;" +
-    "background:#05090c;border:1px solid #164e63;border-radius:10px;padding:4px;" +
-    "box-shadow:0 18px 50px rgba(0,0,0,.7);font:12px -apple-system,system-ui,sans-serif;color:#e8fbff}" +
-    ".cs-menu button{display:flex;width:100%;box-sizing:border-box;background:transparent;color:#e8fbff;" +
-    "border:0;border-radius:6px;padding:7px 10px;font:inherit;cursor:pointer;text-align:left;gap:8px}" +
-    ".cs-menu button:hover{background:#0b2231}" +
-    ".cs-menu .cs-hint{margin-left:auto;color:#7d93a5}" +
+    "#canvas-shell .cs-badge{background:var(--deus-red);color:#242a32;padding:2px 8px;font-weight:700;align-self:center}" +
+    "#canvas-shell .cs-pill{background:var(--deus-green);color:#242a32;font-weight:700;" +
+    "clip-path:polygon(10px 0,100% 0,calc(100% - 10px) 100%,0 100%);padding:0 18px}" +
+    "#canvas-shell .cs-clock{background:var(--deus-yellow);color:#242a32;font-family:var(--deus-mono);" +
+    "font-weight:700;padding:0 16px;display:flex;align-items:center;" +
+    "clip-path:polygon(10px 0,100% 0,100% 100%,0 100%)}" +
+    ".cs-menu{position:fixed;top:" + (BAR_H + 4) + "px;z-index:2147483641;min-width:260px;" +
+    "background:rgba(36,42,50,.97);border:4px solid var(--deus-green);border-radius:0;padding:6px;" +
+    "box-shadow:1px 1px 5px rgba(0,0,0,.3);font:14px var(--deus-font);color:var(--deus-fg)}" +
+    ".cs-menu button{display:flex;width:100%;box-sizing:border-box;background:transparent;color:var(--deus-green);" +
+    "border:0;border-radius:0;padding:8px 10px;font:inherit;cursor:pointer;text-align:left;gap:8px}" +
+    ".cs-menu button:hover{background:var(--deus-green);color:#242a32}" +
+    ".cs-menu .cs-hint{margin-left:auto;color:var(--deus-dim);font-family:var(--deus-mono)}" +
     "#canvas-shell-help{position:fixed;inset:0;z-index:2147483642;display:none;" +
-    "background:rgba(0,0,0,.55);font:13px -apple-system,system-ui,sans-serif}" +
-    "#canvas-shell-help .cs-card{width:min(480px,92vw);margin:10vh auto;background:#05090c;" +
-    "border:1px solid #164e63;border-radius:14px;color:#e8fbff;padding:18px 22px;" +
-    "box-shadow:0 24px 80px rgba(0,0,0,.7)}" +
-    "#canvas-shell-help td{padding:3px 14px 3px 0;color:#cbd5e1}" +
-    "#canvas-shell-help td:first-child{color:#67e8f9;font-family:ui-monospace,monospace;white-space:nowrap}" +
-    "#canvas-shell button{transition:background 140ms ease-out,color 140ms ease-out}" +
-    ".cs-menu{transition:opacity 140ms ease-out}" +
+    "background:rgba(10,13,16,.38);font:14px var(--deus-font)}" +
+    "#canvas-shell-help .cs-card{width:min(540px,92vw);margin:10vh auto;background:rgba(36,42,50,.97);" +
+    "border:4px solid var(--deus-green);border-radius:0;color:var(--deus-fg);padding:18px 22px;" +
+    "box-shadow:1px 1px 5px rgba(0,0,0,.3)}" +
+    "#canvas-shell-help td{padding:4px 16px 4px 0;color:var(--deus-fg)}" +
+    "#canvas-shell-help td:first-child{color:var(--deus-green);font-family:var(--deus-mono);white-space:nowrap}" +
     "#canvas-shell-guide{position:fixed;inset:0;z-index:2147483642;display:none;" +
-    "background:rgba(0,0,0,.45);font:13px -apple-system,system-ui,sans-serif}" +
-    "#canvas-shell-guide .cs-card{width:min(420px,92vw);margin:8vh auto;background:rgba(5,9,12,.96);" +
-    "border:1px solid #164e63;border-radius:14px;color:#e8fbff;padding:14px;" +
-    "box-shadow:0 24px 80px rgba(0,0,0,.7);backdrop-filter:blur(14px)}" +
-    "#canvas-shell-guide button{display:flex;width:100%;box-sizing:border-box;background:transparent;" +
-    "color:#e8fbff;border:0;border-radius:8px;padding:9px 12px;font:inherit;cursor:pointer;text-align:left}" +
-    "#canvas-shell-guide button:hover{background:#0b2231}" +
-    "#canvas-shell-guide .cs-hint{margin-left:auto;color:#7d93a5}" +
-    "#canvas-shell .cs-grade{border:1px solid #164e63;border-radius:999px;color:#7d93a5;padding:1px 7px}" +
-    "@media (prefers-reduced-motion: reduce){#canvas-shell button,.cs-menu{transition:none}}" +
+    "background:rgba(10,13,16,.34);font:17px var(--deus-mono)}" +
+    "#canvas-shell-guide .cs-card{width:min(640px,92vw);max-height:88vh;overflow:auto;margin:6vh auto;" +
+    "background:#242a32;border:4px solid var(--deus-green);border-radius:0;color:var(--deus-green);" +
+    "padding:15px 0 10px;box-sizing:border-box;box-shadow:1px 1px 5px rgba(0,0,0,.3)}" +
+    "#canvas-shell-guide .cs-title{display:flex;align-items:baseline;gap:12px;margin:0 15px 8px}" +
+    "#canvas-shell-guide .cs-title b{font-size:19px;color:var(--deus-green);font-weight:700}" +
+    "#canvas-shell-guide .cs-title span{margin-left:auto;color:var(--deus-dim);font-size:13px}" +
+    "#canvas-shell-guide .cs-section{color:var(--deus-teal);font-size:11px;font-weight:700;letter-spacing:.16em;" +
+    "text-transform:uppercase;margin:14px 15px 4px}" +
+    "#canvas-shell-guide button{display:flex;align-items:center;width:100%;box-sizing:border-box;background:transparent;" +
+    "color:var(--deus-green);border:0;border-radius:0;padding:8px 15px;font:inherit;cursor:pointer;text-align:left}" +
+    "#canvas-shell-guide button:hover{background:var(--deus-raise)}" +
+    "#canvas-shell-guide button.cs-selected{background:var(--deus-green);color:#242a32;font-weight:700}" +
+    "#canvas-shell-guide button:focus-visible{outline:none}" +
+    "#canvas-shell-guide .cs-dot{width:8px;height:8px;border-radius:0;border:2px solid var(--deus-dim);margin-right:12px;flex:none}" +
+    "#canvas-shell-guide .cs-current .cs-dot{background:var(--deus-green);border-color:var(--deus-green)}" +
+    "#canvas-shell-guide .cs-selected .cs-dot{border-color:#242a32}" +
+    "#canvas-shell-guide .cs-selected.cs-current .cs-dot{background:#242a32}" +
+    "#canvas-shell-guide .cs-hint{margin-left:auto;color:var(--deus-dim);font-size:13px;padding-left:24px;white-space:nowrap}" +
+    "#canvas-shell-guide .cs-selected .cs-hint{color:#242a32}" +
+    "#canvas-shell .cs-grade{color:#242a32;background:var(--deus-purple);padding:0 16px;" +
+    "font:700 13px var(--deus-mono);white-space:nowrap;display:flex;align-items:center;" +
+    "clip-path:polygon(10px 0,100% 0,calc(100% - 10px) 100%,0 100%)}" +
+    "#canvas-shell .cs-grade.cs-warn{background:var(--deus-yellow)}" +
+    "@media (prefers-reduced-motion: reduce){#canvas-shell button{transition:none}}" +
     (parseUrl(here).port === "8899"
-      // Terminal bridge has its own host bar + absolute term; push both
-      // below the shell instead of covering its buttons.
       ? "#bar{margin-top:" + BAR_H + "px}#term{top:" + (45 + BAR_H) + "px !important}"
       : parseUrl(here).port === "8901"
         ? "body{padding-top:" + BAR_H + "px !important;box-sizing:border-box}"
@@ -643,7 +665,7 @@
     bar.appendChild(fwdBtn);
     bar.appendChild(barButton("⌂ Mission", "Home / Mission (⌘0)", goHome));
 
-    breadcrumbs(here, document.title).forEach(function (crumb, i) {
+    breadcrumbs(here, document.title).slice(1).forEach(function (crumb, i) {
       if (i > 0) bar.appendChild(el("span", "cs-crumb", "/"));
       if (crumb.target) {
         bar.appendChild(barButton(crumb.label, crumb.label, (function (t) {
@@ -655,7 +677,7 @@
     });
 
     var desk = currentDesktop();
-    var deskBtn = barButton((desk ? desk.name : "Desktops") + " ▾",
+    var deskBtn = barButton("Desktops ▾",
       "Desktop quick-switch (full grid on Mission)", function () { desktopMenu(deskBtn); });
     bar.appendChild(deskBtn);
     bar.appendChild(barButton("⌘K Apps", "Spore launcher (⌘K)", openLauncher));
@@ -670,13 +692,15 @@
     bar.appendChild(badgeEl);
     paintBadge();
 
+    bar.appendChild(el("span", "cs-spacer"));
     if (CONFIG.grade) {
       var gb = gradeBadge(CONFIG.grade, CONFIG.backing);
-      var gradeEl = el("span", "cs-grade", gb.label);
+      var gradeEl = el("span", "cs-grade" + (gb.warn ? " cs-warn" : ""), gb.label);
       gradeEl.title = "Shell grade " + gb.grade + ", backing " + gb.backing;
       bar.appendChild(gradeEl);
     }
-    bar.appendChild(el("span", "cs-spacer"));
+    bar.appendChild(barButton("Guide", "Guide / control center (⌘G)",
+      function () { toggleGuide(); }));
     audienceEl = barButton("", "Audience mode — click to toggle private/shared", toggleAudience);
     audienceEl.className = "cs-pill";
     bar.appendChild(audienceEl);
@@ -753,7 +777,15 @@
   var guide = document.createElement("div");
   guide.id = "canvas-shell-guide";
   document.documentElement.appendChild(guide);
-  var guideOpen = false, guideSnap = null;
+  var guideOpen = false, guideSnap = null, guideSel = 0, guideBtns = [];
+  function paintGuideSel() {
+    guideBtns.forEach(function (b, i) {
+      var on = i === guideSel;
+      b.className = (b.className || "").replace(/ ?cs-selected/g, "") +
+        (on ? " cs-selected" : "");
+      if (on && b.focus) b.focus({ preventScroll: true });
+    });
+  }
   function toggleGuide(force) {
     var open = typeof force === "boolean" ? force : !guideOpen;
     if (open === guideOpen) return;
@@ -764,17 +796,32 @@
         (window.scrollY || 0), here);
       var cur = currentDesktop();
       var card = el("div", "cs-card");
-      card.appendChild(el("b", null, "Guide"));
+      var title = el("div", "cs-title");
+      title.appendChild(el("b", null, "guide:"));
+      title.appendChild(el("span", null, "Esc resumes exactly where you were"));
+      card.appendChild(title);
+      guideSel = 0; guideBtns = [];
+      var lastSection = null;
       guideRows({ audience: audience, desktops: DESKTOPS,
         currentDesktopId: cur && cur.id }).forEach(function (row) {
-        var b = el("button");
+        if (row.section && row.section !== lastSection) {
+          lastSection = row.section;
+          card.appendChild(el("div", "cs-section", row.section));
+        }
+        var b = el("button", row.current ? "cs-current" : null);
+        if (row.section === "Channels") b.appendChild(el("span", "cs-dot"));
         b.appendChild(el("span", null, row.label));
         if (row.hint) b.appendChild(el("span", "cs-hint", row.hint));
+        b.addEventListener("mouseenter", function () {
+          guideSel = guideBtns.indexOf(b); paintGuideSel();
+        });
         b.addEventListener("click", function () { guideAction(row.id); });
+        guideBtns.push(b);
         card.appendChild(b);
       });
       guide.innerHTML = ""; guide.appendChild(card);
       guide.style.display = "block";
+      paintGuideSel();
     } else {
       guide.style.display = "none";
       // Exact resume: restore scroll + focus captured at open.
@@ -832,6 +879,16 @@
   }
 
   document.addEventListener("keydown", function (ev) {
+    if (guideOpen && (ev.key === "ArrowDown" || ev.key === "ArrowUp")) {
+      ev.preventDefault();
+      guideSel = (guideSel + (ev.key === "ArrowDown" ? 1 : -1) +
+        guideBtns.length) % guideBtns.length;
+      paintGuideSel();
+      return;
+    }
+    if (guideOpen && ev.key === "Enter" && guideBtns[guideSel]) {
+      ev.preventDefault(); guideBtns[guideSel].click(); return;
+    }
     var action = shortcutFor(
       { meta: ev.metaKey, ctrl: ev.ctrlKey, shift: ev.shiftKey, key: ev.key },
       isTyping(ev));

@@ -280,7 +280,9 @@ check("channelStep wraps and skips private for shared audience", () => {
 check("guide rows: shell only, private desktop hidden when shared", () => {
   const priv = core.guideRows({ audience: "private", desktops: DESKS, currentDesktopId: "fpl" });
   assert.ok(priv.some(r => r.id === "desktop:personal"));
-  assert.ok(priv.find(r => r.id === "desktop:fpl").label.startsWith("●"));
+  assert.strictEqual(priv.find(r => r.id === "desktop:fpl").current, true);
+  assert.strictEqual(priv.find(r => r.id === "desktop:fpl").section, "Channels");
+  assert.strictEqual(priv[0].section, "Now");
   const shared = core.guideRows({ audience: "shared", desktops: DESKS, currentDesktopId: "fpl" });
   assert.ok(!shared.some(r => r.id === "desktop:personal"));
   assert.strictEqual(shared[0].id, "resume");
@@ -338,7 +340,7 @@ check("DOM: guide opens/closes, grade pill paints, latency exposed", () => {
   const { sandbox, listeners } =
     makeDom("http://127.0.0.1:8897/mission-neo?screen=neo", {}, cfg);
   const bar = sandbox.document.documentElement.children.find(c => c.id === "canvas-shell");
-  assert.ok(bar.children.some(c => c.className === "cs-grade" &&
+  assert.ok(bar.children.some(c => c.className.startsWith("cs-grade") &&
     c._text === "tests · fixture"), "grade pill");
   assert.strictEqual(bar.dataset.background, "dark");
   const guide = sandbox.document.documentElement.children
