@@ -138,7 +138,7 @@ fn launcher_script(get: impl Fn(&str) -> Option<String>) -> String {
  {{"id":"dev.fungos.files","name":"Files","summary":"VFS files","surface":"web","health":"healthy","running":true,"private":true,"host":"agora","target":"https://files.myc/"}},
  {{"id":"dev.fungos.vnc","name":"VNC","summary":"Remote desktop · owner only","surface":"web","health":"healthy","running":true,"private":true,"host":"agora","target":""}},
  {{"id":"dev.fungos.marbles","name":"Marbles","summary":"Boards · native, unsigned/inactive","surface":"native","health":"degraded","running":false,"private":true,"host":"Studio/agora","target":""}},
- {{"id":"dev.fungos.terminal","name":"Terminal","summary":"Fleet terminal","surface":"native","health":"healthy","running":false,"private":true,"host":"Studio/agora/Neo","target":""}},
+ {{"id":"dev.fungos.terminal","name":"Terminal","summary":"Fleet terminal · fpl-mux agora/pris/batty + S22 serial","surface":"web","health":"healthy","running":true,"private":true,"host":"agora/pris/batty/Neo-serial","target":"http://127.0.0.1:8899/"}},
  {{"id":"dev.fungos.store","name":"Store","summary":"Spore store","surface":"mu","health":"healthy","running":false,"private":false,"host":"Studio/agora","target":""}},
  {{"id":"dev.fungos.inbox","name":"Inbox","summary":"Unibus inbox","surface":"mu","health":"healthy","running":false,"private":true,"host":"Studio/agora","target":""}}
 ]"#
