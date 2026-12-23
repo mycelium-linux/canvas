@@ -1,0 +1,108 @@
+; ONE person-page definition (Avery 2026-12-22 22:06 PT: Duncan and
+; Dad must not fragment; one Loam image definition, update lands in
+; git). Dad, Duncan, John, everyone render through person-page/page;
+; only data differs. Signal-first: photo + name + one-line state,
+; primary signal huge, max 3 open threads, empty slots absent,
+; freshness silent unless stale. Resident in live mu image;
+; canonical source in mycelium-linux/canvas (config/mu/person.soil).
+(defun person-page/version () "0.1.0-signal")
+(defun person-page/marker () "m2")
+(defun person-page/css ()
+  (str "*{box-sizing:border-box}body{margin:0;background:#000;color:#eaf6ff;"
+       "font:600 20px system-ui;padding:44px 52px}"
+       ".hd{display:flex;gap:26px;align-items:center}"
+       ".hd img,.mono{width:104px;height:104px;border-radius:50%;object-fit:cover;"
+       "border:2px solid #22d3ee;display:flex;align-items:center;justify-content:center;"
+       "font-size:40px;background:#0b2233;color:#7dd3fc;flex:0 0 auto}"
+       "h1{font-size:56px;margin:0;line-height:1}"
+       ".sub{color:#8fb8cc;font-size:21px;margin-top:8px;font-weight:550}"
+       ".signal{margin:44px 0 8px;font-size:44px;line-height:1.15;color:#fff}"
+       ".signal b{color:#22d3ee}"
+       ".act{display:inline-block;margin-top:22px;padding:14px 26px;border-radius:999px;"
+       "background:#22d3ee;color:#00131c;font-size:22px;font-weight:800;border:0;cursor:pointer}"
+       ".threads{margin-top:46px;display:flex;flex-direction:column;gap:16px;max-width:900px}"
+       ".th{font-size:24px;color:#d7ecf7;font-weight:600}"
+       ".th span{color:#7fa6ba;font-weight:550}"
+       ".apps{margin-top:44px;color:#8fb8cc;font-size:19px;line-height:1.7;font-weight:550}"
+       ".apps b{color:#d7ecf7}"
+       ".age{position:fixed;right:26px;bottom:20px;color:#5b7d8f;font-size:14px}"
+       ".row{display:flex;gap:20px;align-items:center;padding:17px 8px;cursor:pointer;"
+       "border-bottom:1px solid #12303f}"
+       ".row:hover{background:#061824}.row .nm{font-size:30px;flex:1}"
+       ".row .why{color:#8fb8cc;font-size:19px;font-weight:550}"
+       ".row .wait{color:#22d3ee;font-size:24px;min-width:74px;text-align:right}"
+       ".more{color:#5b7d8f;font-size:18px;padding:18px 8px;font-weight:550}"
+       ".chips{display:flex;gap:10px;flex-wrap:wrap;margin:26px 0}"
+       ".chip{border:1px solid #16455c;color:#9fd8f2;border-radius:999px;padding:7px 16px;font-size:16px}"
+       ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:18px}"
+       ".card{display:block;background:#061824;border:1px solid #12303f;border-radius:16px;"
+       "padding:20px;color:#eaf6ff;text-decoration:none}"
+       ".card .t{font-size:21px;line-height:1.3}.card .w{color:#8fb8cc;font-size:16px;"
+       "margin-top:9px;font-weight:550;line-height:1.4}"))
+(defun person-page/shell (title inner)
+  (str "<!doctype html><html><head><meta charset=utf-8><title>" title
+       "</title><style>" (person-page/css) "</style></head><body>" inner
+       "<div class=age data-marker=\"" (person-page/marker) "\"></div>"
+       "<script>function goPerson(id){var scr=new URLSearchParams(location.search).get('screen')||'neo';"
+       "fetch('/go/'+scr+'/person-page/'+id).then(function(r){return r.text()}).then(function(t){t=t.trim();"
+       "if(t&&t.indexOf(' ')<0)location.href='/'+t+'?screen='+scr})}</script>"
+       "</body></html>"))
+; threads/apps are pre-rendered slot HTML; empty string = absent.
+(defun person-page/page (name initial sub photo signal action threads apps)
+  (person-page/shell name
+    (str "<div class=hd>"
+         (if (= photo "")
+             (str "<div class=mono>" initial "</div>")
+             (str "<img src=\"" photo "\">"))
+         "<div><h1>" name "</h1><div class=sub>" sub "</div></div></div>"
+         (if (= signal "") ""
+             (str "<div class=signal>" signal "</div>"))
+         (if (= action "") ""
+             (str "<button class=act>" action "</button>"))
+         (if (= threads "") ""
+             (str "<div class=threads>" threads "</div>"))
+         (if (= apps "") ""
+             (str "<div class=apps>" apps "</div>")))))
+(defun person-page/thread (text why)
+  (str "<div class=th>" text " <span>" why "</span></div>"))
+(defun person-page/app-line (name note)
+  (str "<div><b>" name "</b> · " note "</div>"))
+; --- data (refresher re-evals these defuns; renderers never change) --
+(defun person-page/data-dad ()
+  (person-page/page "Dad" "D" "James Wagar · FPL"
+    "/backgrounds/dad.jpg"
+    "Waiting on you · <b>3w</b> · LinkedIn"
+    "Draft reply"
+    (str (person-page/thread "Accept the Sweeper repo invite" "expires ~Dec 27")
+         (person-page/thread "Snapshot seam + Last Watch spore id" "decide with JW")
+         (person-page/thread "Monthly update: Boxing Day or Dec 28?" "his question"))
+    (str (person-page/app-line "Beeper Sweeper" "needs-reply queue, live on Studio")
+         (person-page/app-line "Last Watch" "life-update digest, sidecar next"))))
+(defun person-page/data-duncan ()
+  (person-page/page "Duncan" "D" "Duncan Ledwith · NZ"
+    ""
+    "NZ project · <b>website factory</b> + Māori sovereign AI data"
+    ""
+    (str (person-page/thread "Te Ara Hou catchup" "with Temuera + Dad")
+         (person-page/thread "NZ layout: Duncan in orbit" "map full-height right"))
+    ""))
+(defun person-page/row (id name why wait)
+  (str "<div class=row onclick=\"goPerson('" id "')\">"
+       "<div class=nm>" name "</div><div class=why>" why "</div>"
+       "<div class=wait>" wait "</div></div>"))
+(defun person-page/list ()
+  (person-page/shell "People"
+    (str "<h1>Needs you</h1><div style='margin-top:30px'>"
+         (person-page/row "james-wagar" "Dad" "LinkedIn" "3w")
+         (person-page/row "nishant-talaviya" "Nishant" "LinkedIn" "2w")
+         (person-page/row "clayton-gardner" "Clayton" "LinkedIn" "8d")
+         (person-page/row "hermes-agent" "Hermes" "Telegram · 2 unread" "2w")
+         "</div><div class=more>+ 11 more waiting</div>")))
+(defun links/card (title why url)
+  (str "<a class=card href=\"" url "\" target=_blank><div class=t>" title
+       "</div><div class=w>" why "</div></a>"))
+(defun links/page (cards chips hidden)
+  (person-page/shell "Links"
+    (str "<h1>Links worth it</h1><div class=chips>" chips "</div>"
+         "<div class=grid>" cards "</div>"
+         "<div class=more>" hidden "</div>")))
