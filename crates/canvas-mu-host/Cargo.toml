@@ -1,0 +1,17 @@
+[package]
+name = "canvas-mu-host"
+version = "0.1.0"
+edition = "2024"
+license = "LicenseRef-Proprietary"
+description = "Native macOS Mu host: WKWebView window hosting the registered Canvas Mu screen surface"
+
+# Detached from the canvas workspace on purpose: the workspace resolves
+# sibling checkouts (../soil, ../unibus) that a laptop build host may not
+# have. This host must build standalone on Neo/Studio with only crates.io.
+[workspace]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.5"
+objc2-foundation = { version = "0.2", features = ["all"] }
+objc2-app-kit = { version = "0.2", features = ["all"] }
+objc2-web-kit = { version = "0.2", features = ["all"] }
