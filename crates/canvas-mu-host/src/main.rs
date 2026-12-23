@@ -345,7 +345,7 @@ fn main() {
                     true,
                 )
             };
-            unsafe { config.userContentController().addUserScript(&script) };
+            config.userContentController().addUserScript(&script);
             eprintln!("canvas-mu-host: DE shell injected (nonce {nonce})");
         }
     }
