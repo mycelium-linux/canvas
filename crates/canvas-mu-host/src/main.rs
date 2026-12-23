@@ -239,11 +239,13 @@ fn shell_script(get: impl Fn(&str) -> Option<String>, nonce: &str) -> Option<Str
         })
         .collect::<Vec<_>>()
         .join(",");
-    let grade = match get("CANVAS_SHELL_GRADE").as_deref() {
+    let grade_env = get("CANVAS_SHELL_GRADE");
+    let grade = match grade_env.as_deref() {
         Some(g @ ("tests" | "built" | "ran" | "e2e")) => g,
         _ => "tests",
     };
-    let backing = match get("CANVAS_SHELL_BACKING").as_deref() {
+    let backing_env = get("CANVAS_SHELL_BACKING");
+    let backing = match backing_env.as_deref() {
         Some(b @ ("live" | "fixture" | "cached" | "stale")) => b,
         _ => "live",
     };
