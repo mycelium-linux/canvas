@@ -2,7 +2,9 @@
 // catalog JSON is substituted by the host (__CANVAS_LAUNCHER_CATALOG__).
 // Keyboard-first: Cmd/Ctrl-K or the corner button opens, type to fuzzy
 // search, arrows + Enter launch, Esc closes. Launch navigates directly
-// (never select+poll, which throttles to ~60s when occluded).
+// (select+poll throttles to ~60s when occluded) but syncs the screen
+// selection first, or the page's /state poll yanks back to the
+// previously selected page (2026-12-22 Personal bug).
 (function () {
   if (window.__canvasLauncher) return;
   var catalog = __CANVAS_LAUNCHER_CATALOG__;
@@ -110,7 +112,14 @@
     try { localStorage.setItem("canvas-launcher-recents", JSON.stringify(recents)); } catch (err) {}
     console.log("canvas-launcher launch " + e.id + " in " + Math.round(performance.now() - t0) + "ms");
     close();
-    window.location.href = e.target; // direct navigation, no select-poll
+    try {
+      var u = new URL(e.target), scr = u.searchParams.get("screen");
+      var slug = u.pathname.replace(/^\//, "").replace(/\.html$/, "");
+      if (scr && slug && slug.indexOf("/") < 0)
+        fetch(u.origin + "/select/" + encodeURIComponent(scr) + "/" +
+          encodeURIComponent(slug), { keepalive: true }).catch(function () {});
+    } catch (err) {}
+    window.location.href = e.target; // direct navigation, selection synced
   }
   function show() {
     if (audience === "tv") return; // TV view-only, never types

@@ -2,7 +2,12 @@
 // as launcher.js, so the bar exists on every surface the webview shows:
 // Mu pages (8897), terminal bridge (8899), agent chats (8901), and any
 // spore web surface navigated to directly. It navigates Avery's own
-// webview only — never select+poll, never flips the TV (page-hold).
+// webview only and never flips the TV (page-hold). Mu pages carry a
+// server-injected /state poll that follows select/<screen>/<page>;
+// a direct shell navigation that does not sync the selection is
+// yanked back to the previously selected page within ~2 poll ticks
+// (2026-12-22: forced back to Personal). So every shell move to a Mu
+// page — and arrival on one — first syncs select for this screen.
 //
 // State (back/forward stacks, last surface, recents) lives in
 // localStorage, which is per-origin, so shell-initiated navigations
@@ -56,6 +61,17 @@
       port: colon > 0 ? hostport.slice(colon + 1) : "",
       path: m[3] || "/", query: m[4] || ""
     };
+  }
+  // Server selection sync URL for a Mu page on BASE, else null
+  // (terminal/agents/external/root never sync: root serves whatever
+  // page is already selected, the others have no screen state).
+  function selectUrl(url, base, screen) {
+    var u = parseUrl(url), b = parseUrl(base || BASE);
+    if (!u.host || u.host !== b.host || u.port !== b.port) return null;
+    var slug = u.path.replace(/^\//, "").replace(/\.html$/, "");
+    if (!slug || slug.indexOf("/") >= 0) return null;
+    return (base || BASE).replace(/\/$/, "") + "/select/" +
+      encodeURIComponent(screen || SCREEN) + "/" + encodeURIComponent(slug);
   }
   function stripFragment(url) { return String(url || "").split("#")[0]; }
   function normUrl(url) {
@@ -230,7 +246,8 @@
     encodeState: encodeState, decodeState: decodeState,
     withStateFragment: withStateFragment, stateFromFragment: stateFromFragment,
     blockedCount: blockedCount, shortcutFor: shortcutFor,
-    parseUrl: parseUrl, normUrl: normUrl, titleCase: titleCase
+    parseUrl: parseUrl, normUrl: normUrl, titleCase: titleCase,
+    selectUrl: selectUrl
   };
   if (typeof module !== "undefined" && module.exports) module.exports = core;
   if (typeof document === "undefined" || typeof window === "undefined") return;
@@ -250,6 +267,14 @@
   }
   function persist(state) {
     try { localStorage.setItem(STORE_KEY, encodeState(state)); } catch (e) {}
+  }
+  // Tell the screen server this window is on `url`'s page, so its
+  // /state poll holds the page instead of yanking back to the
+  // previously selected one. Fire-and-forget; arrival re-syncs.
+  function syncSelect(url) {
+    var u = selectUrl(url);
+    if (u && typeof fetch !== "undefined")
+      try { fetch(u, { keepalive: true }).catch(function () {}); } catch (e) {}
   }
 
   var here = window.location.href;
@@ -273,10 +298,14 @@
     // Restore is not a user move: don't push the root onto back.
     restoreMove.state.back = state.back; restoreMove.state.fwd = state.fwd;
     persist(restoreMove.state);
+    syncSelect(state.last);
     window.location.replace(withStateFragment(state.last, restoreMove.state));
     return;
   }
 
+  // Arrival on a Mu page asserts the selection (covers launcher and
+  // any direct navigation, not just shell moves).
+  syncSelect(here);
   state = arrive(state, here, document.title, Date.now());
   persist(state);
 
@@ -348,6 +377,7 @@
   function navigate(move) {
     if (!move.target) return;
     persist(move.state);
+    syncSelect(move.target);
     window.location.href = withStateFragment(move.target, move.state);
   }
   function goHome() { navigate(goTo(state, HOME, "home")); }

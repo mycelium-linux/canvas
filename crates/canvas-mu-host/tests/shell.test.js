@@ -146,9 +146,10 @@ function makeDom(url, stored, config) {
     return el;
   }
   const storage = Object.assign({}, stored);
-  const navigations = [];
+  const navigations = [], fetches = [];
   const sandbox = {
     console, performance, setInterval: () => 0, Date, JSON, Math, btoa, atob,
+    fetch: u => { fetches.push(u); return Promise.resolve({}); },
     escape, unescape, encodeURIComponent, decodeURIComponent,
     requestAnimationFrame: fn => fn(),
     localStorage: {
@@ -172,7 +173,7 @@ function makeDom(url, stored, config) {
   sandbox.window.__canvasLauncher = { show: () => navigations.push("launcher:show") };
   vm.createContext(sandbox);
   vm.runInContext(src, sandbox);
-  return { sandbox, listeners, navigations, storage };
+  return { sandbox, listeners, navigations, storage, fetches };
 }
 const CFG = { base: "http://127.0.0.1:8897", screen: "neo", audience: "private",
   terminal: "http://127.0.0.1:8899/", agents: "http://127.0.0.1:8901/",
@@ -220,6 +221,32 @@ check("DOM: typing in xterm — Esc passes, Cmd-[ still backs", () => {
   keydown({ metaKey: false, ctrlKey: false, shiftKey: false, key: "Escape",
     target: xterm, preventDefault() { throw new Error("Esc must pass through"); } });
   assert.strictEqual(navigations.length, 0);
+});
+
+// --- selection sync (2026-12-22: poll yanked shell moves back to
+// the previously selected page, e.g. Personal) ---
+check("selectUrl: Mu pages sync, terminal/agents/root/external do not", () => {
+  const B = "http://127.0.0.1:8897";
+  assert.strictEqual(core.selectUrl(B + "/fpl-neo?screen=neo", B, "neo"),
+    B + "/select/neo/fpl-neo");
+  assert.strictEqual(core.selectUrl(B + "/fpl-transmog-neo.html?screen=neo", B, "neo"),
+    B + "/select/neo/fpl-transmog-neo");
+  assert.strictEqual(core.selectUrl("http://127.0.0.1:8899/", B, "neo"), null);
+  assert.strictEqual(core.selectUrl("http://127.0.0.1:8901/directors", B, "neo"), null);
+  assert.strictEqual(core.selectUrl(B + "/?screen=neo", B, "neo"), null);
+  assert.strictEqual(core.selectUrl("https://twenty.fpl.dev/companies", B, "neo"), null);
+});
+check("DOM: arrival + Cmd-2 desktop switch sync selection before navigating", () => {
+  const { listeners, navigations, fetches } =
+    makeDom("http://127.0.0.1:8897/personal-neo?screen=neo", {}, CFG);
+  assert.ok(fetches.includes("http://127.0.0.1:8897/select/neo/personal-neo"),
+    "arrival sync: " + fetches.join(","));
+  listeners.keydown[0]({ metaKey: true, ctrlKey: false, shiftKey: false, key: "2",
+    target: { tagName: "BODY" }, preventDefault() {} });
+  assert.ok(fetches.includes("http://127.0.0.1:8897/select/neo/fpl-neo"),
+    "switch sync: " + fetches.join(","));
+  assert.ok(navigations[0].startsWith("http://127.0.0.1:8897/fpl-neo?screen=neo#shell="),
+    navigations[0]);
 });
 
 console.log("\n" + passed + " checks passed");
