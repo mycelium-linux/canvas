@@ -68,10 +68,17 @@
 (defun person-page/app-line (name note)
   (str "<div><b>" name "</b> · " note "</div>"))
 ; --- data (refresher re-evals these defuns; renderers never change) --
+(defun person-page/dad-signal () "Waiting on you · <b>3w</b> · LinkedIn")
+(defun person-page/list-rest () "+ 11 more waiting")
+(defun person-page/list-data ()
+  (str (person-page/row "james-wagar" "Dad" "LinkedIn" "3w")
+        (person-page/row "nishant-talaviya" "Nishant" "LinkedIn" "2w")
+        (person-page/row "clayton-gardner" "Clayton" "LinkedIn" "8d")
+        (person-page/row "hermes-agent" "Hermes" "Telegram · 2 unread" "2w")))
 (defun person-page/data-dad ()
   (person-page/page "Dad" "D" "James Wagar · FPL"
     "/backgrounds/dad.jpg"
-    "Waiting on you · <b>3w</b> · LinkedIn"
+    (person-page/dad-signal)
     "Draft reply"
     (str (person-page/thread "Accept the Sweeper repo invite" "expires ~Dec 27")
          (person-page/thread "Snapshot seam + Last Watch spore id" "decide with JW")
@@ -93,11 +100,8 @@
 (defun person-page/list ()
   (person-page/shell "People"
     (str "<h1>Needs you</h1><div style='margin-top:30px'>"
-         (person-page/row "james-wagar" "Dad" "LinkedIn" "3w")
-         (person-page/row "nishant-talaviya" "Nishant" "LinkedIn" "2w")
-         (person-page/row "clayton-gardner" "Clayton" "LinkedIn" "8d")
-         (person-page/row "hermes-agent" "Hermes" "Telegram · 2 unread" "2w")
-         "</div><div class=more>+ 11 more waiting</div>")))
+         (person-page/list-data)
+         "</div><div class=more>" (person-page/list-rest) "</div>")))
 (defun links/card (title why url)
   (str "<a class=card href=\"" url "\" target=_blank><div class=t>" title
        "</div><div class=w>" why "</div></a>"))
