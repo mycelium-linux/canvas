@@ -517,8 +517,11 @@ impl Launcher {
         })
     }
     pub fn matches(&self) -> Vec<&Entry> {
-        let query = self.query.to_lowercase();
-        let mut rows: Vec<_> = self
+        // Fuzzy ranking from canvas-core (shared with Mu-host launcher):
+        // subsequence match, title over detail, unavailable sinks.
+        // Allocation-free per entry so a keystroke stays in budget.
+        let query = self.query.trim();
+        let mut rows: Vec<(i64, &Entry)> = self
             .catalog
             .iter()
             .flat_map(|c| &c.entries)
@@ -533,14 +536,30 @@ impl Launcher {
                 }
                 true
             })
-            .filter(|e| {
-                format!("{} {}", e.title, e.detail)
-                    .to_lowercase()
-                    .contains(&query)
+            .filter_map(|e| {
+                let score = if query.is_empty() {
+                    0
+                } else {
+                    let title = canvas_core::launcher::fuzzy_score(query, &e.title);
+                    let detail =
+                        canvas_core::launcher::fuzzy_score(query, &e.detail).map(|s| s - 60);
+                    [title, detail].into_iter().flatten().max()?
+                };
+                let mut total = i64::from(score) * 1000;
+                if !e.available {
+                    total -= 100_000;
+                }
+                Some((total, e))
             })
             .collect();
-        rows.sort_by_key(|e| !e.title.to_lowercase().starts_with(&query));
-        rows
+        if !query.is_empty() {
+            rows.sort_by(|a, b| {
+                b.0.cmp(&a.0)
+                    .then_with(|| a.1.title.to_lowercase().cmp(&b.1.title.to_lowercase()))
+                    .then_with(|| a.1.id.cmp(&b.1.id))
+            });
+        }
+        rows.into_iter().map(|(_, e)| e).collect()
     }
     /// Change views without changing the owner catalog or its revision.
     pub fn set_scope(&mut self, scope: Scope) {

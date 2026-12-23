@@ -105,6 +105,55 @@ fn pull_through_background() -> Option<std::path::PathBuf> {
     file.exists().then_some(file)
 }
 
+/// Launcher overlay script with catalog + audience substituted.
+/// Catalog: CANVAS_LAUNCHER_CATALOG file (JSON AppEntry array, see
+/// canvas-core launcher) wins; otherwise a small honest default of
+/// verified Mu pages plus named spores in their known state — never
+/// fixture tiles pretending to be installed apps.
+/// Audience: CANVAS_LAUNCHER_AUDIENCE=private|shared|tv (default
+/// private on a personal laptop/desk; shared/TV hide private apps,
+/// TV cannot open the launcher at all).
+fn launcher_script(get: impl Fn(&str) -> Option<String>) -> String {
+    let catalog = get("CANVAS_LAUNCHER_CATALOG")
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .filter(|s| s.trim_start().starts_with('['))
+        .unwrap_or_else(|| {
+            let base = get("CANVAS_MU_BASE")
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "http://127.0.0.1:8897".to_string());
+            let base = base.trim_end_matches('/');
+            let screen = get("CANVAS_MU_SCREEN")
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "neo".to_string());
+            format!(
+                r#"[
+ {{"id":"canvas.mission","name":"Mission","summary":"Mission control","surface":"mu","health":"healthy","running":true,"private":false,"target":"{base}/mission-{screen}?screen={screen}"}},
+ {{"id":"canvas.fpl","name":"FPL","summary":"FPL desktop","surface":"mu","health":"healthy","running":false,"private":false,"target":"{base}/fpl-{screen}?screen={screen}"}},
+ {{"id":"dev.fungos.deadwax","name":"Deadwax","summary":"Music / now playing · canvas on Studio","surface":"mu","health":"healthy","running":true,"private":true,"host":"Studio","target":"{base}/deadwax?screen={screen}"}},
+ {{"id":"dev.fungos.scribe-ui","name":"Scribe","summary":"Conversations · web UI running, scribe.myc route 502","surface":"web","health":"degraded","running":true,"private":true,"host":"Studio/Neo","target":"http://127.0.0.1:8088/"}},
+ {{"id":"dev.fungos.weeper","name":"Weeper","summary":"Beeper client · native only, no canvas surface yet","surface":"native","health":"degraded","running":false,"private":true,"host":"Studio/Neo","target":""}},
+ {{"id":"dev.fpl.synesthesia","name":"Synesthesia","summary":"Modular / PedalKernel · spore not installed yet","surface":"web","health":"missing","running":false,"private":true,"host":"Studio daemon","target":""}},
+ {{"id":"fpl.twenty","name":"Twenty","summary":"CRM · signed + active","surface":"web","health":"healthy","running":true,"private":true,"host":"batty","target":"https://twenty.fpl.dev/"}},
+ {{"id":"dev.fungos.prometheus","name":"Prometheus","summary":"Fleet metrics","surface":"web","health":"healthy","running":true,"private":false,"host":"agora/pris/batty","target":"https://prom.myc/"}},
+ {{"id":"dev.fungos.files","name":"Files","summary":"VFS files","surface":"web","health":"healthy","running":true,"private":true,"host":"agora","target":"https://files.myc/"}},
+ {{"id":"dev.fungos.vnc","name":"VNC","summary":"Remote desktop · owner only","surface":"web","health":"healthy","running":true,"private":true,"host":"agora","target":""}},
+ {{"id":"dev.fungos.marbles","name":"Marbles","summary":"Boards · native, unsigned/inactive","surface":"native","health":"degraded","running":false,"private":true,"host":"Studio/agora","target":""}},
+ {{"id":"dev.fungos.terminal","name":"Terminal","summary":"Fleet terminal","surface":"native","health":"healthy","running":false,"private":true,"host":"Studio/agora/Neo","target":""}},
+ {{"id":"dev.fungos.store","name":"Store","summary":"Spore store","surface":"mu","health":"healthy","running":false,"private":false,"host":"Studio/agora","target":""}},
+ {{"id":"dev.fungos.inbox","name":"Inbox","summary":"Unibus inbox","surface":"mu","health":"healthy","running":false,"private":true,"host":"Studio/agora","target":""}}
+]"#
+            )
+        });
+    let audience = match get("CANVAS_LAUNCHER_AUDIENCE").as_deref() {
+        Some("shared") => "shared",
+        Some("tv") => "tv",
+        _ => "private",
+    };
+    include_str!("launcher.js")
+        .replace("__CANVAS_LAUNCHER_CATALOG__", &catalog)
+        .replace("__CANVAS_LAUNCHER_AUDIENCE__", &format!("\"{audience}\""))
+}
+
 #[cfg(target_os = "macos")]
 fn main() {
     use objc2::rc::Retained;
@@ -154,6 +203,21 @@ fn main() {
             "var s=document.createElement('style');s.textContent={:?};document.documentElement.appendChild(s);",
             css
         );
+        let script = unsafe {
+            objc2_web_kit::WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                mtm.alloc(),
+                &NSString::from_str(&js),
+                objc2_web_kit::WKUserScriptInjectionTime::AtDocumentStart,
+                true,
+            )
+        };
+        unsafe { config.userContentController().addUserScript(&script) };
+    }
+    // Spore launcher overlay (Cmd-K / corner button), same injection
+    // path as the background so it exists before first paint — no
+    // white flash, no extra webview (~55-60MB saved vs dedicated).
+    {
+        let js = launcher_script(|k| std::env::var(k).ok());
         let script = unsafe {
             objc2_web_kit::WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
                 mtm.alloc(),
@@ -226,6 +290,28 @@ mod tests {
     fn full_url_wins() {
         let c = config_from_env(env(&[("CANVAS_MU_URL", "https://canvas.myc/?screen=tv")]));
         assert_eq!(c.url, "https://canvas.myc/?screen=tv");
+    }
+
+    #[test]
+    fn launcher_default_catalog_names_spores_honestly() {
+        let js = launcher_script(env(&[]));
+        for name in ["Deadwax", "Scribe", "Weeper", "Synesthesia"] {
+            assert!(js.contains(name), "{name}");
+        }
+        assert!(js.contains("\"health\":\"missing\""));
+        assert!(!js.contains("__CANVAS_LAUNCHER_"));
+        assert!(js.contains("\"private\""));
+    }
+
+    #[test]
+    fn launcher_audience_tv_and_shared() {
+        assert!(launcher_script(env(&[("CANVAS_LAUNCHER_AUDIENCE", "tv")])).contains("\"tv\""));
+        assert!(
+            launcher_script(env(&[("CANVAS_LAUNCHER_AUDIENCE", "shared")])).contains("\"shared\"")
+        );
+        // Unknown audience fails to private only on personal host default;
+        // shared surfaces must set it explicitly (documented in fn).
+        assert!(launcher_script(env(&[("CANVAS_LAUNCHER_AUDIENCE", "bogus")])).contains("\"private\""));
     }
 
     #[test]

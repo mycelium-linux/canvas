@@ -25,6 +25,7 @@ pub mod gaming_reservation;
 pub mod global_hotkey;
 pub mod hysteresis;
 pub mod lane_windows;
+pub mod launcher;
 pub mod layout;
 pub mod layout_tree;
 pub mod manifest_query;
