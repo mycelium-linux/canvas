@@ -192,8 +192,9 @@ fn shell_script(get: impl Fn(&str) -> Option<String>, nonce: &str) -> Option<Str
     let directors = get("CANVAS_SHELL_DIRECTORS")
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "http://127.0.0.1:8901/api/directors".to_string());
-    let restore = get("CANVAS_SHELL_RESTORE").as_deref() != Some("0")
-        && get("CANVAS_MU_URL").filter(|s| !s.trim().is_empty()).is_none();
+    // Restore only fires on the screen-root URL, so an explicit
+    // CANVAS_MU_URL to a specific surface is never overridden.
+    let restore = get("CANVAS_SHELL_RESTORE").as_deref() != Some("0");
     let desktop_ids: Vec<String> = get("CANVAS_SHELL_DESKTOPS")
         .map(|s| {
             s.split(',')
@@ -458,8 +459,8 @@ mod tests {
     #[test]
     fn shell_disable_restore_and_audience() {
         assert!(shell_script(env(&[("CANVAS_SHELL", "0")]), "n").is_none());
-        let explicit = shell_script(env(&[("CANVAS_MU_URL", "http://x/")]), "n").unwrap();
-        assert!(explicit.contains("\"restore\":false"));
+        let no_restore = shell_script(env(&[("CANVAS_SHELL_RESTORE", "0")]), "n").unwrap();
+        assert!(no_restore.contains("\"restore\":false"));
         let tv = shell_script(env(&[("CANVAS_LAUNCHER_AUDIENCE", "tv")]), "n").unwrap();
         assert!(tv.contains("\"audience\":\"tv\""));
         let custom = shell_script(
