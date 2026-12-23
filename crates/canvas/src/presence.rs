@@ -1,5 +1,6 @@
 use ::canvas::control::{
-    PresenceOccupant, PresencePreview, PresenceSignal, PresenceSignalState, PresenceSnapshot,
+    AudienceMode, PresenceOccupant, PresencePreview, PresenceSignal, PresenceSignalState,
+    PresenceSnapshot,
 };
 use iced::mouse;
 use iced::widget::{canvas, column, container, image, row, stack, text};
@@ -34,8 +35,33 @@ pub(crate) fn rail<'a, Message: 'a>(
     stale: bool,
     palette: PresencePalette,
 ) -> Element<'a, Message> {
+    // Audience orb: Avery's tell. Mode comes from Presence; Canvas
+    // renders it and never re-derives it. Missing mode (old wire)
+    // reads as share/away, never solo.
+    let mode = if stale {
+        AudienceMode::Away
+    } else {
+        AudienceMode::effective(snapshot)
+    };
+    let (mode_label, mode_color) = match mode {
+        AudienceMode::Solo => ("solo", palette.presence),
+        AudienceMode::Share => ("share", palette.warning),
+        AudienceMode::Guest => ("guest", palette.face),
+        AudienceMode::Away => ("away", palette.muted),
+    };
     let zone = column![
-        text(snapshot.zone.as_str()).size(16).color(palette.text),
+        row![
+            canvas(SignalDot {
+                color: mode_color,
+                active: mode != AudienceMode::Away,
+            })
+            .width(Length::Fixed(9.0))
+            .height(Length::Fixed(9.0)),
+            text(snapshot.zone.as_str()).size(16).color(palette.text),
+            text(mode_label).size(11).color(mode_color),
+        ]
+        .spacing(6)
+        .align_y(iced::Alignment::Center),
         text(if stale {
             "Presence stale"
         } else if snapshot.occupied {

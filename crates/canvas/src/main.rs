@@ -18834,6 +18834,18 @@ fn assemble_presence(
         // Expired: the room's occupancy is unknown, not empty and not held.
         assembled.occupants.clear();
         assembled.occupied = false;
+        // Expired presence is away/reserved, never held solo.
+        assembled.privacy = Some(::canvas::control::PresencePrivacy {
+            others_present: true,
+            room_is_private: false,
+            tact: ::canvas::control::DisclosureTact::Reserved,
+        });
+        assembled.audience = Some(::canvas::control::PresenceAudience {
+            mode: ::canvas::control::AudienceMode::Away,
+            reasons: vec!["stale".into()],
+            unaccounted: 0,
+            expires_at_unix_ms: now_unix_ms,
+        });
         return Some(assembled);
     }
     assembled
@@ -20103,6 +20115,8 @@ mod tests {
                     age_ms: 50,
                 },
             }],
+            privacy: None,
+            audience: None,
         };
         let reply = execute(
             &mut app,
@@ -20168,6 +20182,8 @@ mod tests {
             expires_after_ms: 5_000,
             occupied: true,
             occupants,
+            privacy: None,
+            audience: None,
         }
     }
 

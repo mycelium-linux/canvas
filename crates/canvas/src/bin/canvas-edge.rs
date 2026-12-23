@@ -1726,6 +1726,14 @@ fn presence_snapshot(summary: &serde_json::Value) -> Result<PresenceSnapshot> {
         expires_after_ms: (recency_ms + 10_000).clamp(250, 300_000),
         occupied,
         occupants,
+        // Carry privacy/audience through when the producer sends
+        // them; absence stays absence (Canvas reads it as share).
+        privacy: summary
+            .get("privacy")
+            .and_then(|v| serde_json::from_value(v.clone()).ok()),
+        audience: summary
+            .get("audience")
+            .and_then(|v| serde_json::from_value(v.clone()).ok()),
     })
 }
 

@@ -558,6 +558,62 @@ pub struct PresenceSnapshot {
     pub expires_after_ms: u64,
     pub occupied: bool,
     pub occupants: Vec<PresenceOccupant>,
+    /// Privacy context from Presence (additive, Dec 22 2026).
+    /// Absent on the old wire; consumers must treat absence as
+    /// reserved/share, never solo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub privacy: Option<PresencePrivacy>,
+    /// Derived audience mode from Presence. Canvas renders it
+    /// (orb/mode); it never re-derives it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<PresenceAudience>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisclosureTact {
+    Direct,
+    Reserved,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresencePrivacy {
+    pub others_present: bool,
+    pub room_is_private: bool,
+    pub tact: DisclosureTact,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudienceMode {
+    Solo,
+    Share,
+    Guest,
+    Away,
+}
+
+impl AudienceMode {
+    /// The mode Canvas may act on. Missing audience (old wire) is
+    /// never solo: occupied reads as share, empty as away.
+    pub fn effective(snapshot: &PresenceSnapshot) -> Self {
+        match snapshot.audience.as_ref() {
+            Some(audience) => audience.mode,
+            None if snapshot.occupied => Self::Share,
+            None => Self::Away,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresenceAudience {
+    pub mode: AudienceMode,
+    #[serde(default)]
+    pub reasons: Vec<String>,
+    #[serde(default)]
+    pub unaccounted: u32,
+    pub expires_at_unix_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -625,6 +681,23 @@ impl PresenceSnapshot {
         if !self.occupied && !self.occupants.is_empty() {
             return Err("an unoccupied presence snapshot cannot contain occupants".into());
         }
+        if let Some(audience) = &self.audience {
+            if audience.reasons.len() > 8
+                || audience
+                    .reasons
+                    .iter()
+                    .any(|reason| !bounded_printable(reason, MAX_PRESENCE_TEXT_BYTES))
+            {
+                return Err("presence audience reasons must be bounded".into());
+            }
+            if audience.mode == AudienceMode::Solo
+                && self
+                    .privacy
+                    .is_some_and(|privacy| privacy.others_present || !privacy.room_is_private)
+            {
+                return Err("solo audience contradicts privacy context".into());
+            }
+        }
         Ok(())
     }
 
@@ -637,6 +710,10 @@ impl PresenceSnapshot {
             expires_after_ms: self.expires_after_ms,
             occupied: self.occupied,
             occupants: Vec::new(),
+            // Mode/privacy carry no roster; external callers still
+            // need to know the surface is in share mode.
+            privacy: self.privacy,
+            audience: self.audience.clone(),
         }
     }
 }
@@ -2466,6 +2543,8 @@ mod tests {
             expires_after_ms: 5000,
             occupied: true,
             occupants: vec![avery, ange],
+            privacy: None,
+            audience: None,
         };
         snapshot.validate().unwrap();
         let request = ControlRequest {
@@ -2987,6 +3066,8 @@ mod tests {
             expires_after_ms: 5000,
             occupied: true,
             occupants: vec![avery],
+            privacy: None,
+            audience: None,
         };
         let redacted = snapshot.redact();
         assert!(
@@ -3040,6 +3121,8 @@ mod tests {
                 expires_after_ms: 5000,
                 occupied: true,
                 occupants: vec![occupant],
+                privacy: None,
+                audience: None,
             }),
             presence_preview_active: false,
             screensaver: ScreensaverSnapshot::default(),
@@ -3063,4 +3146,41 @@ mod tests {
         // Sanity: the original is untouched
         assert_eq!(snapshot.presence.as_ref().unwrap().occupants.len(), 1);
     }
+    #[test]
+    fn presence_wire_old_and_new_shapes_both_parse() {
+        // Old wire (no privacy/audience): parses, reads as share.
+        let old: PresenceSnapshot = serde_json::from_value(serde_json::json!({
+            "zone": "studio", "observed_at_unix_ms": 100, "expires_after_ms": 5000,
+            "occupied": true, "occupants": []
+        }))
+        .unwrap();
+        old.validate().unwrap();
+        assert_eq!(AudienceMode::effective(&old), AudienceMode::Share);
+
+        // New wire: privacy + audience travel together.
+        let new: PresenceSnapshot = serde_json::from_value(serde_json::json!({
+            "zone": "studio", "observed_at_unix_ms": 100, "expires_after_ms": 5000,
+            "occupied": true, "occupants": [],
+            "privacy": {"others_present": true, "room_is_private": false, "tact": "reserved"},
+            "audience": {"mode": "share", "reasons": ["unaccounted-occupant"],
+                         "unaccounted": 1, "expires_at_unix_ms": 5100}
+        }))
+        .unwrap();
+        new.validate().unwrap();
+        assert_eq!(AudienceMode::effective(&new), AudienceMode::Share);
+        let redacted = new.redact();
+        assert_eq!(AudienceMode::effective(&redacted), AudienceMode::Share);
+
+        // Solo contradicting privacy is rejected, not rendered.
+        let bad: PresenceSnapshot = serde_json::from_value(serde_json::json!({
+            "zone": "studio", "observed_at_unix_ms": 100, "expires_after_ms": 5000,
+            "occupied": true, "occupants": [],
+            "privacy": {"others_present": true, "room_is_private": false, "tact": "reserved"},
+            "audience": {"mode": "solo", "reasons": [], "unaccounted": 0,
+                         "expires_at_unix_ms": 5100}
+        }))
+        .unwrap();
+        assert!(bad.validate().is_err());
+    }
+
 }
