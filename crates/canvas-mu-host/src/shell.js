@@ -529,6 +529,7 @@
     "#canvas-shell-guide button{display:flex;width:100%;box-sizing:border-box;background:transparent;" +
     "color:#e8fbff;border:0;border-radius:8px;padding:9px 12px;font:inherit;cursor:pointer;text-align:left}" +
     "#canvas-shell-guide button:hover{background:#0b2231}" +
+    "#canvas-shell-guide .cs-hint{margin-left:auto;color:#7d93a5}" +
     "#canvas-shell .cs-grade{border:1px solid #164e63;border-radius:999px;color:#7d93a5;padding:1px 7px}" +
     "@media (prefers-reduced-motion: reduce){#canvas-shell button,.cs-menu{transition:none}}" +
     (parseUrl(here).port === "8899"
