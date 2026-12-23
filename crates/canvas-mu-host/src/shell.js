@@ -1,0 +1,628 @@
+// Canvas DE top shell (Mu host). Injected at document start, same path
+// as launcher.js, so the bar exists on every surface the webview shows:
+// Mu pages (8897), terminal bridge (8899), agent chats (8901), and any
+// spore web surface navigated to directly. It navigates Avery's own
+// webview only — never select+poll, never flips the TV (page-hold).
+//
+// State (back/forward stacks, last surface, recents) lives in
+// localStorage, which is per-origin, so shell-initiated navigations
+// also carry the state in the URL fragment (#shell=…) and the receiving
+// page strips it via replaceState. That keeps Back working across
+// 8897 <-> 8899 <-> 8901 and across relaunch (last surface + stacks
+// restore; Home is always one click). A native message handler owning
+// session state is the owed upgrade; this needs no host round-trip.
+//
+// Audience: private | shared | tv (host env, same as launcher).
+// tv = no bar at all (view-only). shared = bar, but no attention
+// badge, no Personal desktop, no recents titles. The audience pill
+// toggles private<->shared locally for walk-up privacy; presence-spore
+// signals will drive it later (not built yet — pill is manual today).
+(function () {
+  "use strict";
+  var t0 = (typeof performance !== "undefined" ? performance.now() : 0);
+  var CONFIG = (typeof __CANVAS_SHELL_CONFIG__ !== "undefined")
+    ? __CANVAS_SHELL_CONFIG__
+    : {};
+  var BASE = (CONFIG.base || "http://127.0.0.1:8897").replace(/\/$/, "");
+  var SCREEN = CONFIG.screen || "neo";
+  var TERMINAL = CONFIG.terminal || "http://127.0.0.1:8899/";
+  var AGENTS = CONFIG.agents || "http://127.0.0.1:8901/";
+  var DIRECTORS = CONFIG.directors || "http://127.0.0.1:8901/api/directors";
+  var NONCE = CONFIG.nonce || "";
+  var RESTORE = CONFIG.restore !== false;
+  var DESKTOPS = CONFIG.desktops || [
+    "mission", "fpl", "personal", "mycelium", "wagar", "puget", "ohm"
+  ].map(function (id) {
+    var names = { fpl: "FPL" };
+    return { id: id, name: names[id] || titleCase(id), target: desktopTarget(id), private: id === "personal" };
+  });
+  var HOME = CONFIG.home || desktopTarget("mission");
+
+  function titleCase(s) {
+    return String(s).split(/[-_ ]+/).filter(Boolean).map(function (w) {
+      return w.charAt(0).toUpperCase() + w.slice(1);
+    }).join(" ");
+  }
+  function desktopTarget(id) { return BASE + "/" + id + "-" + SCREEN + "?screen=" + SCREEN; }
+
+  // ---------- pure core (node-tested, no DOM) ----------
+
+  function parseUrl(url) {
+    var m = String(url || "").match(/^([a-z]+:)\/\/([^/?#]+)([^?#]*)(\?[^#]*)?(#.*)?$/i);
+    if (!m) return { protocol: "", host: "", port: "", path: String(url || ""), query: "" };
+    var hostport = m[2], colon = hostport.lastIndexOf(":");
+    return {
+      protocol: m[1], host: colon > 0 ? hostport.slice(0, colon) : hostport,
+      port: colon > 0 ? hostport.slice(colon + 1) : "",
+      path: m[3] || "/", query: m[4] || ""
+    };
+  }
+  function stripFragment(url) { return String(url || "").split("#")[0]; }
+  function normUrl(url) {
+    var u = stripFragment(url);
+    return u.length > 1 && u.charAt(u.length - 1) === "/" ? u.slice(0, -1) : u;
+  }
+
+  // Breadcrumb crumbs [{label, target|null}] from URL + title.
+  // Mu page slugs: <desktop>[-<project>]-<screen> (fpl-transmog-neo),
+  // bare page (deadwax), or screen root (/?screen=neo).
+  function breadcrumbs(url, title, cfg) {
+    cfg = cfg || {};
+    var base = (cfg.base || BASE).replace(/\/$/, "");
+    var screen = cfg.screen || SCREEN;
+    var desktops = cfg.desktops || DESKTOPS;
+    var p = parseUrl(url);
+    var home = { label: "Canvas", target: base + "/mission-" + screen + "?screen=" + screen };
+    if (p.port === "8899") return [home, { label: "Terminal", target: null }];
+    if (p.port === "8901") {
+      var seg = p.path.split("/").filter(Boolean)[0];
+      var crumbs = [home, { label: "Agents", target: seg ? "http://127.0.0.1:8901/" : null }];
+      if (seg) crumbs.push({ label: titleCase(seg), target: null });
+      return crumbs;
+    }
+    var basePort = parseUrl(base).port;
+    if (p.port === basePort || p.host === parseUrl(base).host) {
+      var slug = p.path.replace(/^\//, "").replace(/\.html$/, "");
+      if (!slug) return [home, { label: titleCase(screen), target: null }];
+      var stem = slug;
+      var suffix = "-" + screen;
+      if (stem.slice(-suffix.length) === suffix) stem = stem.slice(0, -suffix.length);
+      var parts = stem.split("-").filter(Boolean);
+      var desk = desktops.filter(function (d) { return d.id === parts[0]; })[0];
+      if (desk) {
+        var out = [home, { label: desk.name, target: parts.length > 1 ? desk.target : null }];
+        if (parts.length > 1) out.push({ label: titleCase(parts.slice(1).join("-")), target: null });
+        return out;
+      }
+      return [home, { label: title || titleCase(stem), target: null }];
+    }
+    return [home, { label: p.host || "Web", target: null },
+      { label: title || titleCase(p.path.split("/").filter(Boolean).pop() || "page"), target: null }];
+  }
+
+  function emptyState() { return { back: [], fwd: [], last: "", recents: [], pending: null }; }
+  var STACK_CAP = 50, RECENT_CAP = 12;
+
+  // Record arrival at `url`. pending describes a shell-initiated move
+  // (back/fwd/home/close) whose stack edit was already applied before
+  // navigating; a plain arrival pushes the previous surface onto back.
+  function arrive(state, url, title, now) {
+    var s = {
+      back: (state.back || []).slice(), fwd: (state.fwd || []).slice(),
+      last: state.last || "", recents: (state.recents || []).slice(), pending: null
+    };
+    var cur = normUrl(url);
+    if (state.pending && normUrl(state.pending.target) === cur) {
+      // Stacks already edited by the initiating action.
+    } else if (s.last && normUrl(s.last) !== cur) {
+      s.back.push(s.last);
+      if (s.back.length > STACK_CAP) s.back = s.back.slice(-STACK_CAP);
+      s.fwd = [];
+    }
+    s.last = stripFragment(url);
+    s.recents = [{ url: s.last, title: title || "", ts: now || 0 }]
+      .concat(s.recents.filter(function (r) { return normUrl(r.url) !== cur; }))
+      .slice(0, RECENT_CAP);
+    return s;
+  }
+  // Each returns {state, target|null}; caller persists + navigates.
+  function goBack(state) {
+    if (!state.back.length) return { state: state, target: null };
+    var back = state.back.slice(), target = back.pop();
+    var s = { back: back, fwd: [state.last].concat(state.fwd || []),
+      last: state.last, recents: state.recents || [],
+      pending: { action: "back", target: target } };
+    return { state: s, target: target };
+  }
+  function goForward(state) {
+    if (!state.fwd.length) return { state: state, target: null };
+    var fwd = (state.fwd || []).slice(), target = fwd.shift();
+    var s = { back: (state.back || []).concat([state.last]), fwd: fwd,
+      last: state.last, recents: state.recents || [],
+      pending: { action: "fwd", target: target } };
+    return { state: s, target: target };
+  }
+  function goTo(state, target, action) {
+    if (normUrl(target) === normUrl(state.last)) return { state: state, target: null };
+    var s = { back: (state.back || []).concat(state.last ? [state.last] : []),
+      fwd: [], last: state.last, recents: state.recents || [],
+      pending: { action: action || "goto", target: target } };
+    if (s.back.length > STACK_CAP) s.back = s.back.slice(-STACK_CAP);
+    return { state: s, target: target };
+  }
+
+  function encodeState(state) {
+    var json = JSON.stringify(state);
+    var b64 = (typeof btoa !== "undefined")
+      ? btoa(unescape(encodeURIComponent(json)))
+      : Buffer.from(json, "utf8").toString("base64");
+    return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function decodeState(text) {
+    try {
+      var b64 = String(text).replace(/-/g, "+").replace(/_/g, "/");
+      var json = (typeof atob !== "undefined")
+        ? decodeURIComponent(escape(atob(b64)))
+        : Buffer.from(b64, "base64").toString("utf8");
+      var s = JSON.parse(json);
+      if (!s || !Array.isArray(s.back) || !Array.isArray(s.fwd)) return null;
+      s.recents = Array.isArray(s.recents) ? s.recents : [];
+      s.last = s.last || ""; s.pending = s.pending || null;
+      return s;
+    } catch (e) { return null; }
+  }
+  function withStateFragment(url, state) {
+    return stripFragment(url) + "#shell=" + encodeState(state);
+  }
+  function stateFromFragment(url) {
+    var m = String(url || "").match(/#shell=([A-Za-z0-9\-_]+)/);
+    return m ? decodeState(m[1]) : null;
+  }
+
+  // Blocked-director count from whatever shape 8901 serves; null when
+  // the payload carries no usable signal (badge stays hidden).
+  function blockedCount(payload) {
+    if (!payload || typeof payload !== "object") return null;
+    if (typeof payload.blocked === "number") return payload.blocked;
+    if (payload.summary && typeof payload.summary.blocked === "number") return payload.summary.blocked;
+    if (payload.counts && typeof payload.counts.blocked === "number") return payload.counts.blocked;
+    var list = payload.directors || payload.agents || payload.items;
+    if (Array.isArray(list)) {
+      return list.filter(function (d) {
+        if (!d || typeof d !== "object") return false;
+        if (d.blocked === true) return true;
+        if (typeof d.blocked_reason === "string" && d.blocked_reason.trim()) return true;
+        var st = (d.state && (d.state.status || d.state.phase)) || d.status || "";
+        return /blocked|escalated|needs[-_ ]?(avery|human|input)/i.test(String(st));
+      }).length;
+    }
+    return null;
+  }
+
+  // Shortcut map. ev: {meta, ctrl, shift, key}. typing: focus is in an
+  // input/textarea/contentEditable/xterm — only Cmd combos act, plain
+  // keys (incl. Esc, vital in vim) pass through untouched.
+  function shortcutFor(ev, typing) {
+    var key = String(ev.key || "");
+    if (!ev.meta && !ev.ctrl) {
+      if (key === "Escape" && !typing) return "escape";
+      return null;
+    }
+    if (ev.ctrl && !ev.meta && typing) return null; // Ctrl-K etc. belong to the terminal
+    var k = key.toLowerCase();
+    if (k === "k") return "launcher";
+    if (k === "0") return "home";
+    if (k === "[") return "back";
+    if (k === "]") return "forward";
+    if (k === "t") return "terminal";
+    if (k === "j") return "agents";
+    if (k === "r") return "recents";
+    if (k === "w") return "close";
+    if (k === "m") return "maximize";
+    if (k === "/" || k === "?") return "help";
+    if (/^[1-7]$/.test(k)) return "desktop-" + k;
+    return null;
+  }
+
+  var core = {
+    breadcrumbs: breadcrumbs, arrive: arrive, goBack: goBack,
+    goForward: goForward, goTo: goTo, emptyState: emptyState,
+    encodeState: encodeState, decodeState: decodeState,
+    withStateFragment: withStateFragment, stateFromFragment: stateFromFragment,
+    blockedCount: blockedCount, shortcutFor: shortcutFor,
+    parseUrl: parseUrl, normUrl: normUrl, titleCase: titleCase
+  };
+  if (typeof module !== "undefined" && module.exports) module.exports = core;
+  if (typeof document === "undefined" || typeof window === "undefined") return;
+  if (window.__canvasShell) return;
+
+  // ---------- DOM shell ----------
+  var audience = CONFIG.audience || "private";
+  try {
+    var savedAudience = localStorage.getItem("canvas-shell-audience");
+    if (audience === "private" && savedAudience === "shared") audience = "shared";
+  } catch (e) {}
+  if (audience === "tv") { window.__canvasShell = { tv: true, core: core }; return; }
+
+  var STORE_KEY = "canvas-shell-state";
+  function loadStored() {
+    try { return decodeState(localStorage.getItem(STORE_KEY) || ""); } catch (e) { return null; }
+  }
+  function persist(state) {
+    try { localStorage.setItem(STORE_KEY, encodeState(state)); } catch (e) {}
+  }
+
+  var here = window.location.href;
+  var state = stateFromFragment(here) || loadStored() || emptyState();
+  if (/#shell=/.test(here) && window.history && history.replaceState) {
+    try { history.replaceState(null, "", stripFragment(here)); } catch (e) {}
+  }
+
+  // Session restore: fresh launch (nonce changed) on the screen-root
+  // URL returns to the last surface. Explicit host URL disables this.
+  var freshLaunch = false;
+  try {
+    freshLaunch = !!NONCE && localStorage.getItem("canvas-shell-nonce") !== NONCE;
+    if (NONCE) localStorage.setItem("canvas-shell-nonce", NONCE);
+  } catch (e) {}
+  var isRoot = normUrl(here) === normUrl(BASE + "/?screen=" + SCREEN) ||
+    normUrl(here) === normUrl(BASE + "/");
+  if (RESTORE && freshLaunch && isRoot && state.last &&
+      normUrl(state.last) !== normUrl(here)) {
+    var restoreMove = goTo(state, state.last, "restore");
+    // Restore is not a user move: don't push the root onto back.
+    restoreMove.state.back = state.back; restoreMove.state.fwd = state.fwd;
+    persist(restoreMove.state);
+    window.location.replace(withStateFragment(state.last, restoreMove.state));
+    return;
+  }
+
+  state = arrive(state, here, document.title, Date.now());
+  persist(state);
+
+  var BAR_H = 30;
+  var maximized = false, openMenu = null, helpOpen = false;
+  var lastFocus = null, badgeCount = null;
+  try {
+    var lastBadge = localStorage.getItem("canvas-shell-badge");
+    if (lastBadge !== null) badgeCount = parseInt(lastBadge, 10);
+  } catch (e) {}
+
+  var style = document.createElement("style");
+  style.textContent =
+    "#canvas-shell{position:fixed;top:0;left:0;right:0;height:" + BAR_H + "px;z-index:2147483640;" +
+    "display:flex;align-items:center;gap:2px;padding:0 8px;box-sizing:border-box;" +
+    "background:rgba(5,9,12,.94);border-bottom:1px solid #164e63;color:#e8fbff;" +
+    "font:12px -apple-system,system-ui,sans-serif;user-select:none;-webkit-user-select:none}" +
+    "#canvas-shell button{background:transparent;color:#a5f3fc;border:0;border-radius:6px;" +
+    "padding:4px 8px;font:inherit;cursor:pointer;white-space:nowrap}" +
+    "#canvas-shell button:hover{background:#0b2231;color:#fff}" +
+    "#canvas-shell button:disabled{color:#3f5a6b;cursor:default;background:transparent}" +
+    "#canvas-shell .cs-crumb{color:#7d93a5;padding:0 1px}" +
+    "#canvas-shell .cs-here{color:#e8fbff;font-weight:600;padding:4px 4px;white-space:nowrap}" +
+    "#canvas-shell .cs-spacer{flex:1}" +
+    "#canvas-shell .cs-badge{background:#7f1d1d;color:#fecaca;border-radius:999px;" +
+    "padding:1px 7px;font-weight:700}" +
+    "#canvas-shell .cs-pill{border:1px solid #164e63;border-radius:999px;color:#67e8f9}" +
+    "#canvas-shell .cs-clock{color:#7d93a5;font-variant-numeric:tabular-nums;padding:0 4px}" +
+    ".cs-menu{position:fixed;top:" + (BAR_H + 4) + "px;z-index:2147483641;min-width:220px;" +
+    "background:#05090c;border:1px solid #164e63;border-radius:10px;padding:4px;" +
+    "box-shadow:0 18px 50px rgba(0,0,0,.7);font:12px -apple-system,system-ui,sans-serif;color:#e8fbff}" +
+    ".cs-menu button{display:flex;width:100%;box-sizing:border-box;background:transparent;color:#e8fbff;" +
+    "border:0;border-radius:6px;padding:7px 10px;font:inherit;cursor:pointer;text-align:left;gap:8px}" +
+    ".cs-menu button:hover{background:#0b2231}" +
+    ".cs-menu .cs-hint{margin-left:auto;color:#7d93a5}" +
+    "#canvas-shell-help{position:fixed;inset:0;z-index:2147483642;display:none;" +
+    "background:rgba(0,0,0,.55);font:13px -apple-system,system-ui,sans-serif}" +
+    "#canvas-shell-help .cs-card{width:min(480px,92vw);margin:10vh auto;background:#05090c;" +
+    "border:1px solid #164e63;border-radius:14px;color:#e8fbff;padding:18px 22px;" +
+    "box-shadow:0 24px 80px rgba(0,0,0,.7)}" +
+    "#canvas-shell-help td{padding:3px 14px 3px 0;color:#cbd5e1}" +
+    "#canvas-shell-help td:first-child{color:#67e8f9;font-family:ui-monospace,monospace;white-space:nowrap}" +
+    (parseUrl(here).port === "8899"
+      // Terminal bridge has its own host bar + absolute term; push both
+      // below the shell instead of covering its buttons.
+      ? "#bar{margin-top:" + BAR_H + "px}#term{top:" + (45 + BAR_H) + "px !important}"
+      : parseUrl(here).port === "8901"
+        ? "body{padding-top:" + BAR_H + "px !important;box-sizing:border-box}"
+        : "");
+  document.documentElement.appendChild(style);
+
+  var bar = document.createElement("div");
+  bar.id = "canvas-shell";
+  document.documentElement.appendChild(bar);
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function barButton(label, title, fn) {
+    var b = el("button", null, label);
+    b.title = title; b.tabIndex = -1;
+    b.addEventListener("mousedown", function (ev) { ev.preventDefault(); });
+    b.addEventListener("click", function () { fn(); });
+    return b;
+  }
+  function navigate(move) {
+    if (!move.target) return;
+    persist(move.state);
+    window.location.href = withStateFragment(move.target, move.state);
+  }
+  function goHome() { navigate(goTo(state, HOME, "home")); }
+  function closeSurface() {
+    // Cmd-W / close: back to Mission home, never quit the app.
+    if (normUrl(here) !== normUrl(HOME)) goHome();
+  }
+
+  function closeMenus() {
+    if (openMenu) { openMenu.remove(); openMenu = null; }
+  }
+  function showMenu(anchor, rows) {
+    var wasOpen = openMenu && openMenu.dataset.anchor === anchor;
+    closeMenus();
+    if (wasOpen) return;
+    var menu = el("div", "cs-menu");
+    menu.dataset.anchor = anchor;
+    var rect = anchor.getBoundingClientRect();
+    menu.style.left = Math.max(4, Math.min(rect.left, window.innerWidth - 240)) + "px";
+    rows.forEach(function (row) {
+      var b = el("button");
+      b.tabIndex = -1;
+      b.appendChild(el("span", null, row.label));
+      if (row.hint) b.appendChild(el("span", "cs-hint", row.hint));
+      b.addEventListener("mousedown", function (ev) { ev.preventDefault(); });
+      b.addEventListener("click", function () { closeMenus(); row.fn(); });
+      menu.appendChild(b);
+    });
+    document.documentElement.appendChild(menu);
+    openMenu = menu;
+  }
+
+  function currentDesktop() {
+    var crumbs = breadcrumbs(here, document.title);
+    var name = crumbs.length > 1 ? crumbs[1].label : "";
+    return DESKTOPS.filter(function (d) { return d.name === name; })[0] || null;
+  }
+  function visibleDesktops() {
+    return DESKTOPS.filter(function (d) { return audience === "private" || !d.private; });
+  }
+  function desktopMenu(anchor) {
+    var cur = currentDesktop();
+    showMenu(anchor, visibleDesktops().map(function (d, i) {
+      return {
+        label: (cur && cur.id === d.id ? "● " : "○ ") + d.name,
+        hint: "⌘" + (DESKTOPS.indexOf(d) + 1),
+        fn: function () { navigate(goTo(state, d.target, "desktop")); }
+      };
+    }).concat([{ label: "Mission grid (all desktops)", hint: "⌘0", fn: goHome }]));
+  }
+  function recentsMenu(anchor) {
+    var rows = state.recents
+      .filter(function (r) { return normUrl(r.url) !== normUrl(here); })
+      .map(function (r) {
+        var crumbs = breadcrumbs(r.url, r.title);
+        var label = audience === "private"
+          ? (r.title || crumbs.map(function (c) { return c.label; }).join(" / "))
+          : crumbs.map(function (c) { return c.label; }).join(" / ");
+        return { label: label, hint: "", fn: function () { navigate(goTo(state, r.url, "recent")); } };
+      });
+    if (!rows.length) rows = [{ label: "No recents yet", hint: "", fn: function () {} }];
+    rows.push({ label: "Open launcher…", hint: "⌘K", fn: openLauncher });
+    showMenu(anchor, rows);
+  }
+  function openLauncher() {
+    closeMenus();
+    if (window.__canvasLauncher) window.__canvasLauncher.show();
+  }
+
+  var clockEl, badgeEl, audienceEl;
+  function paint() {
+    bar.innerHTML = "";
+    var backBtn = barButton("‹", "Back (⌘[)", function () { navigate(goBack(state)); });
+    backBtn.disabled = !state.back.length;
+    bar.appendChild(backBtn);
+    var fwdBtn = barButton("›", "Forward (⌘])", function () { navigate(goForward(state)); });
+    fwdBtn.disabled = !state.fwd.length;
+    bar.appendChild(fwdBtn);
+    bar.appendChild(barButton("⌂ Mission", "Home / Mission (⌘0)", goHome));
+
+    breadcrumbs(here, document.title).forEach(function (crumb, i) {
+      if (i > 0) bar.appendChild(el("span", "cs-crumb", "/"));
+      if (crumb.target) {
+        bar.appendChild(barButton(crumb.label, crumb.label, (function (t) {
+          return function () { navigate(goTo(state, t, "crumb")); };
+        })(crumb.target)));
+      } else {
+        bar.appendChild(el("span", "cs-here", crumb.label));
+      }
+    });
+
+    var desk = currentDesktop();
+    var deskBtn = barButton((desk ? desk.name : "Desktops") + " ▾",
+      "Desktop quick-switch (full grid on Mission)", function () { desktopMenu(deskBtn); });
+    bar.appendChild(deskBtn);
+    bar.appendChild(barButton("⌘K Apps", "Spore launcher (⌘K)", openLauncher));
+    bar.appendChild(barButton("Terminal", "Fleet terminal (⌘T)",
+      function () { navigate(goTo(state, TERMINAL, "terminal")); }));
+
+    var agentsBtn = barButton("Agents", "Agent chats / directors (⌘J)",
+      function () { navigate(goTo(state, AGENTS, "agents")); });
+    bar.appendChild(agentsBtn);
+    badgeEl = el("span", "cs-badge", "");
+    badgeEl.title = "Directors blocked / needing Avery";
+    bar.appendChild(badgeEl);
+    paintBadge();
+
+    bar.appendChild(el("span", "cs-spacer"));
+    audienceEl = barButton("", "Audience mode — click to toggle private/shared", toggleAudience);
+    audienceEl.className = "cs-pill";
+    bar.appendChild(audienceEl);
+    paintAudience();
+    bar.appendChild(barButton("?", "Shortcuts (⌘?)", toggleHelp));
+    clockEl = el("span", "cs-clock", "");
+    bar.appendChild(clockEl);
+    paintClock();
+  }
+  function paintBadge() {
+    if (!badgeEl) return;
+    var show = audience === "private" && typeof badgeCount === "number" && badgeCount > 0;
+    badgeEl.style.display = show ? "" : "none";
+    if (show) badgeEl.textContent = String(badgeCount);
+  }
+  function paintAudience() {
+    if (audienceEl) audienceEl.textContent =
+      audience === "private" ? "● Private" : "◐ Shared";
+  }
+  function paintClock() {
+    if (!clockEl) return;
+    var d = new Date();
+    clockEl.textContent =
+      ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+  }
+  function toggleAudience() {
+    audience = audience === "private" ? "shared" : "private";
+    try { localStorage.setItem("canvas-shell-audience", audience); } catch (e) {}
+    closeMenus(); paint();
+  }
+
+  // Attention badge: keep-last-good, silent on failure (8901 may be
+  // down or lack CORS until the agents lane lands it).
+  function pollBadge() {
+    if (audience !== "private" || typeof fetch === "undefined") return;
+    fetch(DIRECTORS, { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (payload) {
+        var n = blockedCount(payload);
+        if (typeof n === "number") {
+          badgeCount = n;
+          try { localStorage.setItem("canvas-shell-badge", String(n)); } catch (e) {}
+          paintBadge();
+        }
+      })
+      .catch(function () {});
+  }
+
+  var help = document.createElement("div");
+  help.id = "canvas-shell-help";
+  help.innerHTML = '<div class="cs-card"><b>Canvas shell shortcuts</b>' +
+    '<table style="border-collapse:collapse;margin-top:10px">' +
+    [["⌘K", "Spore launcher"], ["⌘0", "Home / Mission"], ["⌘[ / ⌘]", "Back / forward"],
+     ["⌘T", "Terminal"], ["⌘J", "Agents"], ["⌘1–7", "Desktops: " +
+       DESKTOPS.map(function (d) { return d.name; }).join(", ")],
+     ["⌘R", "Recents"], ["⌘W", "Close surface → Mission (never quits)"],
+     ["⌘M", "Maximize / restore surface"], ["⌘? or ⌘/", "This help"],
+     ["Esc", "Close menu/help, else back (passes through while typing)"]]
+      .map(function (r) { return "<tr><td>" + r[0] + "</td><td>" + r[1] + "</td></tr>"; }).join("") +
+    '</table><div style="margin-top:10px;color:#7d93a5;font-size:11px">' +
+    "Shell navigates this window only; TV/page-hold untouched. " +
+    "Full desktop grid lives on Mission.</div></div>";
+  document.documentElement.appendChild(help);
+  help.addEventListener("click", function () { toggleHelp(false); });
+  function toggleHelp(force) {
+    helpOpen = typeof force === "boolean" ? force : !helpOpen;
+    help.style.display = helpOpen ? "block" : "none";
+    if (!helpOpen && lastFocus && lastFocus.focus) lastFocus.focus();
+  }
+
+  function toggleMaximize() {
+    maximized = !maximized;
+    if (maximized) {
+      bar.style.display = "none";
+      var root = document.documentElement;
+      if (root.requestFullscreen) {
+        var p = root.requestFullscreen();
+        if (p && p.catch) p.catch(function () {});
+      }
+    } else {
+      bar.style.display = "flex";
+      if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen();
+    }
+  }
+  document.addEventListener("fullscreenchange", function () {
+    if (!document.fullscreenElement && maximized) {
+      maximized = false; bar.style.display = "flex";
+    }
+  });
+
+  function isTyping(ev) {
+    var t = ev.target;
+    if (!t) return false;
+    var tag = (t.tagName || "").toLowerCase();
+    return tag === "input" || tag === "textarea" || tag === "select" ||
+      t.isContentEditable === true ||
+      (t.className && String(t.className).indexOf("xterm") >= 0);
+  }
+
+  document.addEventListener("keydown", function (ev) {
+    var action = shortcutFor(
+      { meta: ev.metaKey, ctrl: ev.ctrlKey, shift: ev.shiftKey, key: ev.key },
+      isTyping(ev));
+    if (!action) return;
+    if (action === "escape") {
+      if (helpOpen) { toggleHelp(false); }
+      else if (openMenu) { closeMenus(); }
+      else if (maximized) { toggleMaximize(); }
+      else { navigate(goBack(state)); }
+      return;
+    }
+    ev.preventDefault();
+    lastFocus = document.activeElement;
+    if (action === "launcher") openLauncher();
+    else if (action === "home") goHome();
+    else if (action === "back") navigate(goBack(state));
+    else if (action === "forward") navigate(goForward(state));
+    else if (action === "terminal") navigate(goTo(state, TERMINAL, "terminal"));
+    else if (action === "agents") navigate(goTo(state, AGENTS, "agents"));
+    else if (action === "close") closeSurface();
+    else if (action === "maximize") toggleMaximize();
+    else if (action === "help") toggleHelp();
+    else if (action === "recents") {
+      var anchor = bar.querySelector("button");
+      if (anchor) recentsMenu(anchor);
+    } else if (action.indexOf("desktop-") === 0) {
+      var d = DESKTOPS[parseInt(action.slice(8), 10) - 1];
+      if (d && (audience === "private" || !d.private)) {
+        navigate(goTo(state, d.target, "desktop"));
+      }
+    }
+  }, true);
+  document.addEventListener("click", function (ev) {
+    if (openMenu && !openMenu.contains(ev.target) && !bar.contains(ev.target)) closeMenus();
+  }, true);
+
+  paint();
+  // Title may arrive after document-start paint; refresh breadcrumb +
+  // recents title once parsed, without stealing focus.
+  document.addEventListener("DOMContentLoaded", function () {
+    if (document.title) {
+      state.recents = state.recents.map(function (r, i) {
+        return i === 0 ? { url: r.url, title: document.title, ts: r.ts } : r;
+      });
+      persist(state);
+    }
+    paint();
+  });
+
+  pollBadge();
+  setInterval(pollBadge, 30000);
+  setInterval(paintClock, 10000);
+
+  var paintMs = null;
+  if (typeof requestAnimationFrame !== "undefined") {
+    requestAnimationFrame(function () {
+      paintMs = Math.round((performance.now() - t0) * 10) / 10;
+      console.log("canvas-shell paint " + paintMs + "ms back=" + state.back.length +
+        " here=" + stripFragment(here));
+      try { localStorage.setItem("canvas-shell-paint-ms", String(paintMs)); } catch (e) {}
+    });
+  }
+
+  window.__canvasShell = {
+    core: core, state: function () { return state; },
+    audience: function () { return audience; },
+    paintMs: function () { return paintMs; },
+    goHome: goHome, back: function () { navigate(goBack(state)); }
+  };
+})();

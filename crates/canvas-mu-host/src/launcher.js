@@ -62,6 +62,9 @@
     list = root.querySelector("#cl-list");
     input.addEventListener("input", function () { query = input.value.trim(); selected = 0; paint(); });
     root.addEventListener("click", function (ev) { if (ev.target === root) close(); });
+    // DE shell bar carries the launcher button; corner pill only when
+    // the shell is absent (CANVAS_SHELL=0).
+    if (window.__canvasShell) return;
     var btn = document.createElement("button");
     btn.textContent = "⌘K Apps";
     btn.style.cssText = "position:fixed;top:10px;right:12px;z-index:2147483646;background:rgba(5,9,12,.82);color:#67e8f9;border:1px solid #164e63;border-radius:999px;padding:6px 12px;font-size:12px;cursor:pointer";

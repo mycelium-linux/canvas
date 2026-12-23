@@ -144,14 +144,111 @@ fn launcher_script(get: impl Fn(&str) -> Option<String>) -> String {
 ]"#
             )
         });
-    let audience = match get("CANVAS_LAUNCHER_AUDIENCE").as_deref() {
-        Some("shared") => "shared",
-        Some("tv") => "tv",
-        _ => "private",
-    };
+    let audience = audience(&get);
     include_str!("launcher.js")
         .replace("__CANVAS_LAUNCHER_CATALOG__", &catalog)
         .replace("__CANVAS_LAUNCHER_AUDIENCE__", &format!("\"{audience}\""))
+}
+
+/// Audience shared by launcher + DE shell: private|shared|tv.
+fn audience(get: &impl Fn(&str) -> Option<String>) -> &'static str {
+    match get("CANVAS_LAUNCHER_AUDIENCE").as_deref() {
+        Some("shared") => "shared",
+        Some("tv") => "tv",
+        _ => "private",
+    }
+}
+
+fn json_escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// DE top-shell script (shell.js) with config substituted. Persistent
+/// bar + back stack + shortcuts + session restore across every surface
+/// in this webview; navigates this window only, never select+poll.
+/// Env: CANVAS_SHELL=0 disables; CANVAS_SHELL_TERMINAL / _AGENTS /
+/// _DIRECTORS override surface URLs; CANVAS_SHELL_DESKTOPS is a comma
+/// list of desktop ids (default the 7 *-neo desktops, Cmd-1..7);
+/// CANVAS_SHELL_RESTORE=0 or an explicit CANVAS_MU_URL disables
+/// last-surface restore on relaunch. `nonce` is per-launch so the
+/// shell can tell a fresh launch from in-session navigation.
+fn shell_script(get: impl Fn(&str) -> Option<String>, nonce: &str) -> Option<String> {
+    if get("CANVAS_SHELL").as_deref() == Some("0") {
+        return None;
+    }
+    let base = get("CANVAS_MU_BASE")
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:8897".to_string());
+    let base = base.trim_end_matches('/');
+    let screen = get("CANVAS_MU_SCREEN")
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "neo".to_string());
+    let terminal = get("CANVAS_SHELL_TERMINAL")
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:8899/".to_string());
+    let agents = get("CANVAS_SHELL_AGENTS")
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:8901/".to_string());
+    let directors = get("CANVAS_SHELL_DIRECTORS")
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:8901/api/directors".to_string());
+    let restore = get("CANVAS_SHELL_RESTORE").as_deref() != Some("0")
+        && get("CANVAS_MU_URL").filter(|s| !s.trim().is_empty()).is_none();
+    let desktop_ids: Vec<String> = get("CANVAS_SHELL_DESKTOPS")
+        .map(|s| {
+            s.split(',')
+                .map(|d| d.trim().to_string())
+                .filter(|d| !d.is_empty())
+                .collect()
+        })
+        .filter(|v: &Vec<String>| !v.is_empty())
+        .unwrap_or_else(|| {
+            ["mission", "fpl", "personal", "mycelium", "wagar", "puget", "ohm"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect()
+        });
+    let desktops = desktop_ids
+        .iter()
+        .map(|id| {
+            let name = if id == "fpl" {
+                "FPL".to_string()
+            } else {
+                let mut c = id.chars();
+                match c.next() {
+                    Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+                    None => id.clone(),
+                }
+            };
+            format!(
+                "{{\"id\":\"{}\",\"name\":\"{}\",\"target\":\"{}/{}-{}?screen={}\",\"private\":{}}}",
+                json_escape(id),
+                json_escape(&name),
+                json_escape(base),
+                json_escape(id),
+                json_escape(&screen),
+                json_escape(&screen),
+                id == "personal"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let config = format!(
+        "{{\"base\":\"{}\",\"screen\":\"{}\",\"audience\":\"{}\",\"terminal\":\"{}\",\"agents\":\"{}\",\"directors\":\"{}\",\"nonce\":\"{}\",\"restore\":{},\"home\":\"{}/mission-{}?screen={}\",\"desktops\":[{}]}}",
+        json_escape(base),
+        json_escape(&screen),
+        audience(&get),
+        json_escape(&terminal),
+        json_escape(&agents),
+        json_escape(&directors),
+        json_escape(nonce),
+        restore,
+        json_escape(base),
+        json_escape(&screen),
+        json_escape(&screen),
+        desktops
+    );
+    Some(include_str!("shell.js").replace("__CANVAS_SHELL_CONFIG__", &config))
 }
 
 #[cfg(target_os = "macos")]
@@ -227,6 +324,30 @@ fn main() {
             )
         };
         unsafe { config.userContentController().addUserScript(&script) };
+    }
+    // DE top shell, same injection path: persistent bar/back/shortcuts
+    // on Mu pages, terminal, and agent surfaces alike.
+    {
+        let nonce = format!(
+            "{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        if let Some(js) = shell_script(|k| std::env::var(k).ok(), &nonce) {
+            let script = unsafe {
+                objc2_web_kit::WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                    mtm.alloc(),
+                    &NSString::from_str(&js),
+                    objc2_web_kit::WKUserScriptInjectionTime::AtDocumentStart,
+                    true,
+                )
+            };
+            unsafe { config.userContentController().addUserScript(&script) };
+            eprintln!("canvas-mu-host: DE shell injected (nonce {nonce})");
+        }
     }
     let webview: Retained<WKWebView> = {
         WKWebView::initWithFrame_configuration(mtm.alloc(), frame, &config)
@@ -312,6 +433,42 @@ mod tests {
         // Unknown audience fails to private only on personal host default;
         // shared surfaces must set it explicitly (documented in fn).
         assert!(launcher_script(env(&[("CANVAS_LAUNCHER_AUDIENCE", "bogus")])).contains("\"private\""));
+    }
+
+    #[test]
+    fn shell_script_config_and_desktops() {
+        let js = shell_script(env(&[]), "nonce-1").expect("shell on by default");
+        assert!(!js.contains("__CANVAS_SHELL_CONFIG__"));
+        for needle in [
+            "\"screen\":\"neo\"",
+            "\"audience\":\"private\"",
+            "\"nonce\":\"nonce-1\"",
+            "\"restore\":true",
+            "\"id\":\"mission\"",
+            "\"name\":\"FPL\"",
+            "/personal-neo?screen=neo\",\"private\":true",
+            "\"terminal\":\"http://127.0.0.1:8899/\"",
+            "\"agents\":\"http://127.0.0.1:8901/\"",
+            "canvas-shell paint",
+        ] {
+            assert!(js.contains(needle), "{needle}");
+        }
+    }
+
+    #[test]
+    fn shell_disable_restore_and_audience() {
+        assert!(shell_script(env(&[("CANVAS_SHELL", "0")]), "n").is_none());
+        let explicit = shell_script(env(&[("CANVAS_MU_URL", "http://x/")]), "n").unwrap();
+        assert!(explicit.contains("\"restore\":false"));
+        let tv = shell_script(env(&[("CANVAS_LAUNCHER_AUDIENCE", "tv")]), "n").unwrap();
+        assert!(tv.contains("\"audience\":\"tv\""));
+        let custom = shell_script(
+            env(&[("CANVAS_SHELL_DESKTOPS", "mission,fpl"), ("CANVAS_MU_SCREEN", "studio-1")]),
+            "n",
+        )
+        .unwrap();
+        assert!(custom.contains("/fpl-studio-1?screen=studio-1"));
+        assert!(!custom.contains("\"id\":\"ohm\""));
     }
 
     #[test]
