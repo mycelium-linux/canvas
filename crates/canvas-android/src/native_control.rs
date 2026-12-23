@@ -912,6 +912,7 @@ pub extern "system" fn Java_dev_fpl_canvas_TvActivity_nativeProjection(
             .lock()
             .map_err(|_| "Presentation state unavailable")?;
         let mut snapshot = endpoint.snapshot();
+        crate::apply_tv_palette(&mut snapshot);
         if snapshot["document"].is_null() {
             return Ok(snapshot);
         }

@@ -496,6 +496,29 @@ pub struct ThemePalette {
     #[schemars(with = "String")]
     pub border_strong: [u8; 3],
 }
+impl ThemePalette {
+    /// Deus: Avery's own rice palette (vim-deus + dotfiles waybar/rofi/dunst),
+    /// mapped onto the canonical roles. Slate panels, green selection/focus.
+    /// The macOS shell mirrors these tokens in shell.js; this is the native
+    /// source every non-web shell selects instead of inventing its own.
+    pub const fn deus() -> Self {
+        Self {
+            background: [0x24, 0x2a, 0x32],
+            background_strong: [0x2c, 0x32, 0x3b],
+            surface: [0x24, 0x2a, 0x32],
+            surface_muted: [0x2c, 0x32, 0x3b],
+            text: [0xea, 0xea, 0xea],
+            text_muted: [0x9a, 0xa3, 0xad],
+            primary: [0x98, 0xc3, 0x79],
+            success: [0x8e, 0xc0, 0x7c],
+            warning: [0xfa, 0xbd, 0x2f],
+            danger: [0xfb, 0x49, 0x34],
+            info: [0x83, 0xa5, 0x98],
+            border: [0x38, 0x3c, 0x4a],
+            border_strong: [0x98, 0xc3, 0x79],
+        }
+    }
+}
 /// `#rrggbb` hex codec for canonical palette roles.
 pub mod theme_hex {
     use serde::{Deserialize, Deserializer, Serializer};
@@ -582,6 +605,14 @@ pub struct VisualTheme {
 impl ThemeSelection {
     pub fn coherence(mode: ThemeMode, accent: Accent) -> Self {
         Self::Coherence { mode, accent }
+    }
+
+    /// Avery's Deus rice as a selectable theme; focus resolves to its green
+    /// `primary` through the imported-palette visual contract.
+    pub fn deus() -> Self {
+        Self::Palette {
+            palette: ThemePalette::deus(),
+        }
     }
 
     pub fn palette(self) -> ThemePalette {
@@ -1295,6 +1326,22 @@ mod tests {
         assert_eq!(visual.surface_raised, palette.surface);
         assert_eq!(visual.focus, palette.primary);
         assert_ne!(visual.surface_accent_strong, palette.surface_muted);
+    }
+    #[test]
+    fn deus_palette_is_slate_with_green_focus() {
+        let theme = ThemeSelection::deus();
+        let palette = theme.palette();
+        assert_eq!(palette.background, [0x24, 0x2a, 0x32]);
+        assert_eq!(palette.surface, [0x24, 0x2a, 0x32]);
+        assert_eq!(palette.surface_muted, [0x2c, 0x32, 0x3b]);
+        assert_eq!(palette.text, [0xea, 0xea, 0xea]);
+        assert_eq!(palette.primary, [0x98, 0xc3, 0x79]);
+        assert_eq!(theme.mode(), ThemeMode::Dark);
+        assert_eq!(theme.visual_theme().focus, palette.primary);
+        // Serializes through the canonical role codec the TV shell consumes.
+        let json = serde_json::to_value(palette).unwrap();
+        assert_eq!(json["background"], "#242a32");
+        assert_eq!(json["primary"], "#98c379");
     }
     #[test]
     fn unsupported_schema_and_duplicate_ids_rejected() {

@@ -58,6 +58,38 @@ mod chrome_tests {
         assert!(super::chrome_records(f32::NAN, 32.0, 0, false).is_err());
         assert!(super::chrome_records(100.0, 32.0, 16, false).is_err());
     }
+    #[test]
+    fn tv_chrome_is_square_with_green_focus_geometry() {
+        // Deus: radius 0 everywhere in shell chrome, 4px focus border whose
+        // outline role is Primary (Deus green in the TV palette).
+        for state in [0, 1, 2, 4, 8] {
+            let frame = super::chrome_records(100.0, 32.0, state, false).unwrap();
+            assert_eq!(frame[4], 0.0, "state {state} radius");
+        }
+        let focus = super::chrome_records(100.0, 32.0, 2, false).unwrap();
+        assert_eq!(focus[5], 4.0);
+        assert_eq!(focus[7], fpl_gfx::ThemeRole::Primary as u32 as f32);
+        let bar = super::chrome_records(100.0, 32.0, 0, true).unwrap();
+        assert_eq!(bar[4], 0.0);
+    }
+    #[test]
+    fn tv_palette_overrides_document_theme_with_deus() {
+        let mut snapshot = serde_json::json!({"palette": {"background": "#ffffff"}});
+        super::apply_tv_palette(&mut snapshot);
+        assert_eq!(snapshot["palette"]["background"], "#242a32");
+        assert_eq!(snapshot["palette"]["surface"], "#242a32");
+        assert_eq!(snapshot["palette"]["primary"], "#98c379");
+        assert_eq!(snapshot["palette"]["text"], "#eaeaea");
+    }
+}
+
+/// The TV shell renders Deus regardless of the stored document theme: the
+/// shell is Avery's system chrome, not workspace content. Mu surfaces keep
+/// consuming the same canonical palette roles, now with Deus values.
+#[cfg(feature = "android-native-video")]
+pub fn apply_tv_palette(snapshot: &mut serde_json::Value) {
+    snapshot["palette"] = serde_json::to_value(canvas_core::ThemePalette::deus())
+        .expect("canonical palette always serializes");
 }
 
 /// TV density profile derived from the shared shell, not a desktop metric change.
@@ -120,17 +152,15 @@ fn chrome_records_with_appearance(
             1.0,
         )
     } else {
-        let metrics = canvas_core::ThemeSelection::coherence(
-            canvas_core::ThemeMode::Dark,
-            canvas_core::Accent::Brand,
-        )
-        .metrics();
+        // Deus geometry: square corners, 4px focus border (gfx doubles the
+        // outline under emphasis, so the base width is 2). Focus ink/outline
+        // resolve through the palette's green `primary` role.
         let control = fpl_gfx::chrome::control_visual(
             bounds,
             fpl_gfx::ShapeTheme {
-                radius_small: metrics.radius_sm,
-                radius_large: metrics.radius_lg,
-                outline_width: 1.0,
+                radius_small: 0.0,
+                radius_large: 0.0,
+                outline_width: 2.0,
             },
             fpl_gfx::chrome::ControlState {
                 selected: state & 1 != 0,
