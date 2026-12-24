@@ -16,7 +16,7 @@ schemars = { version = "1", optional = true }
 # `hud::now_local` so the wall clock and the diagnostics HUD agree.
 libc = { version = "0.2", optional = true }
 # WASM runtime for kroak CDG renderer
-wasmtime = { version = "24", optional = true, features = ["component-model"] }
+wasmtime = { version = "52", optional = true, features = ["component-model"] }
 # Iced wgpu for hyperspace shader rendering
 iced_wgpu = { version = "0.14", optional = true }
 bytemuck = { version = "1", optional = true }
