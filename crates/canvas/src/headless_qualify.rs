@@ -7,7 +7,6 @@
 //! `CANVAS_VIRTUAL_DISPLAYS` and `CANVAS_HEADLESS=1` in the child environment.
 
 use super::*;
-use iced::advanced::graphics::Viewport;
 use iced::advanced::renderer::Headless;
 use iced_runtime::user_interface::{Cache as UiCache, UserInterface};
 use serde::{Deserialize, Serialize};
@@ -268,8 +267,15 @@ fn render_one(
     *cache = ui.into_cache();
     let ui_draw_ms = started.elapsed().as_secs_f64() * 1000.0;
     let capture_started = Instant::now();
-    let viewport = Viewport::with_physical_size(Size::new(frame.width, frame.height), 1.0);
-    let bytes = renderer.screenshot(&viewport, sentinel);
+    // Fully-qualified: with tiny-skia unified in by other workspace members
+    // iced::Renderer is the fallback renderer (trait method only), while a
+    // wgpu-only build resolves the inherent viewport method instead.
+    let bytes = <iced::Renderer as Headless>::screenshot(
+        renderer,
+        Size::new(frame.width, frame.height),
+        1.0,
+        sentinel,
+    );
     let offscreen_capture_ms = capture_started.elapsed().as_secs_f64() * 1000.0;
     let render_ms = started.elapsed().as_secs_f64() * 1000.0;
     if bytes.len() != (frame.width as usize) * (frame.height as usize) * 4 {

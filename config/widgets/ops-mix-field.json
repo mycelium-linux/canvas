@@ -1,0 +1,43 @@
+{
+  "schema_version": 2,
+  "id": "ops-mix-field",
+  "kind": "mix_field",
+  "title": "Mix field",
+  "surface": "Synesthesia",
+  "strips": [
+    {
+      "index": 1,
+      "cc": 16,
+      "label": "Kick",
+      "gain": 0.8,
+      "active": true,
+      "peak": 0.72,
+      "stereo_position": 0.0,
+      "left_peak": 0.7,
+      "right_peak": 0.71,
+      "bands": [
+        0.9,
+        0.5,
+        0.2,
+        0.05
+      ]
+    },
+    {
+      "index": 2,
+      "cc": 17,
+      "label": "Pad",
+      "gain": 0.62,
+      "active": true,
+      "peak": 0.44,
+      "stereo_position": -0.35,
+      "left_peak": 0.48,
+      "right_peak": 0.36,
+      "bands": [
+        0.1,
+        0.3,
+        0.55,
+        0.4
+      ]
+    }
+  ]
+}

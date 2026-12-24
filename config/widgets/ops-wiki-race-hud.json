@@ -1,0 +1,11 @@
+{
+  "schema_version": 2,
+  "id": "ops-wiki-race-hud",
+  "kind": "wiki_race_hud",
+  "start_page": "Seattle",
+  "target_page": "Mycelium",
+  "clicks": 0,
+  "status": "ready",
+  "start_action": "wiki-race-start",
+  "stop_action": "wiki-race-stop"
+}

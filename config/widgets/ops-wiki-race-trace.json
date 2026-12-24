@@ -1,0 +1,22 @@
+{
+  "schema_version": 2,
+  "id": "ops-wiki-race-trace",
+  "kind": "wiki_race_trace",
+  "title": "Wiki race trace",
+  "follow": true,
+  "entries": [
+    {
+      "sequence": 1,
+      "observed_at": "2026-12-23T00:00:00Z",
+      "selected_choice": "Seattle",
+      "decision_ms": 420
+    },
+    {
+      "sequence": 2,
+      "observed_at": "2026-12-23T00:00:04Z",
+      "selected_choice": "Puget Sound",
+      "decision_ms": 610,
+      "navigation_ms": 380
+    }
+  ]
+}

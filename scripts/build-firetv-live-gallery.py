@@ -857,7 +857,7 @@ def project_gallery(pid, project_rec, issues, vfs_rows, vfs_root, agents_data, f
     ]
     gallery = {
         "schema_version": 1, "schema": "fpl.hysteresis.workspace@1",
-        "id": f"hysteresis-{pid}-live", "scope": "project", "desktop": "Studio Desktop",
+        "id": f"hysteresis-{pid}-live", "scope": "project", "desktop": "fpl",
         "selected_project": pid, "project_name": name,
         "revision": int(dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d%H%M%S")),
         "selector": [{"id": pid, "label": name, "live": True, "selected": True}],

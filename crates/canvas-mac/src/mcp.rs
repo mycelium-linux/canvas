@@ -1347,6 +1347,13 @@ mod tests {
                 "canvas_workspace_create",
                 json!({"workspace_id":"scratch","name":"Scratch"}),
             ),
+            ("canvas_workspace_reset", json!({"project_id":"dock"})),
+            // Materializing a stream workspace creates and activates a
+            // desktop, so it contends like the other presentation tools.
+            (
+                "canvas_stream_workspace_materialize",
+                json!({"stream_owner":"dock","stream_id":"s","workspace_id":"scratch","name":"Scratch"}),
+            ),
         ] {
             assert!(execute(name, &args)
                 .unwrap_err()
@@ -1354,7 +1361,10 @@ mod tests {
         }
         // Pinned so a new tool is a decision, not an accident: anything added
         // here has to be considered against the presentation lock above.
-        assert_eq!(tools().len(), 11);
+        // 14 = the original 11 plus canvas_workspace_reset and
+        // canvas_stream_workspace_materialize (both presentation-locked,
+        // covered above) and canvas_streams_list (read-only listing).
+        assert_eq!(tools().len(), 14);
     }
 
     #[test]

@@ -1153,7 +1153,10 @@ mod tests {
         .unwrap();
         assert_eq!(document.id, "mycelium");
         assert_eq!(document.project_id, "mycelium");
-        assert_eq!(document.pages.len(), 7);
+        // Seven gallery pages total: the first is `layout`, the rest are
+        // `pages` (see WorkspaceDocument::layouts).
+        assert_eq!(document.layouts().count(), 7);
+        assert_eq!(document.pages.len(), 6);
         assert_eq!(document.surfaces.len(), 27);
         let mut kinds = BTreeSet::new();
         for surface in &document.surfaces {

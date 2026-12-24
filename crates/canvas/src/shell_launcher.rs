@@ -765,6 +765,7 @@ impl Launcher {
         values
     }
 
+    #[cfg(feature = "lua-scenes")]
     pub fn render(
         &mut self,
         theme: crate::lua_module::ModuleThemeTokens,
@@ -908,7 +909,7 @@ pub enum Input {
     Reload,
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "lua-scenes"))]
 mod tests {
     use super::*;
 
@@ -965,7 +966,7 @@ mod tests {
     }
 
     #[test]
-    fn the_launcher_draws_the_badge_through_the_real_render() {
+    fn the_launcher_composes_a_host_rendered_row_slot() {
         let mut launcher = launcher_with(vec![
             Entry::new(
                 "app:dev.fungos.unibus",
@@ -983,16 +984,21 @@ mod tests {
             .render(theme(), 1_000)
             .expect("the launcher renders");
         let scene = launcher.scene.as_ref().expect("a scene");
-        let mark = scene.nodes.iter().find(|node| node.id == "row0-mark");
+        // Rows are host-rendered: Lua composes the sheet and a row0 hit
+        // slot, and the native host draws the package mark/badge and title
+        // from the catalog entry. Lua must not invent its own mark/glyph
+        // nodes (see shell_presentation's launcher composition test); the
+        // badge reaching the module inputs is covered above.
         assert!(
-            mark.is_some(),
-            "a badged row must draw its mark; nodes were {:?}",
-            scene
-                .nodes
+            launcher.buttons.iter().any(|button| button.id == "row0"),
+            "a badged row must compose its hit slot; buttons were {:?}",
+            launcher
+                .buttons
                 .iter()
-                .map(|node| node.id.clone())
+                .map(|button| button.id.clone())
                 .collect::<Vec<_>>()
         );
-        assert!(scene.nodes.iter().any(|node| node.id == "row0-glyph"));
+        assert!(!scene.nodes.iter().any(|node| node.id == "row0-mark"));
+        assert!(!scene.nodes.iter().any(|node| node.id == "row0-glyph"));
     }
 }

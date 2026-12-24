@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "id": "ops-social-feed",
+  "kind": "social_feed",
+  "title": "Social feed",
+  "status": "ready",
+  "detail": "Specimen posts",
+  "rotate_seconds": 8,
+  "posts": [
+    {
+      "id": "specimen-1",
+      "author": "canvas",
+      "text": "Widget catalog specimen post.",
+      "age": "1m",
+      "engagement": 12,
+      "matches": [
+        "canvas"
+      ]
+    }
+  ]
+}

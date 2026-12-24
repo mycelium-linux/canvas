@@ -16,11 +16,19 @@ pub fn launcher_size(viewport: [f32; 2], shell_top: f32, shell_bottom: f32) -> [
     let available_height = (viewport[1] - shell_top - shell_bottom - margin * 2.0).max(1.0);
     let portrait = viewport[1] > viewport[0];
     let ratio = if portrait { 1.28 } else { 1.42 };
-    let width = (viewport[0] * 0.40)
+    let mut width = (viewport[0] * 0.40)
         .clamp(480.0, 720.0)
         .min(available_width);
-    let preferred_height = (width / ratio).clamp(400.0, 580.0);
-    let height = preferred_height.min(available_height);
+    // The 400px floor must not break the aspect band on portrait outputs
+    // (480 wide at the 1.28 ratio is 375 tall, not 400).
+    let preferred_height = (width / ratio).clamp(400.0_f32.min(width / 1.25), 580.0);
+    let mut height = preferred_height.min(available_height);
+    // A height-constrained output shrinks the sheet rather than stretching
+    // it past the readable aspect band; margins always win.
+    width = width.min(height * 1.8);
+    if width / height < 1.25 {
+        height = width / 1.25;
+    }
     [width, height]
 }
 
