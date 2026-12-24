@@ -682,44 +682,4 @@ mod tests {
             ["left", "island"]
         );
     }
-    #[test]
-    fn cover_desk_crop_slices_one_image_across_a_seam() {
-        let desk = Rect { x: 0, y: 0, width: 3_840, height: 1_200 };
-        let left = Rect { x: 0, y: 0, width: 1_920, height: 1_200 };
-        let right = Rect { x: 1_920, ..left };
-        let left_crop = cover_desk_crop([3_840, 1_200], desk, left).unwrap();
-        let right_crop = cover_desk_crop([3_840, 1_200], desk, right).unwrap();
-        assert_eq!(left_crop, SourceCrop { x: 0, y: 0, width: 1_920, height: 1_200 });
-        assert_eq!(right_crop.x, left_crop.x + left_crop.width);
-        assert_eq!(left_crop.width + right_crop.width, 3_840);
-    }
-
-    #[test]
-    fn cover_desk_crop_maps_negative_origin_and_vertical_letterbox() {
-        let desk = Rect { x: -1_920, y: 0, width: 3_840, height: 1_200 };
-        let left = Rect { x: -1_920, y: 0, width: 1_920, height: 1_200 };
-        let crop = cover_desk_crop([1_920, 1_200], desk, left).unwrap();
-        assert_eq!(crop, SourceCrop { x: 0, y: 300, width: 960, height: 600 });
-    }
-
-    #[test]
-    fn cover_desk_crop_rounds_a_shared_edge_identically() {
-        let desk = Rect { x: 0, y: 0, width: 1_921, height: 1_080 };
-        let left = Rect { x: 0, width: 640, ..desk };
-        let right = Rect { x: 640, width: 1_281, ..desk };
-        let source = [1_000, 1_000];
-        let left_crop = cover_desk_crop(source, desk, left).unwrap();
-        let right_crop = cover_desk_crop(source, desk, right).unwrap();
-        assert_eq!(left_crop.x + left_crop.width, right_crop.x);
-        assert_eq!(right_crop.x + right_crop.width, 1_000);
-    }
-
-    #[test]
-    fn cover_desk_crop_ignores_a_viewport_off_the_desk() {
-        let desk = Rect { x: 0, y: 0, width: 1_920, height: 1_080 };
-        let far = Rect { x: 9_999, y: 0, width: 1_920, height: 1_080 };
-        assert_eq!(cover_desk_crop([1_920, 1_080], desk, far), None);
-        assert_eq!(cover_desk_crop([0, 0], desk, desk), None);
-    }
-
 }

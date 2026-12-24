@@ -15,6 +15,7 @@ fn catalog() -> Catalog {
                     id: "studio".into(),
                 },
                 icon: None,
+                mark: None,
             },
             Entry {
                 id: "surface:surf".into(),
@@ -23,6 +24,7 @@ fn catalog() -> Catalog {
                 available: false,
                 choice: Choice::Surface { id: "surf".into() },
                 icon: None,
+                mark: None,
             },
         ],
     }
@@ -131,7 +133,13 @@ fn lua_shell_uses_themed_primitives_and_never_issues_actions() {
     let scene = l.scene.as_ref().unwrap();
     assert!(!scene.nodes.is_empty());
     assert_eq!(l.buttons.len(), 3);
-    assert!(l.buttons.iter().any(|button| button.label == "Studio"));
+    // Lua composes row hit slots with a placeholder label; the native host
+    // resolves the real title ("Studio") from the catalog entry.
+    assert!(
+        l.buttons
+            .iter()
+            .any(|button| button.id == "row0" && button.label == "App")
+    );
     // Native buttons own row titles; the retained scene must not draw a second
     // copy behind them (native buttons can be translucent).
     assert!(
@@ -161,6 +169,7 @@ fn shell_views_separate_workspaces_canvas_windows_and_native_apps() {
                 path: "/Applications/AAAA.app".into(),
             },
             icon: None,
+            mark: None,
         },
     );
     c.entries.push(Entry {
@@ -170,6 +179,7 @@ fn shell_views_separate_workspaces_canvas_windows_and_native_apps() {
         available: true,
         choice: Choice::Surface { id: "clock".into() },
         icon: None,
+        mark: None,
     });
     let full_count = c.entries.len();
     l.accept(l.generation, Ok(c), 100);
@@ -259,7 +269,7 @@ fn scoped_launcher_labels_match_the_view_and_cycle_has_no_native_app_control() {
     l.accept(l.generation, Ok(catalog()), 100);
     for (scope, heading) in [
         (Scope::Workspaces, "Workspaces"),
-        (Scope::Canvas, "Canvas apps"),
+        (Scope::Canvas, "Apps"),
         (Scope::Native, "Native apps"),
     ] {
         l.set_scope(scope);

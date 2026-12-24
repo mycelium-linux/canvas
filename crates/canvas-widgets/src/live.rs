@@ -3307,8 +3307,15 @@ fn topology_web_layout_at_phase(
                 !node.id.starts_with("site:") && node.group.as_deref() == Some(site_name)
             })
             .collect::<Vec<_>>();
-        let radius_x = (size.width / sites.len().max(3) as f32 * 0.36).clamp(52.0, 150.0);
-        let radius_y = (size.height * 0.17).clamp(46.0, 150.0);
+        // Keep members inside the surface band on shallow surfaces: the hub
+        // offset plus the member orbit must fit within half the size, with
+        // label clearance. Larger surfaces keep the full orbit radius.
+        let radius_x = (size.width / sites.len().max(3) as f32 * 0.36)
+            .clamp(52.0, 150.0)
+            .min((size.width * 0.5 - 26.0 - hub_radius_x).max(0.0));
+        let radius_y = (size.height * 0.17)
+            .clamp(46.0, 150.0)
+            .min((size.height * 0.5 - 26.0 - hub_radius_y).max(0.0));
         for (index, node) in members.iter().enumerate() {
             let angle = -std::f32::consts::FRAC_PI_2
                 + std::f32::consts::TAU * index as f32 / members.len().max(1) as f32;
@@ -3352,12 +3359,14 @@ fn topology_web_layout_at_phase(
     for (index, node) in peripheral.iter().enumerate() {
         let angle = -std::f32::consts::FRAC_PI_2
             + std::f32::consts::TAU * index as f32 / peripheral.len().max(1) as f32;
-        let band = if index % 2 == 0 { 0.44 } else { 0.405 };
+        let band: f32 = if index % 2 == 0 { 0.44 } else { 0.405 };
+        let band_x = band.min(((size.width * 0.5 - 26.0) / size.width).max(0.0));
+        let band_y = band.min(((size.height * 0.5 - 26.0) / size.height).max(0.0));
         positions.insert(
             node.id.clone(),
             Point::new(
-                center.x + angle.cos() * size.width * band * settle,
-                center.y + angle.sin() * size.height * band * settle,
+                center.x + angle.cos() * size.width * band_x * settle,
+                center.y + angle.sin() * size.height * band_y * settle,
             ),
         );
     }

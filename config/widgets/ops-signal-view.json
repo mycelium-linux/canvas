@@ -1,0 +1,14 @@
+{
+  "schema_version": 2,
+  "id": "ops-signal-view",
+  "kind": "signal_view",
+  "title": "Scope",
+  "frame": {
+    "view": "scope",
+    "range": {
+      "minimum": 0,
+      "maximum": 5.5
+    },
+    "samples": []
+  }
+}

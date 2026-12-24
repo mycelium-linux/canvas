@@ -30,7 +30,7 @@ def make_doc(gallery, layout_name=None):
     definitions = gallery.get("layouts", {})
     default_layout = layout_name or gallery.get("default_layout", "grid-2x2")
     project = gallery.get("selected_project", "mycelium")
-    desktop = gallery.get("desktop", "Studio Desktop")
+    desktop = gallery.get("desktop", "fpl")
     pages = []
     for page in gallery["pages"]:
         page_layout = layout_name or page.get("layout") or default_layout

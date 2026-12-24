@@ -1073,14 +1073,35 @@ fn render_via_loam(
             config.loam.display()
         )
     })?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(source.as_bytes())
-            .map_err(|error| format!("render_spore_failed: write Soil source to Loam: {error}"))?;
-    }
+    // Write on a thread: a Loam that exits early (missing render spore)
+    // closes stdin, and a broken pipe there must not mask the typed
+    // classification of its stderr below. Writing inline could also
+    // deadlock against a child filling its stdout/stderr pipes.
+    let mut stdin = child.stdin.take();
+    let source = source.to_owned();
+    let writer = std::thread::spawn(move || -> Result<(), String> {
+        if let Some(stdin) = stdin.as_mut() {
+            match stdin.write_all(source.as_bytes()) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {}
+                Err(error) => {
+                    return Err(format!(
+                        "render_spore_failed: write Soil source to Loam: {error}"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    });
     let output = child
         .wait_with_output()
         .map_err(|error| format!("render_spore_failed: wait for Loam: {error}"))?;
+    let write_result = writer
+        .join()
+        .unwrap_or_else(|_| Err("render_spore_failed: Soil source writer panicked".into()));
+    if output.status.success() {
+        write_result?;
+    }
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         let root = config

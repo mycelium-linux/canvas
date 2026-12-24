@@ -3,7 +3,7 @@
  "schema": "fpl.hysteresis.workspace@1",
  "id": "hysteresis-mycelium-live",
  "scope": "project",
- "desktop": "Studio Desktop",
+ "desktop": "fpl",
  "selected_project": "mycelium",
  "project_name": "Mycelium",
  "revision": 20261221061025,
