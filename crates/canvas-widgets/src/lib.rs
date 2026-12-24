@@ -4174,6 +4174,10 @@ mod tests {
             "ops-events.json",
             "ops-nodes.json",
             "quant-candles.json",
+            "redux-gantt-fixture.json",
+            "redux-dag-fixture.json",
+            "redux-dag-live.json",
+            "redux-unscheduled-live.json",
         ] {
             WidgetSpec::from_file(&root.join(name))
                 .unwrap_or_else(|error| panic!("{name} is invalid: {error}"));

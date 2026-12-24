@@ -1,0 +1,72 @@
+{
+  "data": {
+    "detail": "4 nodes · 4 prerequisite edges · parent membership separate · critical path A → C → D",
+    "provenance": "sample",
+    "source": "fixture/redux-acceptance",
+    "state": "ready"
+  },
+  "edges": [
+    {
+      "activity": 0,
+      "from": "A",
+      "heat": 0.5,
+      "to": "B"
+    },
+    {
+      "activity": 0.8,
+      "from": "A",
+      "heat": 1,
+      "to": "C"
+    },
+    {
+      "activity": 0,
+      "from": "B",
+      "heat": 0.5,
+      "to": "D"
+    },
+    {
+      "activity": 0.8,
+      "from": "C",
+      "heat": 1,
+      "to": "D"
+    }
+  ],
+  "id": "redux-dag-fixture",
+  "kind": "dag_graph",
+  "nodes": [
+    {
+      "detail": "unknown · scheduled · planned=0..2 · actual=?..?",
+      "group": null,
+      "heat": 1,
+      "id": "A",
+      "label": "A · 2d",
+      "state": "warning"
+    },
+    {
+      "detail": "unknown · scheduled · planned=2..5 · actual=?..?",
+      "group": null,
+      "heat": 0.6,
+      "id": "B",
+      "label": "B · 3d",
+      "state": "neutral"
+    },
+    {
+      "detail": "unknown · scheduled · planned=2..6 · actual=?..?",
+      "group": null,
+      "heat": 1,
+      "id": "C",
+      "label": "C · 4d",
+      "state": "warning"
+    },
+    {
+      "detail": "unknown · scheduled · planned=6..7 · actual=?..?",
+      "group": null,
+      "heat": 1,
+      "id": "D",
+      "label": "D · 1d",
+      "state": "warning"
+    }
+  ],
+  "schema_version": 2,
+  "title": "Redux acceptance fixture · A/B/C/D (7d, critical A→C→D)"
+}

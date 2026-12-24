@@ -1,0 +1,21 @@
+{
+  "steps": [
+    {
+      "label": "redux-fixture",
+      "settle_ms": 500,
+      "capture_ms": 600,
+      "interval_ms": 120,
+      "hold_ms": 300,
+      "stitch": true
+    },
+    {
+      "label": "live-vfs-project",
+      "cmd": "ws-switch vfs-live",
+      "settle_ms": 500,
+      "capture_ms": 600,
+      "interval_ms": 120,
+      "hold_ms": 300,
+      "stitch": true
+    }
+  ]
+}
