@@ -16,6 +16,8 @@
 //!   CANVAS_MU_SCREEN default neo
 //!   CANVAS_MU_TITLE  default Canvas
 
+mod target_id;
+
 /// Renderer mode per screen (per-tile selection is the same switch at
 /// tile granularity once tiles render individually). Avery 2026-12-22:
 /// Blitz/wgpu for SSR tiles that need no JS, WKWebView fallback for
@@ -145,7 +147,10 @@ fn launcher_script(get: impl Fn(&str) -> Option<String>) -> String {
             )
         });
     let audience = audience(&get);
-    include_str!("launcher.js")
+    // Semantic target-ids first: launcher + shell stamp data-target-id
+    // from window.__canvasTargetIds (Canvas 100x T1).
+    let script = format!("{}\n{}", include_str!("target-ids.js"), include_str!("launcher.js"));
+    script
         .replace("__CANVAS_LAUNCHER_CATALOG__", &catalog)
         .replace("__CANVAS_LAUNCHER_AUDIENCE__", &format!("\"{audience}\""))
 }
@@ -273,7 +278,10 @@ fn shell_script(get: impl Fn(&str) -> Option<String>, nonce: &str) -> Option<Str
         json_escape(&screen),
         desktops
     );
-    Some(include_str!("shell.js").replace("__CANVAS_SHELL_CONFIG__", &config))
+    Some(
+        format!("{}\n{}", include_str!("target-ids.js"), include_str!("shell.js"))
+            .replace("__CANVAS_SHELL_CONFIG__", &config),
+    )
 }
 
 #[cfg(target_os = "macos")]

@@ -61,6 +61,8 @@
       '<div style="padding:8px 14px;font-size:11px;color:#7d93a5;border-top:1px solid #0e2a38">↑↓ select · Enter open · Esc close</div></div>';
     document.documentElement.appendChild(root);
     input = root.querySelector("#cl-q");
+    if (window.__canvasTargetIds)
+      window.__canvasTargetIds.stamp(input, "launcher:query", "Open spore");
     list = root.querySelector("#cl-list");
     input.addEventListener("input", function () { query = input.value.trim(); selected = 0; paint(); });
     root.addEventListener("click", function (ev) { if (ev.target === root) close(); });
@@ -70,6 +72,8 @@
     var btn = document.createElement("button");
     btn.textContent = "⌘K Apps";
     btn.style.cssText = "position:fixed;top:10px;right:12px;z-index:2147483646;background:rgba(5,9,12,.82);color:#67e8f9;border:1px solid #164e63;border-radius:999px;padding:6px 12px;font-size:12px;cursor:pointer";
+    if (window.__canvasTargetIds)
+      window.__canvasTargetIds.stamp(btn, "shell:launcher", "Spore launcher (⌘K)");
     btn.addEventListener("click", show);
     document.documentElement.appendChild(btn);
   }
@@ -83,7 +87,10 @@
     if (selected >= rows.length) selected = Math.max(0, rows.length - 1);
     list.innerHTML = rows.map(function (e, i) {
       var dead = e.health === "missing" || e.health === "down";
-      return '<div data-i="' + i + '" style="padding:10px 16px;cursor:' + (dead ? "default" : "pointer") +
+      var tid = window.__canvasTargetIds ? window.__canvasTargetIds.id.launcher(e.id) : "";
+      return '<div data-i="' + i + '" data-target-id="' + tid + '"' +
+        (e.private ? ' data-private="1"' : "") +
+        ' data-tip="' + e.name.replace(/"/g, "") + '" style="padding:10px 16px;cursor:' + (dead ? "default" : "pointer") +
         ';opacity:' + (dead ? .45 : 1) + ';background:' + (i === selected ? "#0b2231" : "transparent") + '">' +
         dot(e) + ' <b>' + e.name + '</b>' + (e.running ? ' <span style="color:#67e8f9;font-size:11px">running</span>' : "") +
         (e.host ? ' <span style="color:#7d93a5;font-size:11px">' + e.host + '</span>' : "") +
@@ -141,5 +148,9 @@
     else if (ev.key === "ArrowUp") { ev.preventDefault(); selected = Math.max(0, selected - 1); paint(); }
     else if (ev.key === "Enter") { ev.preventDefault(); launch(rows[selected]); }
   }, true);
-  window.__canvasLauncher = { show: show, close: close, ranked: ranked };
+  window.__canvasLauncher = { show: show, close: close, ranked: ranked,
+    snapshot: function () {
+      return window.__canvasTargetIds && root
+        ? window.__canvasTargetIds.snapshot(root, audience) : [];
+    } };
 })();

@@ -304,7 +304,7 @@
     ];
     (ctx.desktops || []).forEach(function (d) {
       if (ctx.audience !== "private" && d.private) return;
-      rows.push({ id: "desktop:" + d.id, label: d.name,
+      rows.push({ id: "desktop:" + d.id, label: d.name, private: !!d.private,
         hint: d.id === ctx.currentDesktopId ? "current" : "channel",
         section: "Channels", current: d.id === ctx.currentDesktopId });
     });
@@ -573,8 +573,15 @@
     if (text != null) n.textContent = text;
     return n;
   }
-  function barButton(label, title, fn) {
+  var TID = window.__canvasTargetIds;
+  function stamp(node, targetId, tip, priv) {
+    if (TID) TID.stamp(node, targetId, tip || null);
+    if (priv && node.setAttribute) node.setAttribute("data-private", "1");
+    return node;
+  }
+  function barButton(label, title, fn, targetId) {
     var b = el("button", null, label);
+    if (targetId) stamp(b, targetId, title);
     b.title = title; b.tabIndex = -1;
     b.addEventListener("mousedown", function (ev) { ev.preventDefault(); });
     b.addEventListener("click", function () { fn(); });
@@ -607,6 +614,7 @@
     rows.forEach(function (row) {
       var b = el("button");
       b.tabIndex = -1;
+      if (row.targetId) stamp(b, row.targetId, row.label, row.private);
       b.appendChild(el("span", null, row.label));
       if (row.hint) b.appendChild(el("span", "cs-hint", row.hint));
       b.addEventListener("mousedown", function (ev) { ev.preventDefault(); });
@@ -629,11 +637,13 @@
     var cur = currentDesktop();
     showMenu(anchor, visibleDesktops().map(function (d, i) {
       return {
+        targetId: TID ? TID.id.desktop(d.id) : null, private: !!d.private,
         label: (cur && cur.id === d.id ? "● " : "○ ") + d.name,
         hint: "⌘" + (DESKTOPS.indexOf(d) + 1),
         fn: function () { navigate(goTo(state, desktopTargetFor(state, d), "desktop")); }
       };
-    }).concat([{ label: "Mission grid (all desktops)", hint: "⌘0", fn: goHome }]));
+    }).concat([{ label: "Mission grid (all desktops)", hint: "⌘0", fn: goHome,
+        targetId: TID ? TID.id.dock("mission") : null }]));
   }
   function recentsMenu(anchor) {
     var rows = state.recents
@@ -643,10 +653,13 @@
         var label = audience === "private"
           ? (r.title || crumbs.map(function (c) { return c.label; }).join(" / "))
           : crumbs.map(function (c) { return c.label; }).join(" / ");
-        return { label: label, hint: "", fn: function () { navigate(goTo(state, r.url, "recent")); } };
+        var slug = (parseUrl(r.url).path || "").replace(/^\//, "").replace(/\.html$/, "");
+        return { label: label, hint: "", targetId: TID && slug ? TID.id.page(slug) : null,
+          fn: function () { navigate(goTo(state, r.url, "recent")); } };
       });
     if (!rows.length) rows = [{ label: "No recents yet", hint: "", fn: function () {} }];
-    rows.push({ label: "Open launcher…", hint: "⌘K", fn: openLauncher });
+    rows.push({ label: "Open launcher…", hint: "⌘K", fn: openLauncher,
+      targetId: TID ? TID.id.shell("launcher") : null });
     showMenu(anchor, rows);
   }
   function openLauncher() {
@@ -657,20 +670,20 @@
   var clockEl, badgeEl, audienceEl;
   function paint() {
     bar.innerHTML = "";
-    var backBtn = barButton("‹", "Back (⌘[)", function () { navigate(goBack(state)); });
+    var backBtn = barButton("‹", "Back (⌘[)", function () { navigate(goBack(state)); }, TID && TID.id.shell("back"));
     backBtn.disabled = !state.back.length;
     bar.appendChild(backBtn);
-    var fwdBtn = barButton("›", "Forward (⌘])", function () { navigate(goForward(state)); });
+    var fwdBtn = barButton("›", "Forward (⌘])", function () { navigate(goForward(state)); }, TID && TID.id.shell("forward"));
     fwdBtn.disabled = !state.fwd.length;
     bar.appendChild(fwdBtn);
-    bar.appendChild(barButton("⌂ Mission", "Home / Mission (⌘0)", goHome));
+    bar.appendChild(barButton("⌂ Mission", "Home / Mission (⌘0)", goHome, TID && TID.id.dock("mission")));
 
     breadcrumbs(here, document.title).slice(1).forEach(function (crumb, i) {
       if (i > 0) bar.appendChild(el("span", "cs-crumb", "/"));
       if (crumb.target) {
         bar.appendChild(barButton(crumb.label, crumb.label, (function (t) {
           return function () { navigate(goTo(state, t, "crumb")); };
-        })(crumb.target)));
+        })(crumb.target), TID && TID.id.crumb(crumb.label)));
       } else {
         bar.appendChild(el("span", "cs-here", crumb.label));
       }
@@ -678,17 +691,18 @@
 
     var desk = currentDesktop();
     var deskBtn = barButton("Desktops ▾",
-      "Desktop quick-switch (full grid on Mission)", function () { desktopMenu(deskBtn); });
+      "Desktop quick-switch (full grid on Mission)", function () { desktopMenu(deskBtn); }, TID && TID.id.shell("desktops"));
     bar.appendChild(deskBtn);
-    bar.appendChild(barButton("⌘K Apps", "Spore launcher (⌘K)", openLauncher));
+    bar.appendChild(barButton("⌘K Apps", "Spore launcher (⌘K)", openLauncher, TID && TID.id.shell("launcher")));
     bar.appendChild(barButton("Terminal", "Fleet terminal (⌘T)",
-      function () { navigate(goTo(state, TERMINAL, "terminal")); }));
+      function () { navigate(goTo(state, TERMINAL, "terminal")); }, TID && TID.id.shell("terminal")));
 
     var agentsBtn = barButton("Agents", "Agent chats / directors (⌘J)",
-      function () { navigate(goTo(state, AGENTS, "agents")); });
+      function () { navigate(goTo(state, AGENTS, "agents")); }, TID && TID.id.shell("agents"));
     bar.appendChild(agentsBtn);
     badgeEl = el("span", "cs-badge", "");
     badgeEl.title = "Directors blocked / needing Avery";
+    stamp(badgeEl, TID && TID.id.shell("badge"), badgeEl.title, true);
     bar.appendChild(badgeEl);
     paintBadge();
 
@@ -697,16 +711,19 @@
       var gb = gradeBadge(CONFIG.grade, CONFIG.backing);
       var gradeEl = el("span", "cs-grade" + (gb.warn ? " cs-warn" : ""), gb.label);
       gradeEl.title = "Shell grade " + gb.grade + ", backing " + gb.backing;
+      stamp(gradeEl, TID && TID.id.shell("grade"), gradeEl.title);
       bar.appendChild(gradeEl);
     }
     bar.appendChild(barButton("Guide", "Guide / control center (⌘G)",
-      function () { toggleGuide(); }));
-    audienceEl = barButton("", "Audience mode — click to toggle private/shared", toggleAudience);
+      function () { toggleGuide(); }, TID && TID.id.shell("guide")));
+    audienceEl = barButton("", "Audience mode — click to toggle private/shared", toggleAudience,
+      TID && TID.id.shell("audience"));
     audienceEl.className = "cs-pill";
     bar.appendChild(audienceEl);
     paintAudience();
-    bar.appendChild(barButton("?", "Shortcuts (⌘?)", toggleHelp));
+    bar.appendChild(barButton("?", "Shortcuts (⌘?)", toggleHelp, TID && TID.id.shell("help")));
     clockEl = el("span", "cs-clock", "");
+    stamp(clockEl, TID && TID.id.shell("clock"), "Clock");
     bar.appendChild(clockEl);
     paintClock();
   }
@@ -809,6 +826,7 @@
           card.appendChild(el("div", "cs-section", row.section));
         }
         var b = el("button", row.current ? "cs-current" : null);
+        stamp(b, TID && TID.id.guide(row.id), row.label, !!row.private);
         if (row.section === "Channels") b.appendChild(el("span", "cs-dot"));
         b.appendChild(el("span", null, row.label));
         if (row.hint) b.appendChild(el("span", "cs-hint", row.hint));
@@ -990,6 +1008,12 @@
     goHome: goHome, back: function () { navigate(goBack(state)); },
     guide: toggleGuide,
     latency: function () { return latencySummary(latencySamples); },
+    // Semantic tree for the resident screen-driver: every stamped
+    // target on this page (shell chrome + Mu content), redacted for
+    // the current audience. Observe = snapshot + diff, never pixels.
+    snapshot: function () {
+      return TID ? TID.snapshot(document, audience) : [];
+    },
     dryRun: dryRunShellChange
   };
 })();

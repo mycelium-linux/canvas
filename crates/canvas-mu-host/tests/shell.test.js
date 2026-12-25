@@ -131,7 +131,16 @@ function makeDom(url, stored, config) {
   const listeners = {};
   function makeEl(tag) {
     const el = {
-      tagName: tag.toUpperCase(), children: [], style: {}, dataset: {},
+      tagName: tag.toUpperCase(), children: [], style: {}, dataset: {}, attrs: {},
+      setAttribute(k, v) { this.attrs[k] = v; },
+      getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
+      querySelectorAll(sel) {
+        const out = [];
+        (function walk(n) { (n.children || []).forEach(c => {
+          if (sel === "[data-target-id]" && c.attrs && c.attrs["data-target-id"]) out.push(c);
+          walk(c); }); })(this);
+        return out;
+      },
       className: "", title: "", tabIndex: 0, disabled: false, _text: "", _html: "",
       appendChild(c) { this.children.push(c); c.parent = this; return c; },
       addEventListener(t, fn) { (listeners[t] = listeners[t] || []).push(fn); },
@@ -160,6 +169,7 @@ function makeDom(url, stored, config) {
     document: {
       title: "Mission", documentElement: makeEl("html"), activeElement: null,
       createElement: makeEl,
+      querySelectorAll(sel) { return this.documentElement.querySelectorAll(sel); },
       addEventListener: (t, fn) => { (listeners[t] = listeners[t] || []).push(fn); },
     },
     __CANVAS_SHELL_CONFIG__: config,
@@ -172,6 +182,9 @@ function makeDom(url, stored, config) {
     get() { return url; }, set(u) { navigations.push(u); } });
   sandbox.window.__canvasLauncher = { show: () => navigations.push("launcher:show") };
   vm.createContext(sandbox);
+  // Host injects target-ids.js before shell.js (main.rs); mirror it.
+  vm.runInContext(fs.readFileSync(
+    path.join(__dirname, "..", "src", "target-ids.js"), "utf8"), sandbox);
   vm.runInContext(src, sandbox);
   return { sandbox, listeners, navigations, storage, fetches };
 }
@@ -354,6 +367,20 @@ check("DOM: guide opens/closes, grade pill paints, latency exposed", () => {
   assert.strictEqual(guide.style.display, "none");
   assert.strictEqual(sandbox.window.__canvasShell.latency().ceilingMs, 50);
   assert.strictEqual(sandbox.window.__canvasShell.dryRun({ action: "x" }).writes, 0);
+});
+
+check("DOM: shell chrome stamped, snapshot lists ids, unique per page", () => {
+  const { sandbox } = makeDom("http://127.0.0.1:8897/mission-neo?screen=neo", {}, CFG);
+  const snap = sandbox.window.__canvasShell.snapshot();
+  const ids = snap.map(d => d.target_id);
+  for (const want of ["shell:back", "shell:forward", "dock:mission",
+      "shell:desktops", "shell:launcher", "shell:terminal", "shell:agents",
+      "shell:guide", "shell:audience", "shell:help", "shell:clock"])
+    assert.ok(ids.includes(want), "missing " + want + " in " + ids.join(","));
+  assert.strictEqual(new Set(ids).size, ids.length, "duplicate ids: " + ids.join(","));
+  // Re-render stability: second paint yields identical id set.
+  const again = sandbox.window.__canvasShell.snapshot().map(d => d.target_id);
+  assert.deepStrictEqual(again, ids);
 });
 
 console.log("\n" + passed + " checks passed");
