@@ -1,0 +1,32 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<title>DockCanvas tile overlay — U59a chrome spec</title>
+<style>
+/* Tokens: cyan #22d3ee on black (Jarvis HUD). Reference: RetroArch
+   shelf / Colosseum carousel calm; deliberate difference: no ribbon
+   chrome, one glanceable stats line, honest dark error state. */
+:root{--cyan:#22d3ee;--ink:#d7f6ff;--muted:#8fb8c4;--line:#123a44;--bg:#000}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);
+font-family:system-ui,sans-serif;padding:28px 40px}
+h1{font-size:15px;letter-spacing:.14em;color:var(--cyan);font-weight:600;margin:0 0 6px}
+.sub{color:var(--muted);font-size:13px;margin-bottom:22px}
+.tile{position:relative;border:1px solid var(--line);border-radius:14px;
+background:#000;height:460px;overflow:hidden;margin-bottom:18px}
+.tile .frame{position:absolute;inset:0;background:
+radial-gradient(ellipse at 30% 40%,#0b2a33 0,#000 65%)}
+.stats{position:absolute;right:12px;bottom:12px;background:rgba(0,0,0,.82);
+color:var(--cyan);font-family:ui-monospace,monospace;font-size:11px;
+padding:3px 8px;border-radius:4px;text-align:right}
+.err{position:absolute;left:40px;right:40px;top:50%;transform:translateY(-50%);
+background:rgba(0,0,0,.82);border:1px solid var(--cyan);border-radius:12px;
+color:var(--cyan);font-family:ui-monospace,monospace;font-size:15px;
+text-align:center;padding:18px}
+.cap{color:var(--muted);font-size:12px;letter-spacing:.08em;margin:0 0 8px}
+</style></head><body>
+<h1>DOCKCANVAS · TILE OVERLAY (U59A)</h1>
+<div class="sub">studio-1 · moonlight tile · Esc returns to carousel, never exits fullscreen</div>
+<p class="cap">STREAMING — stats corner mark only</p>
+<div class="tile"><div class="frame"></div>
+<div class="stats">60 fps · 8.1 ms host</div></div>
+<p class="cap">HONEST ERROR / STALE (&gt;2S) — dark, cyan ring, no fake frame</p>
+<div class="tile"><div class="err">Waiting for tile frames…<br>Esc to return</div></div>
+</body></html>
